@@ -100,6 +100,7 @@
         <li><a href="#palabras">Las palabras del módulo</a></li>
         <li><a href="#antes">Antes de empezar (una sola vez)</a></li>
         <li><a href="#modelo">Armar un modelo</a></li>
+        <li><a href="#biblioteca">Mi biblioteca</a></li>
         <li><a href="#hereda">«Hereda los grupos de»: cuándo usarlo</a></li>
         <li><a href="#campana">Crear y abrir una campaña</a></li>
         <li><a href="#prueba">Probar sin riesgo: la campaña de prueba</a></li>
@@ -217,7 +218,7 @@
           <li><strong>Hereda los grupos de:</strong> ver la <a href="#hereda">sección 5</a>.</li>
           <li><strong>Activo / Inactivo:</strong> activo se ofrece al crear una campaña. Inactivo deja de ofrecerse sin borrarse: se usa para retirar el modelo de un año sin perderlo.</li>
         </ul>
-        <p>Si el modelo no marca niveles ni cargos, es el <strong>general</strong>: lo responde quien no tenga otro.</p>
+        <p>Si el modelo no marca niveles ni cargos, es el <strong>modelo general</strong>: lo responde quien no tiene modelo para su cargo ni para su nivel. Sirve de red, para que nadie se quede sin evaluar porque a su cargo le falte modelo, y solo puede haber uno por campaña.</p>
       </div></li>
       <li class="paso"><span class="numero">2</span><div>
         <h4>Los grupos</h4>
@@ -278,9 +279,31 @@
     <div class="ojo"><p><strong>Un modelo que ya usó una campaña no se cambia:</strong> se edita una copia. Así la
     campaña del año pasado sigue diciendo exactamente lo que se preguntó.</p></div>
     <h3>Encontrar un modelo</h3>
-    <p>En Modelos hay un buscador (por nombre o por competencia) y filtros por nivel, estado y uso, y tres formas de
-    verlos: <strong>Tarjetas</strong>, <strong>Lista</strong> y <strong>Por nivel</strong>. La vista por nivel muestra una
-    columna por línea de cargos; una columna vacía es una línea que se evaluaría con el modelo general.</p>
+    <p>Arriba de la lista, a la izquierda, se elige cómo verlos: <strong>Tarjetas</strong>, <strong>Lista</strong> o
+    <strong>Por nivel</strong> (una columna por línea de cargos; una columna vacía es una línea que se evaluaría con el
+    modelo general). A la derecha están la lupa (busca por nombre o por competencia), «Filtros» (a quién aplica, estado y
+    uso) y «Nuevo modelo». Si hay cargos sin nivel, una etiqueta lo dice y abre «Clasificar cargos».</p>
+    <h3>Qué dice la tarjeta de un modelo</h3>
+    <ul>
+      <li><strong>Su estado:</strong> Activo o Inactivo.</li>
+      <li><strong>A quién aplica:</strong> sus niveles y cargos, o «Modelo general».</li>
+      <li><strong>Cuántos grupos y competencias tiene, y en cuántas campañas se usó.</strong></li>
+      <li><strong>Cuánto pesa cada grupo en la nota</strong>, en una barra de colores con su porcentaje.</li>
+      <li>Si hereda de otro modelo, y si al editarlo se trabajará sobre una copia (porque ya lo usó una campaña).</li>
+    </ul>
+  </section>
+
+  <section id="biblioteca">
+    <h2>Mi biblioteca</h2>
+    <p>Las competencias propias de la empresa, de donde salen los modelos. Cada una es de uno de dos tipos:</p>
+    <ul>
+      <li><strong>Indicador:</strong> se califica con la escala del grupo donde se ponga.</li>
+      <li><strong>Pregunta abierta:</strong> se responde escribiendo y no suma a la nota.</li>
+    </ul>
+    <p>No se pide código ni escala: el código lo pone el sistema y la escala la pone el grupo. Las acciones de cada
+    fila son editar, duplicar y eliminar. Una competencia que ya usa un modelo o que tiene respuestas no se puede
+    eliminar, porque es evidencia de lo que se preguntó: se ofrece <strong>desactivarla</strong>, y deja de aparecer
+    para modelos nuevos.</p>
   </section>
 
   <section id="hereda">
@@ -411,20 +434,29 @@
     </div>
     <p>El botón <strong>«Excel completo»</strong> baja todo: por modelo, evaluación por evaluación, nota final por persona y por grupo.</p>
     <h3>Inicio: lo del día a día</h3>
-    <p>Al entrar a Desempeño se abre <strong>Inicio</strong>, con las acciones rápidas (nueva campaña, modelos, mi
-    biblioteca), <strong>lo que falta configurar</strong> (cargos sin nivel, áreas sin responsable) y todas las campañas
-    juntas: abiertas, evaluaciones por entregar, firmas pendientes, la evolución de la nota final, quién debe
-    evaluaciones y las cinco competencias más flojas. Las campañas de prueba no cuentan salvo que se marque «Incluir
-    campañas de prueba».</p>
+    <p>Al entrar a Desempeño se abre <strong>Inicio</strong>. Lo primero son las <strong>campañas en curso</strong>, una
+    tarjeta por cada campaña abierta con su avance, los días que faltan para el cierre, cuántos jefes tienen evaluaciones
+    pendientes, cuántas autoevaluaciones faltan y cuántas están firmadas, con los botones «Enviar recordatorio» y «Ver
+    progreso».</p>
+    <p>Debajo: <strong>lo que falta configurar</strong> (cargos sin nivel, áreas sin responsable) y todas las campañas
+    juntas, con evaluaciones por entregar, firmas pendientes, la evolución de la nota final, quién debe evaluaciones y las
+    cinco competencias más flojas. Las campañas de prueba aparecen en «Campañas en curso» con su marca, pero no cuentan en
+    las cifras salvo que se active «Incluir las de prueba».</p>
     <h3>Enviar recordatorio</h3>
     <p>En las campañas abiertas, el botón <strong>«Enviar recordatorio»</strong> (en Inicio y en la pestaña Seguimiento del progreso) avisa ahora mismo a quien tiene evaluaciones sin entregar, un aviso por persona con cuántas le faltan. No repite a nadie el mismo día. Además, el sistema manda solo un recordatorio unos días antes del cierre.</p>
     <h3>Progreso y resultados</h3>
     <p>Mientras la campaña está abierta, su botón dice <strong>«Ver progreso»</strong>: lo que se mira es cuánto falta.
     Cuando se cierra, dice <strong>«Ver resultados»</strong>. Es la misma pantalla.</p>
     <h3>Formas de ver y vista predeterminada</h3>
-    <p>Campañas y Modelos se pueden ver en tarjetas, en lista o agrupadas (campañas por estado o por año, modelos por nivel), con
-    buscador y filtros. El <strong>candado</strong> junto a las formas de ver fija la actual como la que se abre siempre
-    en este navegador; pulsarlo otra vez la quita. La búsqueda es una lupa que se despliega al pulsarla, y los filtros están en el botón «Filtros», con su número cuando hay alguno puesto. El primer botón de la barra oculta o muestra de una vez búsqueda, filtros y vistas.</p>
+    <p>Campañas y Modelos tienen la misma barra:</p>
+    <ul>
+      <li><strong>A la izquierda, cómo se ve:</strong> tarjetas, lista o agrupadas (campañas por estado o por año, modelos
+      por nivel), y cuántas hay. El <strong>candado</strong> fija la forma actual como la que se abre siempre en este
+      navegador; pulsarlo otra vez la quita.</li>
+      <li><strong>A la derecha, qué se hace:</strong> la lupa (se despliega al pulsarla), «Filtros» (con su número cuando
+      hay alguno puesto), el botón que oculta o muestra la lupa y los filtros, y al final la acción principal.</li>
+      <li><strong>Debajo, solo si hay filtros puestos:</strong> una etiqueta por filtro, que se quita con su «x».</li>
+    </ul>
     <h3>La ficha de una persona</h3>
     <p>En Usuarios → la persona, quien tiene permiso de leer resultados ve su bloque <strong>«Competencias»</strong>: lo
     mismo que ve ella en su perfil.</p>
@@ -492,7 +524,7 @@ Sin la autoevaluación: (53,5 × 60 + 70 × 20) / 80 = 57,6</span>
   </section>
 
   <footer>
-    Guía del módulo de desempeño de ASCENT, actualizada el 15 de octubre de 2026. Si cambia lo que significa una
+    Guía del módulo de desempeño de ASCENT, actualizada el 19 de octubre de 2026. Si cambia lo que significa una
     opción, esta guía se corrige en el mismo cambio.
   </footer>
 </div>

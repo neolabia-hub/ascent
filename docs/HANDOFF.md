@@ -81,7 +81,12 @@ Lo pidio la coordinacion de formacion (acta de reunion con NEO IO, referencias e
     columna desde `sub_area`; **tarjeta de modelo** nueva (aplica a, cifras con iconos, barra de pesos por
     grupo) y «General» pasa a «Modelo general» con su explicacion; barras de Campañas y Modelos con las
     vistas a la izquierda y las herramientas a la derecha; Inicio arranca con «Campañas en curso».
-    **Sin commit y sin desplegar**: el usuario pidio no desplegar todavia.
+    **DESPLEGADO A PRODUCCION el 2026-10-19** a pedido del usuario, commit `0126701`, siguiendo
+    `05-reglas-de-despliegue.md`: copia previa `neopulse-20261019-155231.dump` (2,1 MB, tambien en R2),
+    `git pull`, `build`, `up -d`; `migrate` aplico las tres migraciones y RLS; salud OK y login de
+    transprensa 200; `sincronizar-permisos` en ensayo: catalogo y roles al dia (no hubo que escribir nada).
+    **En produccion falta que el cliente configure:** niveles de cargo, clasificar cargos y armar modelos.
+    Guia de usuario actualizada despues del despliegue (solo documentacion).
 
 **Verificado:** tsc + eslint (api, web, shared); 1062 unitarias (22 nuevas en
 `performance-competencias.spec.ts`); `desempeno-competencias.mjs` 45/45 de punta a punta CON FIRMA;
