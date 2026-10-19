@@ -26,6 +26,7 @@ import {
   listRoles,
   setAnalystScopes,
   listCatalog,
+  listPickableUsers,
   listUsers,
   nombreConRama,
   resetUserPassword,
@@ -33,10 +34,12 @@ import {
   type CatalogRow,
   type CreateUserBody,
   type ImportResult,
+  type PickableUser,
   type UserRow,
   type UsersPage,
 } from '@/lib/admin-api';
 import { UserPermissionsDrawer } from '@/components/modules/admin/user-permissions-drawer';
+import { PersonPicker } from '@/components/ui/person-picker';
 import { PapelesDePersona } from '@/components/modules/admin/papeles-de-persona';
 import { MultiSelect } from '@/components/ui/multi-select';
 import { Button } from '@/components/ui/button';
@@ -99,6 +102,7 @@ export default function UsuariosPage() {
   const [jobTitles, setJobTitles] = useState<CatalogRow[]>([]);
   const [regionals, setRegionals] = useState<CatalogRow[]>([]);
   const [services, setServices] = useState<CatalogRow[]>([]);
+  const [personas, setPersonas] = useState<PickableUser[]>([]);
   const [processes, setProcesses] = useState<CatalogRow[]>([]);
   /** Permisos que concede cada rol: con ellos se decide si "Gestiona" tiene sentido. */
   const [rolePermissions, setRolePermissions] = useState<Record<string, string[]>>({});
@@ -187,6 +191,10 @@ export default function UsuariosPage() {
     void listCatalog('regionals').then((r) => setRegionals(r.filter((a) => a.active)));
     void listCatalog('processes').then((r) => setProcesses(r.filter((a) => a.active)));
     void listCatalog('services').then((r) => setServices(r.filter((a) => a.active)));
+    // Para el jefe inmediato. Si quien edita no puede listar personas, el campo se queda sin opciones.
+    void listPickableUsers()
+      .then(setPersonas)
+      .catch(() => undefined);
     void listRoles()
       .then((rows) => setRolePermissions(Object.fromEntries(rows.map((row) => [row.code, row.permissionCodes]))))
       .catch(() => undefined);
@@ -252,6 +260,7 @@ export default function UsuariosPage() {
       areaId: user.area.id,
       regionalId: user.regional?.id ?? null,
       serviceId: user.service?.id ?? null,
+      managerUserId: user.manager?.id ?? null,
       roleCode: user.role.code as CreateUserBody['roleCode'],
       hiredAt: user.hiredAt ? user.hiredAt.slice(0, 10) : null,
       birthDate: user.birthDate ? user.birthDate.slice(0, 10) : null,
@@ -687,6 +696,25 @@ export default function UsuariosPage() {
                   <option key={r.id} value={r.id}>{r.name}</option>
                 ))}
               </Select>
+            </Field>
+            {/*
+              JEFE INMEDIATO (2026-10-15). Solo cuando NO es el responsable de su área o sub-área:
+              el supervisor que lleva a seis personas dentro de un área de cuarenta. Vacío es lo normal.
+            */}
+            <Field
+              htmlFor="u-manager"
+              label="Jefe inmediato"
+              hint="Opcional. Solo si no es el responsable de su área: es quien la evalúa en desempeño."
+              className="col-span-2"
+            >
+              <PersonPicker
+                id="u-manager"
+                people={personas.filter((persona) => persona.id !== editing?.id)}
+                value={form.managerUserId ?? null}
+                onChange={(personId) => setForm({ ...form, managerUserId: personId })}
+                suggestedAreaId={form.areaId || null}
+                placeholder="El responsable de su área"
+              />
             </Field>
             <Field htmlFor="u-role" label="Rol en la plataforma">
               <Select

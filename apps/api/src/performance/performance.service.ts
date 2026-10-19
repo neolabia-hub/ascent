@@ -1,5 +1,15 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { competencySchema, competencyUpdateSchema, cycleSchema, formSchema, reviewSubmitSchema } from '@neo-pulse/shared';
+import {
+  BIBLIOTECA_DE_COMPETENCIAS,
+  PERSPECTIVAS,
+  asignacionManualSchema,
+  competencySchema,
+  competencyUpdateSchema,
+  cycleSchema,
+  formSchema,
+  importarBibliotecaSchema,
+  reviewSubmitSchema,
+} from '@neo-pulse/shared';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../common/audit.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
@@ -7,14 +17,22 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import type { AuthUser } from '../common/types.js';
 import { libroDeConsolidado } from './performance-xlsx.js';
 import {
-  calcularNota,
+  PESOS_DE_ANTES,
+  calcularNotaPorGrupos,
+  esPreguntaAbierta,
+  gruposDelSnapshot,
+  gruposParaPerspectiva,
   notaDeRespuesta,
+  notaFinal,
   planificarEvaluaciones,
+  planificarPares,
   problemasDeReparto,
   repartirFormularios,
   brechaDeAutoevaluacion,
   type EscalaCompetencia,
   type FormularioDelCiclo,
+  type GrupoCongelado,
+  type Perspectiva,
 } from './performance-scoring.js';
 
 /**
@@ -132,7 +150,12 @@ export class PerformanceService {
       orderBy: [{ active: 'desc' }, { name: 'asc' }],
       include: {
         items: { include: { competency: true }, orderBy: { displayOrder: 'asc' } },
+        groups: {
+          orderBy: { displayOrder: 'asc' },
+          include: { items: { include: { competency: true }, orderBy: { displayOrder: 'asc' } } },
+        },
         jobTitles: { include: { jobTitle: { select: { id: true, name: true } } } },
+        jobLevels: { include: { jobLevel: { select: { id: true, name: true } } } },
         // La base con SUS competencias: la pantalla tiene que poder enseñar las heredadas sin
         // pedirlas aparte, y la vista previa las pinta junto a las propias.
         base: {
@@ -142,6 +165,10 @@ export class PerformanceService {
             items: {
               select: { competencyId: true, weight: true, competency: true },
               orderBy: { displayOrder: 'asc' },
+            },
+            groups: {
+              orderBy: { displayOrder: 'asc' },
+              include: { items: { include: { competency: true }, orderBy: { displayOrder: 'asc' } } },
             },
           },
         },
@@ -169,11 +196,24 @@ export class PerformanceService {
       if (enUso > 0) throw new ConflictException({ code: 'FORM_IN_USE', cycles: enUso });
     }
 
+    /*
+      CON GRUPOS, LA LISTA DE COMPETENCIAS SALE DE LOS GRUPOS (2026-10-15). Se aplanan en el orden en
+      que se leen —grupo a grupo— y esa lista es la que se valida y se guarda: asi la regla de «no
+      repetir lo que ya trae la base» sirve igual para los modelos de antes y los de ahora.
+    */
+    const conGrupos = data.groups.length > 0;
+    const planos = conGrupos
+      ? data.groups.flatMap((grupo, indiceGrupo) =>
+          grupo.items.map((item) => ({ ...item, indiceGrupo })),
+        )
+      : data.items.map((item) => ({ ...item, indiceGrupo: null as number | null }));
+    if (planos.length === 0) throw new BadRequestException({ code: 'FORM_WITHOUT_COMPETENCIES' });
+
     const competencias = await this.prisma.scoped.performanceCompetency.findMany({
-      where: { id: { in: data.items.map((item) => item.competencyId) } },
+      where: { id: { in: planos.map((item) => item.competencyId) } },
       select: { id: true },
     });
-    if (competencias.length !== data.items.length) {
+    if (competencias.length !== new Set(planos.map((item) => item.competencyId)).size) {
       throw new BadRequestException({ code: 'COMPETENCY_NOT_FOUND' });
     }
 
@@ -204,7 +244,7 @@ export class PerformanceService {
       }
 
       const heredadas = new Set(base.items.map((item) => item.competencyId));
-      const repetida = data.items.find((item) => heredadas.has(item.competencyId));
+      const repetida = planos.find((item) => heredadas.has(item.competencyId));
       if (repetida) {
         throw new ConflictException({ code: 'COMPETENCY_IN_BASE', competencyId: repetida.competencyId });
       }
@@ -219,6 +259,7 @@ export class PerformanceService {
             data: {
               name: data.name,
               description: data.description ?? null,
+              instructions: data.instructions ?? null,
               active: data.active,
               baseFormId: data.baseFormId,
             },
@@ -228,17 +269,40 @@ export class PerformanceService {
               tenantId,
               name: data.name,
               description: data.description ?? null,
+              instructions: data.instructions ?? null,
               active: data.active,
               baseFormId: data.baseFormId,
             },
           });
 
+      // Los items primero: cuelgan de los grupos, y borrar los grupos se los llevaria en cascada.
       await tx.performanceFormItem.deleteMany({ where: { formId: guardado.id } });
+      await tx.performanceFormGroup.deleteMany({ where: { formId: guardado.id } });
+
+      const grupoIds: string[] = [];
+      for (const [indice, grupo] of data.groups.entries()) {
+        const creado = await tx.performanceFormGroup.create({
+          data: {
+            tenantId,
+            formId: guardado.id,
+            name: grupo.name,
+            description: grupo.description ?? null,
+            weight: grupo.weight,
+            displayOrder: indice,
+            grades: grupo.grades as unknown as Prisma.InputJsonValue,
+            commentMode: grupo.commentMode,
+            perspectives: grupo.perspectives,
+          },
+        });
+        grupoIds.push(creado.id);
+      }
+
       await tx.performanceFormItem.createMany({
-        data: data.items.map((item, indice) => ({
+        data: planos.map((item, indice) => ({
           tenantId,
           formId: guardado.id,
           competencyId: item.competencyId,
+          groupId: item.indiceGrupo === null ? null : grupoIds[item.indiceGrupo],
           weight: item.weight,
           displayOrder: indice,
         })),
@@ -251,6 +315,13 @@ export class PerformanceService {
         });
       }
 
+      await tx.performanceFormJobLevel.deleteMany({ where: { formId: guardado.id } });
+      if (data.jobLevelIds.length > 0) {
+        await tx.performanceFormJobLevel.createMany({
+          data: data.jobLevelIds.map((jobLevelId) => ({ tenantId, formId: guardado.id, jobLevelId })),
+        });
+      }
+
       return guardado;
     });
 
@@ -260,9 +331,132 @@ export class PerformanceService {
       action: id ? 'PERFORMANCE_FORM_UPDATED' : 'PERFORMANCE_FORM_CREATED',
       resourceType: 'performance_forms',
       resourceId: form.id,
-      newValues: { name: form.name, competencias: data.items.length, cargos: data.jobTitleIds.length },
+      newValues: {
+        name: form.name,
+        grupos: data.groups.length,
+        competencias: planos.length,
+        cargos: data.jobTitleIds.length,
+        niveles: data.jobLevelIds.length,
+      },
     });
     return form;
+  }
+
+  /**
+   * BORRAR UN MODELO que nunca se uso. Uno que ya uso una campaña no se borra: se desactiva, porque
+   * la campaña lo nombra y su evidencia tiene que poder decir con que se evaluo.
+   */
+  async deleteForm(id: string, user: AuthUser) {
+    const usos = await this.prisma.scoped.performanceCycleForm.count({ where: { formId: id } });
+    if (usos > 0) throw new ConflictException({ code: 'FORM_IN_USE', cycles: usos });
+    const derivados = await this.prisma.scoped.performanceForm.count({ where: { baseFormId: id } });
+    if (derivados > 0) throw new ConflictException({ code: 'IS_ALREADY_BASE', forms: derivados });
+    await this.prisma.scoped.performanceForm.delete({ where: { id } });
+    await this.audit.record({
+      tenantId: this.prisma.currentTenantId,
+      userId: user.id,
+      action: 'PERFORMANCE_FORM_DELETED',
+      resourceType: 'performance_forms',
+      resourceId: id,
+    });
+    return { ok: true as const };
+  }
+
+  // ─────────────────────────────  BIBLIOTECA  ─────────────────────────────
+
+  /**
+   * TRAER COMPETENCIAS DE LA BIBLIOTECA DE LA PLATAFORMA a la propia (2026-10-15).
+   *
+   * Se COPIAN: desde ese momento son de la empresa y las edita como quiera. Las que ya tiene con el
+   * mismo codigo no se duplican ni se pisan —puede haberlas editado—; se devuelven tal cual, para que
+   * la pantalla pueda añadirlas al grupo igual.
+   */
+  async importLibrary(body: unknown, user: AuthUser) {
+    const { codes } = importarBibliotecaSchema.parse(body);
+    const tenantId = this.prisma.currentTenantId;
+    const elegidas = BIBLIOTECA_DE_COMPETENCIAS.filter((competencia) => codes.includes(competencia.code));
+    if (elegidas.length === 0) throw new BadRequestException({ code: 'LIBRARY_EMPTY_SELECTION' });
+
+    const existentes = await this.prisma.scoped.performanceCompetency.findMany({
+      where: { code: { in: elegidas.map((competencia) => competencia.code) } },
+    });
+    const yaEstan = new Set(existentes.map((competencia) => competencia.code));
+    const nuevas = elegidas.filter((competencia) => !yaEstan.has(competencia.code));
+
+    if (nuevas.length > 0) {
+      await this.prisma.scoped.performanceCompetency.createMany({
+        data: nuevas.map((competencia) => ({
+          tenantId,
+          code: competencia.code,
+          name: competencia.name,
+          description: competencia.description,
+          scale: 'ONE_TO_FIVE' as const,
+        })),
+        skipDuplicates: true,
+      });
+      await this.audit.record({
+        tenantId,
+        userId: user.id,
+        action: 'PERFORMANCE_LIBRARY_IMPORTED',
+        resourceType: 'performance_competencies',
+        newValues: { codes: nuevas.map((competencia) => competencia.code) },
+      });
+    }
+
+    return this.prisma.scoped.performanceCompetency.findMany({
+      where: { code: { in: elegidas.map((competencia) => competencia.code) } },
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  /**
+   * ELIMINAR UNA COMPETENCIA de la biblioteca propia (2026-10-15, pedido del cliente). Solo si nadie
+   * la usa: ni un modelo ni una respuesta. Si ya se respondio, es evidencia de lo que se pregunto, y
+   * si esta en un modelo, borrarla le cambiaria el contenido en silencio. En esos casos se desactiva.
+   */
+  async deleteCompetency(id: string, user: AuthUser) {
+    const existente = await this.prisma.scoped.performanceCompetency.findUnique({ where: { id } });
+    if (!existente) throw new NotFoundException({ code: 'COMPETENCY_NOT_FOUND' });
+    const [enModelos, respuestas] = await Promise.all([
+      this.prisma.scoped.performanceFormItem.count({ where: { competencyId: id } }),
+      this.prisma.scoped.performanceAnswer.count({ where: { competencyId: id } }),
+    ]);
+    if (enModelos > 0 || respuestas > 0) {
+      throw new ConflictException({ code: 'COMPETENCY_IN_USE', modelos: enModelos, respuestas });
+    }
+    await this.prisma.scoped.performanceCompetency.delete({ where: { id } });
+    await this.audit.record({
+      tenantId: this.prisma.currentTenantId,
+      userId: user.id,
+      action: 'PERFORMANCE_COMPETENCY_DELETED',
+      resourceType: 'performance_competencies',
+      resourceId: id,
+      oldValues: { code: existente.code, name: existente.name },
+    });
+    return { ok: true as const };
+  }
+
+  /** Duplicar una competencia propia: misma descripcion y escala, codigo nuevo. */
+  async duplicateCompetency(id: string, user: AuthUser) {
+    const original = await this.prisma.scoped.performanceCompetency.findUnique({ where: { id } });
+    if (!original) throw new NotFoundException({ code: 'COMPETENCY_NOT_FOUND' });
+    const base = original.code.slice(0, 26);
+    for (let n = 2; n < 100; n += 1) {
+      const code = `${base}_${n}`;
+      const libre = !(await this.prisma.scoped.performanceCompetency.findFirst({ where: { code }, select: { id: true } }));
+      if (!libre) continue;
+      return this.createCompetency(
+        {
+          code,
+          name: `${original.name} (copia)`.slice(0, 120),
+          description: original.description,
+          scale: original.scale,
+          suggestedActivityId: original.suggestedActivityId,
+        },
+        user,
+      );
+    }
+    throw new ConflictException({ code: 'DUPLICATE_CODE' });
   }
 
   // ─────────────────────────────  CICLOS  ─────────────────────────────
@@ -321,7 +515,12 @@ export class PerformanceService {
 
     const formularios = await this.prisma.scoped.performanceForm.findMany({
       where: { id: { in: formIds } },
-      select: { id: true, name: true, jobTitles: { select: { jobTitleId: true } } },
+      select: {
+        id: true,
+        name: true,
+        jobTitles: { select: { jobTitleId: true } },
+        jobLevels: { select: { jobLevelId: true } },
+      },
     });
     if (formularios.length !== formIds.length) throw new BadRequestException({ code: 'FORM_NOT_FOUND' });
 
@@ -329,8 +528,13 @@ export class PerformanceService {
       formularios.map((formulario) => ({
         cycleFormId: formulario.id,
         jobTitleIds: formulario.jobTitles.map((fila) => fila.jobTitleId),
+        jobLevelIds: formulario.jobLevels.map((fila) => fila.jobLevelId),
       })),
     );
+
+    // Sin autoevaluacion, su peso no significa nada: se guarda en 0 para que nadie lo lea despues
+    // como si hubiera contado.
+    const pesos = { ...data.perspectiveWeights, ...(data.selfEvaluation ? {} : { SELF: 0 }) };
 
     const created = await this.prisma.scoped.performanceCycle.create({
       data: {
@@ -341,6 +545,10 @@ export class PerformanceService {
         selfEvaluation: data.selfEvaluation,
         visibleToEmployee: data.visibleToEmployee,
         requiresSignature: data.requiresSignature,
+        perspectiveWeights: pesos as Prisma.InputJsonValue,
+        isTest: data.isTest,
+        managerSeesSelf: data.selfEvaluation && data.managerSeesSelf,
+        peerCount: data.peerCount,
         createdBy: user.id,
         // El orden en que se eligieron: es el que veran el consolidado y la pantalla.
         forms: { create: formIds.map((formId, indice) => ({ tenantId, formId, displayOrder: indice })) },
@@ -371,9 +579,44 @@ export class PerformanceService {
     if (problemas.cargosSolapados.length > 0) {
       throw new ConflictException({ code: 'JOB_TITLES_OVERLAP', jobTitleIds: problemas.cargosSolapados });
     }
+    if (problemas.nivelesSolapados.length > 0) {
+      throw new ConflictException({ code: 'JOB_LEVELS_OVERLAP', jobLevelIds: problemas.nivelesSolapados });
+    }
     if (problemas.generales > 1) {
       throw new ConflictException({ code: 'TOO_MANY_GENERAL_FORMS', forms: problemas.generales });
     }
+  }
+
+  /**
+   * LO QUE PASARIA AL ABRIR, sin abrir (2026-10-15).
+   *
+   * Abrir es irreversible, y lo que sale mal al abrir —gente sin jefe, cargos sin nivel, un modelo
+   * que nadie reclama— se arregla en Configuracion, ANTES. Esta es la misma cuenta que hace `abrir`,
+   * sin escribir nada: lo que se ve aqui es lo que pasara.
+   */
+  async previewCycle(id: string) {
+    const plan = await this.planificarCampana(id);
+    const porFormulario = new Map<string, number>();
+    for (const evaluacion of plan.evaluaciones) {
+      porFormulario.set(evaluacion.cycleFormId, (porFormulario.get(evaluacion.cycleFormId) ?? 0) + 1);
+    }
+    const nombres = await this.nombresDePersonas([
+      ...plan.sinEvaluador.map((fila) => fila.userId),
+      ...plan.sinFormulario.map((fila) => fila.userId),
+    ]);
+    return {
+      isTest: plan.cycle.isTest,
+      evaluaciones: plan.evaluaciones.length,
+      personas: new Set(plan.evaluaciones.map((evaluacion) => evaluacion.subjectUserId)).size,
+      porFormulario: plan.cycle.forms.map((cycleForm) => ({
+        cycleFormId: cycleForm.id,
+        name: cycleForm.form.name,
+        evaluaciones: porFormulario.get(cycleForm.id) ?? 0,
+      })),
+      sinEvaluador: plan.sinEvaluador.map((fila) => ({ ...fila, nombre: nombres.get(fila.userId) ?? null })),
+      sinFormulario: plan.sinFormulario.map((fila) => ({ ...fila, nombre: nombres.get(fila.userId) ?? null })),
+      pares: plan.pares,
+    };
   }
 
   /**
@@ -382,109 +625,21 @@ export class PerformanceService {
    * Es el momento irreversible del modulo, como publicar una version de contenido. A partir de
    * aqui, cambiar un formulario ya no afecta a este ciclo: lo que se pregunto queda escrito.
    *
-   * Cada persona recibe el formulario de su cargo (Decision #139), y se devuelven DOS listas de
-   * quienes se quedan fuera: a quien no se le pudo asignar jefe y a quien ningun formulario
-   * reclama. Abrir en silencio dejando cuarenta personas fuera es como se descubre en diciembre
-   * que media empresa no fue evaluada.
+   * Cada persona recibe el formulario de su cargo o de su nivel (Decision #139, 2026-10-15), y se
+   * devuelven DOS listas de quienes se quedan fuera: a quien no se le pudo asignar jefe y a quien
+   * ningun formulario reclama. Abrir en silencio dejando cuarenta personas fuera es como se descubre
+   * en diciembre que media empresa no fue evaluada.
+   *
+   * UNA CAMPAÑA DE PRUEBA abre sin generar nada: sus evaluaciones se asignan a mano, a las personas
+   * que se quiera, para ver como funciona sin avisar a toda la empresa.
    */
   async openCycle(id: string, user: AuthUser) {
     const tenantId = this.prisma.currentTenantId;
-    const cycle = await this.prisma.scoped.performanceCycle.findUnique({
-      where: { id },
-      include: {
-        forms: {
-          orderBy: { displayOrder: 'asc' },
-          include: {
-            form: {
-              include: {
-                items: { include: { competency: true }, orderBy: { displayOrder: 'asc' } },
-                jobTitles: { select: { jobTitleId: true } },
-                // Las comunes heredadas (Decision #141): entran en la copia congelada delante de
-                // las del cargo.
-                base: {
-                  select: {
-                    name: true,
-                    items: {
-                      select: { competencyId: true, weight: true, competency: true },
-                      orderBy: { displayOrder: 'asc' },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
-    if (!cycle) throw new NotFoundException({ code: 'CYCLE_NOT_FOUND' });
+    const { cycle, congelados, evaluaciones: planeadas, sinEvaluador, sinFormulario } =
+      await this.planificarCampana(id);
     if (cycle.status !== 'DRAFT') throw new ConflictException({ code: 'CYCLE_ALREADY_OPEN' });
-    if (cycle.forms.length === 0) throw new BadRequestException({ code: 'CYCLE_WITHOUT_FORMS' });
 
-    /*
-      LAS DOS CAPAS SE JUNTAN AQUI (Decision #141): primero las comunes que hereda, despues las
-      suyas. En este orden y no al reves — quien califica lee lo de toda la empresa y luego lo del
-      cargo, que es como se explica en la reunion donde se acordaron.
-
-      A partir de esta linea el modulo entero trabaja con UNA lista: la nota, el congelado y la
-      pantalla no saben que hubo dos capas, y por eso nada mas tuvo que cambiar.
-    */
-    const competenciasDe = (cycleForm: (typeof cycle.forms)[number]) => [
-      ...(cycleForm.form.base?.items ?? []),
-      ...cycleForm.form.items,
-    ];
-
-    // Se dice CUAL esta vacio: con varios formularios, "el formulario esta vacio" no basta para
-    // saber cual hay que ir a arreglar.
-    const vacio = cycle.forms.find((cycleForm) => competenciasDe(cycleForm).length === 0);
-    if (vacio) throw new BadRequestException({ code: 'FORM_EMPTY', form: vacio.form.name });
-
-    const delCiclo: FormularioDelCiclo[] = cycle.forms.map((cycleForm) => ({
-      cycleFormId: cycleForm.id,
-      jobTitleIds: cycleForm.form.jobTitles.map((fila) => fila.jobTitleId),
-    }));
-    // Los cargos pueden haber cambiado entre crear el ciclo y abrirlo: se comprueba otra vez.
-    this.exigirRepartoPosible(delCiclo);
-
-    /*
-      SE MIRA A TODA LA EMPRESA, y a quien no cubre ningun formulario se le dice.
-
-      Filtrar de entrada por los cargos declarados seria mas corto y dejaria fuera EN SILENCIO a
-      quien no encaje — que es exactamente como se descubre en diciembre que a los conductores nadie
-      los evaluo porque nadie hizo su formulario. Se reparte sobre toda la plantilla y lo que queda
-      fuera se cuenta. Si la campaña era a proposito solo para unos cargos, el aviso sobra y no
-      estorba; si fue un olvido, es la unica ocasion de verlo.
-    */
-    const personas = await this.prisma.scoped.user.findMany({
-      where: { active: true, deletedAt: null },
-      select: { id: true, areaId: true, jobTitleId: true },
-    });
-    if (personas.length === 0) throw new BadRequestException({ code: 'NO_PEOPLE' });
-
-    const { asignaciones, sinFormulario } = repartirFormularios(
-      personas.map((persona) => ({ userId: persona.id, jobTitleId: persona.jobTitleId })),
-      delCiclo,
-    );
-
-    const areas = await this.prisma.scoped.area.findMany({
-      where: { responsibleUserId: { not: null } },
-      select: { id: true, responsibleUserId: true },
-    });
-    const responsablePorArea = new Map(
-      areas.map((area) => [area.id, area.responsibleUserId as string]),
-    );
-
-    const { evaluaciones, sinEvaluador } = planificarEvaluaciones(
-      personas.flatMap((persona) => {
-        const cycleFormId = asignaciones.get(persona.id);
-        // Quien no encajo en ningun formulario ya esta contado en sinFormulario: no se le fabrica
-        // una evaluacion con el primero que hubiera a mano.
-        return cycleFormId
-          ? [{ userId: persona.id, areaId: persona.areaId, jobTitleId: persona.jobTitleId, cycleFormId }]
-          : [];
-      }),
-      responsablePorArea,
-      { autoevaluacion: cycle.selfEvaluation },
-    );
+    const evaluaciones = cycle.isTest ? [] : planeadas;
 
     /*
       ABRIR UNA CAMPANA QUE NO GENERA NADA NO ES ABRIRLA.
@@ -492,31 +647,15 @@ export class PerformanceService {
       Pasa cuando ningun cargo de la empresa encaja con los formularios elegidos, o cuando nadie
       tiene responsable de area y el ciclo no lleva autoevaluacion. Abrir es irreversible: dejarlo
       pasar convierte un error de configuracion en una campaña vacia que ya no se puede corregir.
+      La de PRUEBA es la excepcion: nace vacia a proposito.
     */
-    if (evaluaciones.length === 0) {
+    if (evaluaciones.length === 0 && !cycle.isTest) {
       throw new BadRequestException({
         code: 'NO_EVALUATIONS',
         sinFormulario: sinFormulario.length,
         sinEvaluador: sinEvaluador.length,
       });
     }
-
-    // La copia congelada de CADA formulario: lo que se pregunto en este ciclo, con sus escalas y
-    // sus pesos. Una por formulario, porque en la misma campaña conviven varios.
-    const congelados = cycle.forms.map((cycleForm) => ({
-      cycleFormId: cycleForm.id,
-      formSnapshot: {
-        formId: cycleForm.form.id,
-        name: cycleForm.form.name,
-        items: competenciasDe(cycleForm).map((item) => ({
-          competencyId: item.competencyId,
-          name: item.competency.name,
-          description: item.competency.description,
-          scale: item.competency.scale,
-          weight: item.weight,
-        })),
-      },
-    }));
 
     await this.prisma.scoped.$transaction(async (tx) => {
       for (const congelado of congelados) {
@@ -529,17 +668,19 @@ export class PerformanceService {
         where: { id },
         data: { status: 'OPEN', openedAt: new Date() },
       });
-      await tx.performanceReview.createMany({
-        data: evaluaciones.map((evaluacion) => ({
-          tenantId,
-          cycleId: id,
-          cycleFormId: evaluacion.cycleFormId,
-          subjectUserId: evaluacion.subjectUserId,
-          evaluatorUserId: evaluacion.evaluatorUserId,
-          reviewerRole: evaluacion.reviewerRole,
-        })),
-        skipDuplicates: true,
-      });
+      if (evaluaciones.length > 0) {
+        await tx.performanceReview.createMany({
+          data: evaluaciones.map((evaluacion) => ({
+            tenantId,
+            cycleId: id,
+            cycleFormId: evaluacion.cycleFormId,
+            subjectUserId: evaluacion.subjectUserId,
+            evaluatorUserId: evaluacion.evaluatorUserId,
+            reviewerRole: evaluacion.reviewerRole,
+          })),
+          skipDuplicates: true,
+        });
+      }
     });
 
     await this.audit.record({
@@ -553,20 +694,22 @@ export class PerformanceService {
         formularios: congelados.length,
         sinEvaluador: sinEvaluador.length,
         sinFormulario: sinFormulario.length,
+        prueba: cycle.isTest,
       },
     });
 
     // Se avisa a cada evaluador UNA vez, no una por evaluacion: un jefe con veinte personas a cargo
     // recibiria veinte correos identicos y dejaria de leerlos.
-    const evaluadores = [...new Set(evaluaciones.map((e) => e.evaluatorUserId))];
     const cuantas = new Map<string, number>();
     for (const evaluacion of evaluaciones) {
       cuantas.set(evaluacion.evaluatorUserId, (cuantas.get(evaluacion.evaluatorUserId) ?? 0) + 1);
     }
-    const gente = await this.prisma.scoped.user.findMany({
-      where: { id: { in: evaluadores } },
-      select: { id: true, email: true },
-    });
+    const gente = cuantas.size
+      ? await this.prisma.scoped.user.findMany({
+          where: { id: { in: [...cuantas.keys()] } },
+          select: { id: true, email: true },
+        })
+      : [];
     for (const quien of gente) {
       const total = cuantas.get(quien.id) ?? 0;
       await this.notifications.notify(tenantId, {
@@ -580,7 +723,570 @@ export class PerformanceService {
       });
     }
 
-    return { evaluaciones: evaluaciones.length, sinEvaluador, sinFormulario };
+    return {
+      evaluaciones: evaluaciones.length,
+      sinEvaluador: cycle.isTest ? [] : sinEvaluador,
+      sinFormulario: cycle.isTest ? [] : sinFormulario,
+      prueba: cycle.isTest,
+    };
+  }
+
+  /**
+   * LA CUENTA DE UNA CAMPAÑA: que modelo le toca a cada quien, quien lo califica y que se congela.
+   * La usan la revision previa y la apertura, para que lo que se ve antes sea lo que pasa despues.
+   */
+  private async planificarCampana(id: string) {
+    const cycle = await this.prisma.scoped.performanceCycle.findUnique({
+      where: { id },
+      include: {
+        forms: {
+          orderBy: { displayOrder: 'asc' },
+          include: {
+            form: {
+              include: {
+                items: { include: { competency: true }, orderBy: { displayOrder: 'asc' } },
+                groups: {
+                  orderBy: { displayOrder: 'asc' },
+                  include: { items: { include: { competency: true }, orderBy: { displayOrder: 'asc' } } },
+                },
+                jobTitles: { select: { jobTitleId: true } },
+                jobLevels: { select: { jobLevelId: true } },
+                // Las comunes heredadas (Decision #141): entran en la copia congelada delante de
+                // las del cargo.
+                base: {
+                  select: {
+                    name: true,
+                    items: {
+                      select: { competencyId: true, weight: true, competency: true },
+                      orderBy: { displayOrder: 'asc' },
+                    },
+                    groups: {
+                      orderBy: { displayOrder: 'asc' },
+                      include: { items: { include: { competency: true }, orderBy: { displayOrder: 'asc' } } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!cycle) throw new NotFoundException({ code: 'CYCLE_NOT_FOUND' });
+    if (cycle.forms.length === 0) throw new BadRequestException({ code: 'CYCLE_WITHOUT_FORMS' });
+
+    /*
+      LA COPIA CONGELADA, POR GRUPOS (2026-10-15).
+
+      Primero los grupos de la base (las comunes de la empresa, Decision #141), despues los propios.
+      Un formulario de los de antes —sin grupos— se congela como UN grupo sin grados, con su nombre,
+      que es exactamente lo que era: el resto del modulo lee una sola forma.
+    */
+    type ConGrupos = {
+      name: string;
+      items: { competencyId: string; weight: number; competency: { name: string; description: string | null; scale: string } }[];
+      groups: {
+        name: string;
+        description: string | null;
+        weight: number;
+        grades: Prisma.JsonValue;
+        commentMode: 'OFF' | 'OPTIONAL' | 'REQUIRED';
+        perspectives: Perspectiva[];
+        items: { competencyId: string; weight: number; competency: { name: string; description: string | null; scale: string } }[];
+      }[];
+    };
+    const item = (fila: ConGrupos['items'][number]) => ({
+      competencyId: fila.competencyId,
+      name: fila.competency.name,
+      description: fila.competency.description,
+      scale: fila.competency.scale as EscalaCompetencia,
+      weight: fila.weight,
+    });
+    const gruposDe = (form: ConGrupos): GrupoCongelado[] =>
+      form.groups.length > 0
+        ? form.groups.map((grupo) => ({
+            name: grupo.name,
+            description: grupo.description,
+            weight: grupo.weight,
+            grades: grupo.grades as unknown as GrupoCongelado['grades'],
+            commentMode: grupo.commentMode,
+            perspectives: grupo.perspectives,
+            items: grupo.items.map(item),
+          }))
+        : form.items.length > 0
+          ? gruposDelSnapshot({ name: form.name, items: form.items.map(item) })
+          : [];
+
+    const congelados = cycle.forms.map((cycleForm) => {
+      const grupos = [
+        ...(cycleForm.form.base ? gruposDe(cycleForm.form.base as unknown as ConGrupos) : []),
+        ...gruposDe(cycleForm.form as unknown as ConGrupos),
+      ];
+      return {
+        cycleFormId: cycleForm.id,
+        nombre: cycleForm.form.name,
+        formSnapshot: {
+          version: 2,
+          formId: cycleForm.form.id,
+          name: cycleForm.form.name,
+          instructions: cycleForm.form.instructions,
+          groups: grupos,
+          // La lista plana de siempre: la siguen leyendo el analisis y quien lea una campaña vieja.
+          items: grupos.flatMap((grupo) => grupo.items),
+        },
+      };
+    });
+
+    // Se dice CUAL esta vacio: con varios formularios, "el formulario esta vacio" no basta para
+    // saber cual hay que ir a arreglar.
+    const vacio = congelados.find((congelado) => congelado.formSnapshot.items.length === 0);
+    if (vacio) throw new BadRequestException({ code: 'FORM_EMPTY', form: vacio.nombre });
+
+    const delCiclo: FormularioDelCiclo[] = cycle.forms.map((cycleForm) => ({
+      cycleFormId: cycleForm.id,
+      jobTitleIds: cycleForm.form.jobTitles.map((fila) => fila.jobTitleId),
+      jobLevelIds: cycleForm.form.jobLevels.map((fila) => fila.jobLevelId),
+    }));
+    // Los cargos pueden haber cambiado entre crear el ciclo y abrirlo: se comprueba otra vez.
+    this.exigirRepartoPosible(delCiclo);
+
+    /*
+      SE MIRA A TODA LA EMPRESA, y a quien no cubre ningun formulario se le dice. Filtrar de entrada
+      por los cargos declarados dejaria fuera EN SILENCIO a quien no encaje.
+    */
+    const personas = await this.prisma.scoped.user.findMany({
+      where: { active: true, deletedAt: null },
+      select: { id: true, areaId: true, jobTitleId: true, managerUserId: true, jobTitle: { select: { jobLevelId: true } } },
+    });
+    if (personas.length === 0 && !cycle.isTest) throw new BadRequestException({ code: 'NO_PEOPLE' });
+
+    const { asignaciones, sinFormulario } = repartirFormularios(
+      personas.map((persona) => ({
+        userId: persona.id,
+        jobTitleId: persona.jobTitleId,
+        jobLevelId: persona.jobTitle?.jobLevelId ?? null,
+      })),
+      delCiclo,
+    );
+
+    const areas = await this.prisma.scoped.area.findMany({
+      select: { id: true, parentId: true, responsibleUserId: true },
+    });
+    const responsablePorArea = new Map(
+      areas.filter((area) => area.responsibleUserId).map((area) => [area.id, area.responsibleUserId as string]),
+    );
+    const padrePorArea = new Map(areas.map((area) => [area.id, area.parentId]));
+
+    const { evaluaciones, sinEvaluador } = planificarEvaluaciones(
+      personas.flatMap((persona) => {
+        const cycleFormId = asignaciones.get(persona.id);
+        // Quien no encajo en ningun formulario ya esta contado en sinFormulario: no se le fabrica
+        // una evaluacion con el primero que hubiera a mano.
+        return cycleFormId
+          ? [{
+              userId: persona.id,
+              areaId: persona.areaId,
+              jobTitleId: persona.jobTitleId,
+              managerUserId: persona.managerUserId,
+              cycleFormId,
+            }]
+          : [];
+      }),
+      responsablePorArea,
+      { autoevaluacion: cycle.selfEvaluation, padrePorArea },
+    );
+
+    /*
+      LOS PARES (2026-10-19), si la campaña los pide. Solo con los modelos que tienen ALGUN grupo que
+      califiquen los pares: generar una evaluacion de par sobre un modelo donde «Par» no ve ningun
+      grupo seria pedirle a alguien que entregue un formulario vacio.
+    */
+    const conGruposDePar = new Set(
+      congelados
+        .filter((congelado) => congelado.formSnapshot.groups.some((grupo) => grupo.perspectives.includes('PEER') && grupo.items.length > 0))
+        .map((congelado) => congelado.cycleFormId),
+    );
+    const pares =
+      cycle.peerCount > 0
+        ? planificarPares(
+            personas.flatMap((persona) => {
+              const cycleFormId = asignaciones.get(persona.id);
+              return cycleFormId && conGruposDePar.has(cycleFormId)
+                ? [{ userId: persona.id, areaId: persona.areaId, jobLevelId: persona.jobTitle?.jobLevelId ?? null, jobTitleId: persona.jobTitleId, cycleFormId }]
+                : [];
+            }),
+            cycle.peerCount,
+          )
+        : { evaluaciones: [], sinPares: [] };
+    evaluaciones.push(...pares.evaluaciones);
+
+    return {
+      cycle,
+      congelados,
+      evaluaciones,
+      sinEvaluador,
+      sinFormulario,
+      asignaciones,
+      pares: {
+        evaluaciones: pares.evaluaciones.length,
+        sinPares: pares.sinPares.length,
+        modelosSinGrupoDePar: cycle.peerCount > 0 ? congelados.filter((congelado) => !conGruposDePar.has(congelado.cycleFormId)).map((congelado) => congelado.nombre) : [],
+      },
+    };
+  }
+
+  /**
+   * ASIGNAR UNA EVALUACION A MANO (2026-10-15).
+   *
+   * Tres usos, y los tres hacian falta: la campaña de PRUEBA —elegir a tres personas y ver el
+   * recorrido entero—; la EXCEPCION de una campaña real —quien entro despues de abrir, quien dirige
+   * un area sin area madre—; y los PARES Y CLIENTES del 360, que el reparto automatico todavia no
+   * genera.
+   *
+   * Solo con la campaña ABIERTA: antes no hay copia congelada que responder, y cerrada ya no se
+   * responde nada.
+   */
+  async assignManually(cycleId: string, body: unknown, user: AuthUser) {
+    const data = asignacionManualSchema.parse(body);
+    const tenantId = this.prisma.currentTenantId;
+    const cycle = await this.prisma.scoped.performanceCycle.findUnique({ where: { id: cycleId } });
+    if (!cycle) throw new NotFoundException({ code: 'CYCLE_NOT_FOUND' });
+    if (cycle.status !== 'OPEN') throw new ConflictException({ code: 'CYCLE_NOT_OPEN' });
+
+    const gente = await this.prisma.scoped.user.findMany({
+      where: { id: { in: [data.subjectUserId, data.evaluatorUserId] }, active: true, deletedAt: null },
+      select: { id: true, email: true },
+    });
+    if (gente.length !== new Set([data.subjectUserId, data.evaluatorUserId]).size) {
+      throw new BadRequestException({ code: 'PERSON_NOT_FOUND' });
+    }
+
+    // Sin modelo elegido, el que le toca por cargo o nivel: la misma regla que al abrir.
+    let cycleFormId = data.cycleFormId ?? null;
+    if (cycleFormId) {
+      const delCiclo = await this.prisma.scoped.performanceCycleForm.count({ where: { id: cycleFormId, cycleId } });
+      if (delCiclo === 0) throw new BadRequestException({ code: 'FORM_NOT_IN_CYCLE' });
+    } else {
+      const plan = await this.planificarCampana(cycleId);
+      cycleFormId = plan.asignaciones.get(data.subjectUserId) ?? null;
+      if (!cycleFormId) throw new BadRequestException({ code: 'NO_FORM_FOR_PERSON' });
+    }
+
+    const creada = await this.prisma.scoped.performanceReview
+      .create({
+        data: {
+          tenantId,
+          cycleId,
+          cycleFormId,
+          subjectUserId: data.subjectUserId,
+          evaluatorUserId: data.evaluatorUserId,
+          reviewerRole: data.reviewerRole,
+          assignedBy: user.id,
+        },
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          throw new ConflictException({ code: 'ALREADY_ASSIGNED' });
+        }
+        throw error;
+      });
+
+    await this.audit.record({
+      tenantId,
+      userId: user.id,
+      action: 'PERFORMANCE_REVIEW_ASSIGNED',
+      resourceType: 'performance_reviews',
+      resourceId: creada.id,
+      newValues: { ...data, cycleFormId },
+    });
+
+    const evaluador = gente.find((persona) => persona.id === data.evaluatorUserId);
+    if (evaluador) {
+      await this.notifications.notify(tenantId, {
+        eventType: 'PERFORMANCE_CYCLE_OPENED',
+        recipientUserId: evaluador.id,
+        recipientEmail: evaluador.email,
+        subject: `${cycle.name}: tienes una evaluacion por responder`,
+        body: `Te asignaron una evaluacion (${PERSPECTIVAS[data.reviewerRole].label.toLowerCase()}) del ciclo ${cycle.name}.`,
+        referenceType: 'performance_cycles',
+        referenceId: cycleId,
+      });
+    }
+    return creada;
+  }
+
+  /**
+   * ENVIAR UN RECORDATORIO AHORA (2026-10-19, pedido del cliente).
+   *
+   * El aviso automatico sale una vez, pocos dias antes del cierre. Quien lleva la campaña necesita
+   * ademas poder empujar cuando lo ve necesario —un lunes, despues del comite—, sin esperar a esa fecha.
+   *
+   * Las mismas reglas que el automatico, porque son las que evitan que los avisos dejen de leerse:
+   *   - SOLO a quien tiene algo sin entregar en ESTA campaña, con cuantas le faltan.
+   *   - UN aviso por persona, aunque deba veinte.
+   *   - NO DOS VECES EL MISMO DIA: pulsar el boton dos veces seguidas no manda dos correos. Se cuenta
+   *     y se dice cuantos se saltaron por eso.
+   */
+  async remindPending(cycleId: string, user: AuthUser) {
+    const tenantId = this.prisma.currentTenantId;
+    const cycle = await this.prisma.scoped.performanceCycle.findUnique({ where: { id: cycleId } });
+    if (!cycle) throw new NotFoundException({ code: 'CYCLE_NOT_FOUND' });
+    if (cycle.status !== 'OPEN') throw new ConflictException({ code: 'CYCLE_NOT_OPEN' });
+
+    const pendientes = await this.prisma.scoped.performanceReview.findMany({
+      where: { cycleId, status: { not: 'SUBMITTED' } },
+      select: { evaluatorUserId: true },
+    });
+    const cuantas = new Map<string, number>();
+    for (const fila of pendientes) cuantas.set(fila.evaluatorUserId, (cuantas.get(fila.evaluatorUserId) ?? 0) + 1);
+    if (cuantas.size === 0) return { enviados: 0, yaAvisadosHoy: 0, evaluadoresConPendientes: 0 };
+
+    const hoy = new Date();
+    hoy.setHours(0, 0, 0, 0);
+    const avisadosHoy = new Set(
+      (
+        await this.prisma.scoped.notification.findMany({
+          where: {
+            eventType: RECORDATORIO_MANUAL,
+            referenceId: cycleId,
+            createdAt: { gte: hoy },
+            recipientUserId: { in: [...cuantas.keys()] },
+          },
+          select: { recipientUserId: true },
+        })
+      )
+        .map((aviso) => aviso.recipientUserId)
+        .filter((id): id is string => Boolean(id)),
+    );
+
+    const gente = await this.prisma.scoped.user.findMany({
+      where: { id: { in: [...cuantas.keys()].filter((id) => !avisadosHoy.has(id)) }, active: true, deletedAt: null },
+      select: { id: true, email: true },
+    });
+    const dias = Math.ceil((cycle.endsAt.getTime() - Date.now()) / 864e5);
+    const cuando = dias > 1 ? `cierra en ${dias} dias` : dias === 1 ? 'cierra mañana' : 'cierra hoy';
+    await this.notifications.notifyMany(
+      tenantId,
+      gente.map((quien) => {
+        const total = cuantas.get(quien.id) ?? 0;
+        return {
+          eventType: RECORDATORIO_MANUAL,
+          recipientUserId: quien.id,
+          recipientEmail: quien.email,
+          subject: `${cycle.name} ${cuando}: te faltan ${total} evaluacion${total === 1 ? '' : 'es'}`,
+          body: 'Las tienes en Desempeño, dentro de tu menú. Una vez entregadas no se pueden corregir.',
+          referenceType: 'performance_cycles',
+          referenceId: cycleId,
+        };
+      }),
+    );
+
+    await this.audit.record({
+      tenantId,
+      userId: user.id,
+      action: 'PERFORMANCE_REMINDER_SENT',
+      resourceType: 'performance_cycles',
+      resourceId: cycleId,
+      newValues: { enviados: gente.length, yaAvisadosHoy: avisadosHoy.size },
+    });
+    return { enviados: gente.length, yaAvisadosHoy: avisadosHoy.size, evaluadoresConPendientes: cuantas.size };
+  }
+
+  /**
+   * QUITAR UNA EVALUACION. Solo si nadie la ha entregado —una entregada es evidencia— salvo en una
+   * campaña de PRUEBA, donde nada es evidencia de nada.
+   */
+  async deleteReview(id: string, user: AuthUser) {
+    const review = await this.prisma.scoped.performanceReview.findUnique({ where: { id }, include: { cycle: true } });
+    if (!review) throw new NotFoundException({ code: 'REVIEW_NOT_FOUND' });
+    if (review.status === 'SUBMITTED' && !review.cycle.isTest) {
+      throw new ConflictException({ code: 'ALREADY_SUBMITTED' });
+    }
+    await this.prisma.scoped.performanceReview.delete({ where: { id } });
+    await this.audit.record({
+      tenantId: this.prisma.currentTenantId,
+      userId: user.id,
+      action: 'PERFORMANCE_REVIEW_REMOVED',
+      resourceType: 'performance_reviews',
+      resourceId: id,
+      oldValues: { subjectUserId: review.subjectUserId, evaluatorUserId: review.evaluatorUserId, reviewerRole: review.reviewerRole },
+    });
+    return { ok: true as const };
+  }
+
+  /**
+   * BORRAR UNA CAMPAÑA (2026-10-15).
+   *
+   * La de prueba y la que esta en borrador, sin mas. Una REAL abierta o cerrada tambien se puede —lo
+   * pidio el cliente: mientras se aprende el modulo se abren campañas de ensayo sin marcarlas como
+   * prueba—, pero solo escribiendo su nombre: son evaluaciones, a veces firmadas, y borrarlas por un
+   * clic equivocado no tiene vuelta atras. La auditoria guarda cuantas habia y cuantas firmadas.
+   */
+  async deleteCycle(id: string, user: AuthUser, confirmacion?: string) {
+    const cycle = await this.prisma.scoped.performanceCycle.findUnique({ where: { id } });
+    if (!cycle) throw new NotFoundException({ code: 'CYCLE_NOT_FOUND' });
+    const sinPedirNada = cycle.isTest || cycle.status === 'DRAFT';
+    if (!sinPedirNada && confirmacion?.trim() !== cycle.name.trim()) {
+      throw new ConflictException({ code: 'CYCLE_DELETE_NEEDS_NAME' });
+    }
+    const [evaluaciones, firmadas] = await Promise.all([
+      this.prisma.scoped.performanceReview.count({ where: { cycleId: id } }),
+      this.prisma.scoped.performanceReview.count({ where: { cycleId: id, signedAt: { not: null } } }),
+    ]);
+    await this.prisma.scoped.performanceCycle.delete({ where: { id } });
+    await this.audit.record({
+      tenantId: this.prisma.currentTenantId,
+      userId: user.id,
+      action: 'PERFORMANCE_CYCLE_DELETED',
+      resourceType: 'performance_cycles',
+      resourceId: id,
+      oldValues: { name: cycle.name, prueba: cycle.isTest, estado: cycle.status, evaluaciones, firmadas },
+    });
+    return { ok: true as const };
+  }
+
+  /**
+   * EL PERFIL DE COMPETENCIAS DE UNA PERSONA (2026-10-15, pedido del cliente).
+   *
+   * Lo que hacen los sistemas de talento serios (Zoho People, Bizneo): ademas del resultado de cada
+   * campaña, la PERSONA tiene un perfil de habilidades que se lee solo — en que es fuerte, que tiene
+   * que desarrollar y como ha ido de una campaña a otra. Los datos ya estaban, repartidos por
+   * evaluacion; aqui se juntan competencia por competencia.
+   *
+   * La nota de cada competencia en una campaña se forma IGUAL que la nota final de la persona: se
+   * promedia dentro de cada perspectiva y se pondera con los pesos de la campaña. Si se calculara de
+   * otra forma, el perfil y el resultado de la campaña dirian cosas distintas de lo mismo.
+   *
+   * `soloLoVisible`: cuando la pide la propia persona, solo cuentan las campañas que dejan ver el
+   * resultado (y su autoevaluacion siempre), con la misma regla que «Lo tuyo».
+   */
+  async perfilDeCompetencias(userId: string, soloLoVisible: boolean) {
+    const reviews = await this.prisma.scoped.performanceReview.findMany({
+      where: {
+        subjectUserId: userId,
+        status: 'SUBMITTED',
+        ...(soloLoVisible ? { OR: [{ cycle: { visibleToEmployee: true } }, { reviewerRole: 'SELF' as const }] } : {}),
+      },
+      include: {
+        cycle: { select: { id: true, name: true, startsAt: true, isTest: true, perspectiveWeights: true } },
+        cycleForm: { select: { formSnapshot: true } },
+        answers: { select: { competencyId: true, competencyName: true, value: true, scorePct: true, gradeLabel: true } },
+      },
+    });
+
+    const escalas = new Map(
+      (
+        await this.prisma.scoped.performanceCompetency.findMany({
+          where: { id: { in: [...new Set(reviews.flatMap((review) => review.answers.map((answer) => answer.competencyId)))] } },
+          select: { id: true, scale: true, suggestedActivity: { select: { id: true, name: true } } },
+        })
+      ).map((competencia) => [competencia.id, competencia]),
+    );
+
+    const campanas = [...new Map(reviews.map((review) => [review.cycleId, review.cycle])).values()].sort(
+      (a, b) => a.startsAt.getTime() - b.startsAt.getTime(),
+    );
+
+    type PorCompetencia = {
+      competencyId: string;
+      name: string;
+      grupo: string | null;
+      formacion: { id: string; name: string } | null;
+      historia: { cycleId: string; nota: number | null; porPerspectiva: Partial<Record<Perspectiva, number>> }[];
+    };
+    const competencias = new Map<string, PorCompetencia>();
+
+    for (const campana of campanas) {
+      const suyas = reviews.filter((review) => review.cycleId === campana.id);
+      const pesos = (campana.perspectiveWeights as Partial<Record<Perspectiva, number>> | null) ?? PESOS_DE_ANTES;
+      const grupoDe = new Map<string, string>();
+      for (const review of suyas) {
+        for (const grupo of gruposDelSnapshot(review.cycleForm.formSnapshot)) {
+          for (const item of grupo.items) grupoDe.set(item.competencyId, grupo.name);
+        }
+      }
+      const notas = new Map<string, Partial<Record<Perspectiva, number[]>>>();
+      for (const review of suyas) {
+        for (const answer of review.answers) {
+          const escala = (escalas.get(answer.competencyId)?.scale ?? 'ONE_TO_FIVE') as EscalaCompetencia;
+          const pct = pctDeRespuesta(answer, escala);
+          if (pct === null) continue;
+          const rol = review.reviewerRole as Perspectiva;
+          const actual = notas.get(answer.competencyId) ?? {};
+          actual[rol] = [...(actual[rol] ?? []), pct];
+          notas.set(answer.competencyId, actual);
+          if (!competencias.has(answer.competencyId)) {
+            competencias.set(answer.competencyId, {
+              competencyId: answer.competencyId,
+              name: answer.competencyName,
+              grupo: grupoDe.get(answer.competencyId) ?? null,
+              formacion: escalas.get(answer.competencyId)?.suggestedActivity ?? null,
+              historia: [],
+            });
+          }
+        }
+      }
+      for (const [competencyId, porPerspectiva] of notas) {
+        const fila = competencias.get(competencyId);
+        if (!fila) continue;
+        fila.grupo = grupoDe.get(competencyId) ?? fila.grupo;
+        fila.historia.push({
+          cycleId: campana.id,
+          // Con la regla de la nota final: si la campaña no da peso a lo que hay (solo autoevaluacion
+          // con peso 0), se ensena la media simple para que el perfil no se quede en blanco.
+          nota:
+            notaFinal(porPerspectiva, pesos) ??
+            Math.round(
+              (Object.values(porPerspectiva).flat().reduce((a, b) => a + b, 0) / Object.values(porPerspectiva).flat().length) * 10,
+            ) / 10,
+          porPerspectiva: Object.fromEntries(
+            Object.entries(porPerspectiva).map(([rol, valores]) => [
+              rol,
+              Math.round((valores.reduce((a, b) => a + b, 0) / valores.length) * 10) / 10,
+            ]),
+          ),
+        });
+      }
+    }
+
+    return {
+      campanas: campanas.map((campana) => ({
+        cycleId: campana.id,
+        name: campana.name,
+        startsAt: campana.startsAt,
+        isTest: campana.isTest,
+        notaFinal: notaFinalDe(
+          reviews.filter((review) => review.cycleId === campana.id),
+          campana.perspectiveWeights,
+        ),
+      })),
+      competencias: [...competencias.values()],
+    };
+  }
+
+  /** Personas activas para un selector: nombre, documento, cargo y area. Nada mas. */
+  listPeople() {
+    return this.prisma.scoped.user.findMany({
+      where: { active: true, deletedAt: null },
+      orderBy: { fullName: 'asc' },
+      select: {
+        id: true,
+        fullName: true,
+        documentNumber: true,
+        jobTitle: { select: { id: true, name: true } },
+        area: { select: { id: true, name: true } },
+      },
+    });
+  }
+
+  /** Los nombres de unas personas, en un viaje. */
+  private async nombresDePersonas(ids: string[]) {
+    if (ids.length === 0) return new Map<string, string>();
+    const gente = await this.prisma.scoped.user.findMany({
+      where: { id: { in: [...new Set(ids)] } },
+      select: { id: true, fullName: true },
+    });
+    return new Map(gente.map((persona) => [persona.id, persona.fullName]));
   }
 
   async closeCycle(id: string, user: AuthUser) {
@@ -613,7 +1319,7 @@ export class PerformanceService {
       where: { evaluatorUserId: user.id, cycle: { status: 'OPEN' } },
       orderBy: [{ status: 'asc' }, { createdAt: 'asc' }],
       include: {
-        cycle: { select: { id: true, name: true, endsAt: true } },
+        cycle: { select: { id: true, name: true, endsAt: true, isTest: true } },
         // El nombre del formulario, que con varios en la misma campaña es lo que distingue una
         // evaluacion de otra en la lista de un jefe con gente de dos cargos.
         cycleForm: { select: { id: true, form: { select: { name: true } } } },
@@ -633,14 +1339,32 @@ export class PerformanceService {
       },
       orderBy: { submittedAt: 'desc' },
       include: {
-        cycle: { select: { id: true, name: true, requiresSignature: true } },
+        cycle: {
+          select: { id: true, name: true, requiresSignature: true, visibleToEmployee: true, perspectiveWeights: true, isTest: true },
+        },
         // De aqui salen las preguntas al leer lo propio: la copia congelada del formulario que le
         // toco a esta persona.
         cycleForm: { select: { id: true, formSnapshot: true, form: { select: { name: true } } } },
         answers: true,
       },
     });
-    return this.conNombres(reviews);
+
+    /*
+      LA NOTA FINAL DE CADA CAMPAÑA, la que cuenta (2026-10-15): las perspectivas ponderadas con los
+      pesos de la campaña. Solo si la campaña deja ver el resultado: si no, la persona ve su
+      autoevaluacion y nada mas, como antes.
+    */
+    const finalPorCiclo = new Map<string, number | null>();
+    for (const review of reviews) {
+      if (finalPorCiclo.has(review.cycleId) || !review.cycle.visibleToEmployee) continue;
+      const delCiclo = reviews.filter((otra) => otra.cycleId === review.cycleId);
+      finalPorCiclo.set(review.cycleId, notaFinalDe(delCiclo, review.cycle.perspectiveWeights));
+    }
+
+    return (await this.conNombres(reviews)).map((review) => ({
+      ...anonimizarParaElEvaluado(review),
+      notaFinal: finalPorCiclo.get(review.cycleId) ?? null,
+    }));
   }
 
   /**
@@ -673,8 +1397,23 @@ export class PerformanceService {
       throw new ForbiddenException({ code: 'NOT_SUBMITTED_YET' });
     }
 
+    /*
+      LA AUTOEVALUACION, AL LADO, si la campaña lo permite (2026-10-15). Solo al JEFE que califica, y
+      solo si la persona ya la entrego: una a medias no es una opinion.
+    */
+    let autoevaluacion: { competencyId: string; gradeLabel: string | null; value: number | null; comment: string | null }[] | null = null;
+    if (esEvaluador && review.reviewerRole === 'MANAGER' && review.cycle.managerSeesSelf) {
+      const propia = await this.prisma.scoped.performanceReview.findFirst({
+        where: { cycleId: review.cycleId, subjectUserId: review.subjectUserId, reviewerRole: 'SELF', status: 'SUBMITTED' },
+        select: { answers: { select: { competencyId: true, gradeLabel: true, value: true, comment: true } } },
+      });
+      autoevaluacion = propia?.answers ?? null;
+    }
+
     const [nombres] = await Promise.all([this.conNombres([review])]);
-    return nombres[0];
+    const leida = nombres[0] ? { ...nombres[0], autoevaluacion } : nombres[0];
+    // La persona evaluada no sabe QUE par o QUE colaborador la califico: sin eso nadie es sincero.
+    return esEvaluado && !esEvaluador && !puedeVerTodo && leida ? anonimizarParaElEvaluado(leida) : leida;
   }
 
   /**
@@ -696,39 +1435,88 @@ export class PerformanceService {
 
     // La copia congelada sale del formulario QUE LE TOCO A ESTA PERSONA, no del ciclo: en la misma
     // campaña el conductor y el analista responden formularios distintos.
-    const snapshot = review.cycleForm.formSnapshot as unknown as {
-      items: { competencyId: string; name: string; scale: EscalaCompetencia; weight: number }[];
-    } | null;
-    if (!snapshot) throw new ConflictException({ code: 'CYCLE_WITHOUT_FORM' });
+    if (!review.cycleForm.formSnapshot) throw new ConflictException({ code: 'CYCLE_WITHOUT_FORM' });
 
-    const porCompetencia = new Map(snapshot.items.map((item) => [item.competencyId, item]));
-    const respuestas = data.answers.filter((respuesta) => porCompetencia.has(respuesta.competencyId));
-    if (respuestas.length === 0) throw new BadRequestException({ code: 'ANSWERS_NOT_IN_FORM' });
+    /*
+      SOLO LOS GRUPOS DE SU PERSPECTIVA (2026-10-15). Si los objetivos los califica solo el jefe, lo
+      que mande la autoevaluacion sobre ellos se ignora: no se le pregunto.
+    */
+    const grupos = gruposParaPerspectiva(gruposDelSnapshot(review.cycleForm.formSnapshot), review.reviewerRole);
+    const porRespuesta = new Map(data.answers.map((respuesta) => [respuesta.competencyId, respuesta]));
 
-    const nota = calcularNota(
-      respuestas.map((respuesta) => {
-        const item = porCompetencia.get(respuesta.competencyId);
-        return {
-          escala: item?.scale ?? 'TEXT_ONLY',
-          valor: respuesta.value,
-          peso: item?.weight ?? 1,
-        };
-      }),
-    );
+    type Fila = {
+      competencyId: string;
+      competencyName: string;
+      value: number | null;
+      scorePct: number | null;
+      gradeLabel: string | null;
+      comment: string | null;
+    };
+    const filas: Fila[] = [];
+    const notaPorGrupo: { peso: number; respuestas: { pct: number | null; peso: number }[] }[] = [];
+
+    for (const grupo of grupos) {
+      const delGrupo: { pct: number | null; peso: number }[] = [];
+      for (const item of grupo.items) {
+        const respuesta = porRespuesta.get(item.competencyId);
+        if (!respuesta) continue;
+        const comentario = respuesta.comment?.trim() || null;
+        let value: number | null = null;
+        let pct: number | null = null;
+        let gradeLabel: string | null = null;
+
+        if (esPreguntaAbierta(item)) {
+          // Una pregunta abierta se responde escribiendo: sin texto, no hay respuesta.
+          if (!comentario) continue;
+        } else if (grupo.grades) {
+          // EL GRADO, NO EL PUNTAJE: el servidor saca el puntaje de la escala congelada, y un
+          // indice fuera de ella se rechaza en vez de inventarle un valor.
+          const indice = respuesta.gradeIndex ?? null;
+          if (indice === null) continue;
+          const grado = grupo.grades[indice];
+          if (!grado) throw new BadRequestException({ code: 'GRADE_NOT_IN_SCALE', competencyId: item.competencyId });
+          value = grado.value;
+          pct = grado.value;
+          gradeLabel = grado.label;
+          if (grupo.commentMode === 'REQUIRED' && !comentario) {
+            throw new BadRequestException({ code: 'COMMENT_REQUIRED', competencyId: item.competencyId, name: item.name });
+          }
+        } else {
+          value = respuesta.value;
+          pct = notaDeRespuesta(item.scale, value);
+        }
+
+        delGrupo.push({ pct, peso: item.weight });
+        filas.push({
+          competencyId: item.competencyId,
+          // El nombre se guarda con la respuesta: la competencia puede renombrarse, y lo que se
+          // respondio tiene que poder leerse dentro de cinco años tal como se pregunto.
+          competencyName: item.name,
+          value,
+          scorePct: pct,
+          gradeLabel,
+          comment: grupo.commentMode === 'OFF' && !esPreguntaAbierta(item) ? null : comentario,
+        });
+      }
+      notaPorGrupo.push({ peso: grupo.weight, respuestas: delGrupo });
+    }
+    if (filas.length === 0) throw new BadRequestException({ code: 'ANSWERS_NOT_IN_FORM' });
+
+    const nota = calcularNotaPorGrupos(notaPorGrupo);
 
     const tenantId = this.prisma.currentTenantId;
     await this.prisma.scoped.$transaction(async (tx) => {
       await tx.performanceAnswer.deleteMany({ where: { reviewId: id } });
       await tx.performanceAnswer.createMany({
-        data: respuestas.map((respuesta) => ({
+        data: filas.map((fila) => ({
           tenantId,
           reviewId: id,
-          competencyId: respuesta.competencyId,
-          // El nombre se guarda con la respuesta: la competencia puede renombrarse, y lo que se
-          // respondio tiene que poder leerse dentro de cinco años tal como se pregunto.
-          competencyName: porCompetencia.get(respuesta.competencyId)?.name ?? 'Competencia',
-          value: respuesta.value,
-          comment: respuesta.comment ?? null,
+          competencyId: fila.competencyId,
+          competencyName: fila.competencyName,
+          value: fila.value,
+          scorePct: fila.scorePct === null ? null : new Prisma.Decimal(Math.round(fila.scorePct * 100) / 100),
+          gradeLabel: fila.gradeLabel,
+          comment: fila.comment,
         })),
       });
       await tx.performanceReview.update({
@@ -863,7 +1651,7 @@ export class PerformanceService {
     const respuestas = entregadas.length
       ? await this.prisma.scoped.performanceAnswer.findMany({
           where: { reviewId: { in: entregadas.map((review) => review.id) } },
-          select: { reviewId: true, competencyId: true, competencyName: true, value: true },
+          select: { reviewId: true, competencyId: true, competencyName: true, value: true, scorePct: true, gradeLabel: true },
         })
       : [];
 
@@ -916,6 +1704,74 @@ export class PerformanceService {
       })
       .sort(ordenarPorPromedio);
 
+    /*
+      POR GRUPO DEL MODELO (2026-10-15): «valores 82 %, competencias laborales 64 %». Es la primera
+      lectura de una campaña por competencias —en que BLOQUE estamos flojos— antes de bajar a cada
+      competencia. El grupo de cada respuesta sale de la copia congelada de su formulario, no del
+      modelo de hoy, que puede haber cambiado.
+    */
+    const grupoDeRespuesta = new Map<string, string>();
+    for (const cycleForm of await this.prisma.scoped.performanceCycleForm.findMany({
+      where: { cycleId: id },
+      select: { id: true, formSnapshot: true },
+    })) {
+      for (const grupo of gruposDelSnapshot(cycleForm.formSnapshot)) {
+        for (const item of grupo.items) grupoDeRespuesta.set(`${cycleForm.id}:${item.competencyId}`, grupo.name);
+      }
+    }
+    const nombresDeGrupo = new Map<string, string>();
+    for (const fila of respuestas) {
+      const review = evaluacionDe.get(fila.reviewId);
+      const grupo = review ? grupoDeRespuesta.get(`${review.cycleFormId}:${fila.competencyId}`) : undefined;
+      if (grupo) nombresDeGrupo.set(`${fila.reviewId}:${fila.competencyId}`, grupo);
+    }
+    const porGrupo = [...new Set(nombresDeGrupo.values())]
+      .map((nombre) => {
+        const suyas = respuestas.filter((fila) => nombresDeGrupo.get(`${fila.reviewId}:${fila.competencyId}`) === nombre);
+        const pcts = suyas
+          .map((fila) => pctDeRespuesta(fila, (porId.get(fila.competencyId)?.scale ?? 'ONE_TO_FIVE') as EscalaCompetencia))
+          .filter((pct): pct is number => pct !== null);
+        return {
+          nombre,
+          respuestas: pcts.length,
+          promedio: pcts.length ? Math.round((pcts.reduce((a, b) => a + b, 0) / pcts.length) * 10) / 10 : null,
+        };
+      })
+      .sort(ordenarPorPromedio);
+
+    /*
+      LA NOTA FINAL DE CADA PERSONA (2026-10-15): sus perspectivas ponderadas con los pesos de la
+      campaña. Es la que se le comunica y la que se compara; el promedio de «todas las evaluaciones»
+      mezclaba lo que se puso cada uno con lo que le puso su jefe.
+    */
+    const porPersona = new Map<string, typeof items>();
+    for (const review of items) {
+      porPersona.set(review.subjectUserId, [...(porPersona.get(review.subjectUserId) ?? []), review]);
+    }
+    const personas = [...porPersona.entries()].map(([subjectUserId, suyas]) => {
+      const primera = suyas[0];
+      const entregadasSuyas = suyas.filter((review) => review.status === 'SUBMITTED' && review.score !== null);
+      const porPerspectiva: Partial<Record<Perspectiva, number>> = {};
+      for (const perspectiva of new Set(entregadasSuyas.map((review) => review.reviewerRole as Perspectiva))) {
+        const notas = entregadasSuyas.filter((review) => review.reviewerRole === perspectiva).map((review) => Number(review.score));
+        porPerspectiva[perspectiva] = Math.round((notas.reduce((a, b) => a + b, 0) / notas.length) * 10) / 10;
+      }
+      return {
+        subjectUserId,
+        subjectName: primera?.subjectName ?? null,
+        subjectArea: primera?.subjectArea ?? null,
+        subjectJobTitle: primera?.subjectJobTitle ?? null,
+        evaluaciones: suyas.length,
+        entregadas: suyas.filter((review) => review.status === 'SUBMITTED').length,
+        porPerspectiva,
+        notaFinal: notaFinalDe(suyas, cycle.perspectiveWeights),
+      };
+    });
+    const finales = personas.map((persona) => persona.notaFinal).filter((nota): nota is number => nota !== null);
+    const promedioFinal = finales.length
+      ? Math.round((finales.reduce((a, b) => a + b, 0) / finales.length) * 10) / 10
+      : null;
+
     const agrupar = (campo: 'areaRaiz' | 'subjectArea' | 'subjectJobTitle') =>
       [...new Set(items.map((review) => review[campo] ?? null))]
         .filter((nombre): nombre is string => Boolean(nombre))
@@ -962,6 +1818,10 @@ export class PerformanceService {
         sentidos: quien se sobrevalora mucho, y el jefe que califica a todos igual.
       */
       brecha: brechaDeAutoevaluacion(items),
+      porGrupo,
+      personas,
+      promedioFinal,
+      pesos: (cycle.perspectiveWeights as Partial<Record<Perspectiva, number>> | null) ?? PESOS_DE_ANTES,
       items,
     };
   }
@@ -974,7 +1834,8 @@ export class PerformanceService {
    */
   private async comparacionConElAnterior(cycle: { id: string; startsAt: Date }) {
     const anterior = await this.prisma.scoped.performanceCycle.findFirst({
-      where: { status: 'CLOSED', startsAt: { lt: cycle.startsAt } },
+      // Una campaña de PRUEBA no es historia: compararse con ella mentiria.
+      where: { status: 'CLOSED', isTest: false, startsAt: { lt: cycle.startsAt } },
       orderBy: { startsAt: 'desc' },
       select: { id: true, name: true, startsAt: true },
     });
@@ -1026,7 +1887,25 @@ export class PerformanceService {
         entregada: item.status === 'SUBMITTED',
         score: item.score === null ? null : Number(item.score),
         firmadaEn: item.signedAt,
+        perspectiva: PERSPECTIVAS[item.reviewerRole as Perspectiva]?.label,
       })),
+      {
+        perspectivas: (['MANAGER', 'SELF', 'PEER', 'DIRECT_REPORT', 'CLIENT'] as Perspectiva[])
+          .filter((clave) => datos.personas.some((persona) => persona.porPerspectiva[clave] !== undefined))
+          .map((clave) => ({ clave, rotulo: PERSPECTIVAS[clave].label })),
+        notasFinales: datos.personas.map((persona) => ({
+          nombre: persona.subjectName,
+          cargo: persona.subjectJobTitle,
+          area: persona.subjectArea,
+          porPerspectiva: persona.porPerspectiva,
+          notaFinal: persona.notaFinal,
+        })),
+        porGrupo: datos.porGrupo,
+        pesos: Object.entries(datos.pesos)
+          .filter(([, peso]) => (peso ?? 0) > 0)
+          .map(([clave, peso]) => `${PERSPECTIVAS[clave as Perspectiva].label} ${peso}`)
+          .join(' · '),
+      },
     );
 
     // El nombre lleva el ciclo y la fecha: dos descargas del mismo ciclo en semanas distintas no
@@ -1089,6 +1968,9 @@ export class PerformanceService {
  * Fuera de la clase porque no consulta nada, y en un solo sitio porque se usa para la campaña
  * entera y para cada formulario: contarlas dos veces con dos codigos es como acaban sin cuadrar.
  */
+/** El tipo de aviso del recordatorio que se manda a mano: con el se sabe a quien ya se aviso hoy. */
+const RECORDATORIO_MANUAL = 'PERFORMANCE_MANUAL_REMINDER';
+
 /** Como se dice cada estado de ciclo en un archivo que lee alguien de fuera. */
 const ESTADO_DE_CICLO: Record<string, string> = {
   DRAFT: 'Borrador',
@@ -1119,12 +2001,60 @@ function resumirEvaluaciones(reviews: { status: string; score: Prisma.Decimal | 
  * Si las dos funciones divergieran, la nota de una persona y el promedio de su competencia dirian
  * cosas distintas sobre los mismos numeros.
  */
-function promediarRespuestas(escala: EscalaCompetencia, filas: { value: number | null }[]): number | null {
+function promediarRespuestas(
+  escala: EscalaCompetencia,
+  filas: { value: number | null; scorePct?: Prisma.Decimal | null; gradeLabel?: string | null }[],
+): number | null {
   const notas = filas
-    .map((fila) => notaDeRespuesta(escala, fila.value))
+    .map((fila) => pctDeRespuesta(fila, escala))
     .filter((nota): nota is number => nota !== null);
   if (notas.length === 0) return null;
   return Math.round((notas.reduce((suma, nota) => suma + nota, 0) / notas.length) * 10) / 10;
+}
+
+/**
+ * UNA RESPUESTA EN PORCENTAJE. Las de ahora lo traen guardado (`scorePct`, calculado al entregar con
+ * la escala del grupo); las de antes se calculan con la escala de su competencia, como siempre. Una
+ * respuesta con grados y sin `scorePct` es «No aplica» o abierta: no tiene nota, y no se le inventa.
+ */
+function pctDeRespuesta(
+  fila: { value: number | null; scorePct?: Prisma.Decimal | null; gradeLabel?: string | null },
+  escala: EscalaCompetencia,
+): number | null {
+  if (fila.scorePct !== undefined && fila.scorePct !== null) return Number(fila.scorePct);
+  if (fila.gradeLabel) return null;
+  return notaDeRespuesta(escala, fila.value);
+}
+
+/**
+ * LA NOTA FINAL DE UNA PERSONA EN UNA CAMPAÑA: sus evaluaciones entregadas, promediadas dentro de
+ * cada perspectiva y ponderadas entre ellas con los pesos de la campaña. Las campañas de antes no
+ * tienen pesos: alli la nota final es la del jefe.
+ */
+function notaFinalDe(
+  reviews: { reviewerRole: string; status: string; score: Prisma.Decimal | null | unknown }[],
+  pesos: Prisma.JsonValue | null,
+): number | null {
+  const porPerspectiva: Partial<Record<Perspectiva, number[]>> = {};
+  for (const review of reviews) {
+    if (review.status !== 'SUBMITTED' || review.score === null || review.score === undefined) continue;
+    const rol = review.reviewerRole as Perspectiva;
+    porPerspectiva[rol] = [...(porPerspectiva[rol] ?? []), Number(review.score)];
+  }
+  return notaFinal(porPerspectiva, (pesos as Partial<Record<Perspectiva, number>> | null) ?? PESOS_DE_ANTES);
+}
+
+/**
+ * LO QUE VE LA PERSONA EVALUADA de quien la califico: el nombre de su jefe si; el de un par, un
+ * colaborador o un cliente, no. Sin anonimato nadie le dice a un compañero lo que de verdad piensa,
+ * y el 360 se convierte en un intercambio de cortesias.
+ */
+function anonimizarParaElEvaluado<T extends { reviewerRole: string; evaluatorName: string | null; evaluatorUserId: string }>(
+  review: T,
+): T {
+  const perspectiva = PERSPECTIVAS[review.reviewerRole as Perspectiva];
+  if (!perspectiva?.anonima) return review;
+  return { ...review, evaluatorName: null, evaluatorUserId: '' };
 }
 
 /**

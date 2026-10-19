@@ -9,6 +9,8 @@ import {
   jobTitleTypeSchema,
   jobTitleTypeUpdateSchema,
   jobTitleUpdateSchema,
+  jobLevelSchema,
+  jobLevelUpdateSchema,
   normSchema,
   normUpdateSchema,
   processSchema,
@@ -54,6 +56,7 @@ export const CATALOG_KEYS = [
   'processes',
   'job-title-types',
   'job-titles',
+  'job-levels',
   'services',
   'regionals',
   'norms',
@@ -287,7 +290,10 @@ const CATALOG_DESCRIPTORS: Record<CatalogKey, CatalogDescriptor> = {
     list: (prisma) =>
       prisma.jobTitle.findMany({
         orderBy: { displayOrder: 'asc' },
-        include: { jobTitleType: { select: { id: true, code: true, name: true } } },
+        include: {
+          jobTitleType: { select: { id: true, code: true, name: true } },
+          jobLevel: { select: { id: true, code: true, name: true } },
+        },
       }),
     findById: (prisma, id) => prisma.jobTitle.findUnique({ where: { id } }),
     create: async (prisma, tenantId, body) => {
@@ -300,6 +306,7 @@ const CATALOG_DESCRIPTORS: Record<CatalogKey, CatalogDescriptor> = {
           active: data.active,
           displayOrder: data.displayOrder,
           jobTitleTypeId: data.jobTitleTypeId,
+          jobLevelId: data.jobLevelId ?? null,
         },
       });
     },
@@ -312,6 +319,7 @@ const CATALOG_DESCRIPTORS: Record<CatalogKey, CatalogDescriptor> = {
           ...(data.active !== undefined && { active: data.active }),
           ...(data.displayOrder !== undefined && { displayOrder: data.displayOrder }),
           ...(data.jobTitleTypeId !== undefined && { jobTitleTypeId: data.jobTitleTypeId }),
+          ...(data.jobLevelId !== undefined && { jobLevelId: data.jobLevelId }),
         },
       });
     },
@@ -327,6 +335,42 @@ const CATALOG_DESCRIPTORS: Record<CatalogKey, CatalogDescriptor> = {
         cuenta(users, 'persona', 'personas'),
         cuenta(activityJobTitles, 'formacion', 'formaciones'),
       ];
+    },
+  },
+
+  /*
+    NIVELES DE CARGO (2026-10-15): directivo, gerencial, profesional, auxiliar. Deciden que modelo de
+    desempeño responde cada quien sin mantener un formulario por cada uno de 200 cargos.
+  */
+  'job-levels': {
+    list: (prisma) => prisma.jobLevel.findMany({ orderBy: { displayOrder: 'asc' } }),
+    findById: (prisma, id) => prisma.jobLevel.findUnique({ where: { id } }),
+    create: async (prisma, tenantId, body) => {
+      const data = jobLevelSchema.parse(body);
+      return prisma.jobLevel.create({
+        data: { tenantId, code: data.code, name: data.name, active: data.active, displayOrder: data.displayOrder },
+      });
+    },
+    update: async (prisma, id, body) => {
+      const data = jobLevelUpdateSchema.parse(body);
+      return prisma.jobLevel.update({
+        where: { id },
+        data: {
+          ...(data.name !== undefined && { name: data.name }),
+          ...(data.active !== undefined && { active: data.active }),
+          ...(data.displayOrder !== undefined && { displayOrder: data.displayOrder }),
+        },
+      });
+    },
+    remove: async (prisma, id) => {
+      await prisma.jobLevel.delete({ where: { id } });
+    },
+    references: async (prisma, id) => {
+      const [cargos, modelos] = await Promise.all([
+        prisma.jobTitle.count({ where: { jobLevelId: id } }),
+        prisma.performanceFormJobLevel.count({ where: { jobLevelId: id } }),
+      ]);
+      return [cuenta(cargos, 'cargo', 'cargos'), cuenta(modelos, 'modelo de desempeño', 'modelos de desempeño')];
     },
   },
 

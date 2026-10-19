@@ -11,6 +11,7 @@ export type CatalogKey =
   | 'processes'
   | 'job-title-types'
   | 'job-titles'
+  | 'job-levels'
   | 'services'
   | 'regionals'
   | 'norms'
@@ -25,6 +26,9 @@ export interface CatalogRow {
   // Campos especificos por catalogo (presentes solo donde aplican):
   jobTitleTypeId?: string;
   jobTitleType?: { id: string; code: string; name: string };
+  /** Nivel del cargo (2026-10-15): decide que modelo de desempeño responde quien lo ocupa. */
+  jobLevelId?: string | null;
+  jobLevel?: { id: string; code: string; name: string } | null;
   annualHoursRequired?: number | null;
   colorHex?: string | null;
   isSystem?: boolean;
@@ -206,6 +210,8 @@ export interface UserRow {
   area: { id: string; code: string; name: string };
   regional: { id: string; code: string; name: string } | null;
   service: { id: string; code: string; name: string } | null;
+  /** Jefe inmediato, solo cuando no es el responsable de su area (2026-10-15). */
+  manager?: { id: string; fullName: string } | null;
   role: { id: string; code: string; name: string };
 }
 
@@ -228,6 +234,8 @@ export interface CreateUserBody {
   areaId: string;
   regionalId?: string | null;
   serviceId?: string | null;
+  /** Jefe inmediato. Vacio = el responsable de su area o sub-area. */
+  managerUserId?: string | null;
   roleCode?: 'ADMIN' | 'ANALISTA' | 'USUARIO';
   hiredAt?: string | null;
   birthDate?: string | null;

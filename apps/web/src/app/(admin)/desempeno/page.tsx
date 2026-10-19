@@ -1,20 +1,31 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { listCatalog } from '@/lib/admin-api';
 import {
+  Activity,
+  BellRing,
   CalendarRange,
+  Columns3,
+  LayoutGrid,
+  List,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
   Copy,
   Download,
+  FlaskConical,
   Info,
+  Layers,
   ListChecks,
+  Pencil,
   Play,
   Plus,
   Square,
-  X,
+  Trash2,
+  UserPlus,
+  ArrowLeft,
 } from 'lucide-react';
 import {
   ESCALAS,
@@ -26,8 +37,11 @@ import {
   cerrarCiclo,
   crearCiclo,
   crearCompetencia,
+  borrarCiclo,
+  recordarPendientes,
+  borrarCompetencia,
+  duplicarCompetencia,
   getConsolidado,
-  guardarFormulario,
   listCiclos,
   listCompetencias,
   listFormularios,
@@ -40,10 +54,13 @@ import {
   type ResultadoDeCompetencia,
   type EscalaCompetencia,
   type Formulario,
+  type Perspectiva,
+  type ResultadoDePersona,
 } from '@/lib/performance-api';
-import { listCatalog, type CatalogRow } from '@/lib/admin-api';
+import { PERSPECTIVAS } from '@neo-pulse/shared';
 import { ApiError, motivoDelError } from '@/lib/api';
-import { Escala } from '@/components/ui/escala';
+import { Modelos } from '@/components/modules/desempeno/modelos';
+import { AsignarAMano, RevisarAntesDeAbrir } from '@/components/modules/desempeno/campanas';
 import { useCan } from '@/components/providers/session-provider';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/components/ui/cn';
@@ -51,7 +68,18 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Modal } from '@/components/ui/modal';
+import { Ayuda } from '@/components/ui/ayuda';
 import { Select } from '@/components/ui/select';
+import { SelectorDeVista, useVista } from '@/components/modules/desempeno/selector-de-vista';
+import {
+  BotonDeFiltros,
+  BotonHerramientas,
+  BuscadorDesplegable,
+  useHerramientas,
+  EtiquetaDeFiltro,
+  InterruptorDeFiltro,
+  OpcionesDeFiltro,
+} from '@/components/modules/desempeno/barra-de-lista';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusPill } from '@/components/ui/status-pill';
 import { Table, TBody, Td, Th, THead, Tr } from '@/components/ui/table';
@@ -66,16 +94,15 @@ import { usePaginacion } from '@/components/ui/use-paginacion';
  * capacitacion, y la navegacion es donde primero se mezclan las cosas — un modulo metido bajo
  * "Formaciones" acaba compartiendo filtros, indicadores y, tarde o temprano, tablas.
  *
- * Tres pestanas, tres publicos:
+ * Tres pestanas (2026-10-15), en el orden en que se usan durante el año:
  *
- *   Evaluar        el jefe que califica, y quien se autoevalua. La abre todo el mundo.
- *   Ciclos         Gestion Humana: abrir la campaña y ver como va.
- *   Que se evalua  el catalogo: competencias y formularios. Se toca una vez al año.
- *
- * "Evaluar" va PRIMERA aunque sea la ultima en construirse: es la que abre mas gente y la unica con
- * algo que hacer hoy.
+ *   Campañas       abrir la campaña, probarla, asignar a mano y ver resultados.
+ *   Modelos        lo que responde cada linea de cargos, por grupos. Se arma una vez al año.
+ *   Mi biblioteca  las competencias propias de la empresa, de donde salen los modelos.
+ *   Inicio         lo del dia a dia, y la que se abre al entrar (2026-10-19): pendientes, firmas,
+ *                  evolucion, lo que falta configurar y las acciones rapidas.
  */
-type Pestana = 'ciclos' | 'catalogo';
+type Pestana = 'ciclos' | 'modelos' | 'catalogo' | 'seguimiento';
 
 /**
  * ADMINISTRAR EL DESEMPENO: la campaña y lo que se pregunta. CALIFICAR NO ESTA AQUI (Decision #140).
@@ -96,7 +123,13 @@ type Pestana = 'ciclos' | 'catalogo';
  */
 export default function DesempenoPage() {
   const puedeGestionar = useCan()('performance:manage');
-  const [pestana, setPestana] = useState<Pestana>('ciclos');
+  const [pestana, setPestana] = useState<Pestana>('seguimiento');
+  /*
+    EN FOCO: con el constructor de un modelo o los resultados de una campaña abiertos, la página
+    esconde su título y sus pestañas para darles todo el alto, sin tapar la barra lateral ni la
+    superior de la aplicación (2026-10-15, pedido del cliente).
+  */
+  const [foco, setFoco] = useState(false);
 
   /*
     SIN PERMISO DE GESTION, ESTA PANTALLA NO TIENE NADA — y se dice a donde ir.
@@ -126,35 +159,30 @@ export default function DesempenoPage() {
 
   return (
     <div>
+      {foco ? null : (
+      <>
       <h1 className="font-display text-[28px] font-semibold text-ink-900">Desempeño</h1>
       <p className="mt-1 text-sm leading-relaxed text-ink-500">
         Como lo esta haciendo cada persona en su cargo. No se mezcla con la formacion.
       </p>
 
       <div className="mb-5 mt-5 inline-flex gap-1 rounded-full bg-paper p-1">
-        <Tab id="ciclos" activa={pestana} onSelect={setPestana} icon={CalendarRange} label="Ciclos" />
-        <Tab id="catalogo" activa={pestana} onSelect={setPestana} icon={ListChecks} label="Que se evalua" />
+        <Tab id="seguimiento" activa={pestana} onSelect={setPestana} icon={Activity} label="Inicio" />
+        <Tab id="ciclos" activa={pestana} onSelect={setPestana} icon={CalendarRange} label="Campañas" />
+        <Tab id="modelos" activa={pestana} onSelect={setPestana} icon={Layers} label="Modelos" />
+        <Tab id="catalogo" activa={pestana} onSelect={setPestana} icon={ListChecks} label="Mi biblioteca" />
       </div>
-
       {/*
-        Y SE DICE DONDE SE CALIFICA. Quitar algo de un sitio sin decir a donde se fue es como se
-        genera el correo de "ya no me aparece"; el enlace lo lleva al unico sitio que hay.
+        Se quito la linea «Si tienes gente a cargo, tus evaluaciones estan en Desempeño» (2026-10-19,
+        pedido del cliente: no hace falta). Quien califica entra por su menu; quien administra ya lo sabe.
       */}
-      <p className="mb-5 flex flex-wrap items-center gap-1.5 text-sm text-ink-500">
-        <ClipboardCheck className="h-4 w-4 shrink-0 text-ink-300" strokeWidth={1.75} aria-hidden="true" />
-        Si tienes gente a cargo, tus evaluaciones estan en
-        <Link
-          href="/mi-desempeno"
-          className="focus-ring rounded font-medium underline decoration-line-strong underline-offset-2"
-          style={{ color: 'var(--brand-primary)' }}
-        >
-          Desempeno
-        </Link>
-        , en tu menu.
-      </p>
+      </>
+      )}
 
-      {pestana === 'ciclos' ? <Ciclos /> : null}
+      {pestana === 'ciclos' ? <Ciclos onFoco={setFoco} /> : null}
+      {pestana === 'modelos' ? <Modelos onFoco={setFoco} /> : null}
       {pestana === 'catalogo' ? <Catalogo /> : null}
+      {pestana === 'seguimiento' ? <SeguimientoGeneral onFoco={setFoco} onIr={setPestana} /> : null}
     </div>
   );
 }
@@ -192,7 +220,7 @@ function Tab({
 
 // ─────────────────────────────  CICLOS  ─────────────────────────────
 
-function Ciclos() {
+function Ciclos({ onFoco }: { onFoco: (enFoco: boolean) => void }) {
   const { showToast } = useToast();
   const [ciclos, setCiclos] = useState<Ciclo[] | null>(null);
   const [formularios, setFormularios] = useState<Formulario[]>([]);
@@ -200,6 +228,35 @@ function Ciclos() {
   const [apertura, setApertura] = useState<{ ciclo: Ciclo; resultado: AperturaDeCiclo } | null>(null);
   const [consolidado, setConsolidado] = useState<Consolidado | null>(null);
   const [ocupado, setOcupado] = useState<string | null>(null);
+  const [revisando, setRevisando] = useState<Ciclo | null>(null);
+  const [busca, setBusca] = useState('');
+  const [filtroEstado, setFiltroEstado] = useState<'TODAS' | 'DRAFT' | 'OPEN' | 'CLOSED'>('TODAS');
+  const [conPruebas, setConPruebas] = useState(true);
+  const [filtroAnio, setFiltroAnio] = useState('');
+  const { vista, setVista, fijada, alternarCandado } = useVista('desempeno.campanas', VISTAS_DE_CAMPANAS);
+  const herramientas = useHerramientas('desempeno.campanas');
+  const filtrosDeCampanas = (filtroEstado !== 'TODAS' ? 1 : 0) + (filtroAnio ? 1 : 0) + (conPruebas ? 0 : 1) + (busca.trim() ? 1 : 0);
+  useEffect(() => onFoco(consolidado !== null), [consolidado, onFoco]);
+  const [asignando, setAsignando] = useState<Ciclo | null>(null);
+  const [borrando, setBorrando] = useState<Ciclo | null>(null);
+
+  const [confirmacion, setConfirmacion] = useState('');
+  const pideNombre = (ciclo: Ciclo) => !ciclo.isTest && ciclo.status !== 'DRAFT';
+
+  const borrar = async (ciclo: Ciclo) => {
+    setOcupado(ciclo.id);
+    try {
+      await borrarCiclo(ciclo.id, pideNombre(ciclo) ? confirmacion : undefined);
+      setConfirmacion('');
+      showToast({ kind: 'success', title: 'Campaña eliminada' });
+      cargar();
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo eliminar', description: motivoDelError(error) });
+    } finally {
+      setOcupado(null);
+      setBorrando(null);
+    }
+  };
 
   const cargar = () => {
     void listCiclos()
@@ -215,10 +272,16 @@ function Ciclos() {
     setOcupado(ciclo.id);
     try {
       const resultado = await abrirCiclo(ciclo.id);
-      setApertura({ ciclo, resultado });
+      setRevisando(null);
+      if (ciclo.isTest) {
+        showToast({ kind: 'success', title: 'Campaña de prueba abierta', description: 'Ahora asigna a mano las evaluaciones.' });
+        setAsignando({ ...ciclo, status: 'OPEN' });
+      } else {
+        setApertura({ ciclo, resultado });
+      }
       cargar();
     } catch (error) {
-      showToast({ kind: 'danger', title: 'No se pudo abrir el ciclo', description: porQueNoSePudo(error) });
+      showToast({ kind: 'danger', title: 'No se pudo abrir la campaña', description: porQueNoSePudo(error) });
     } finally {
       setOcupado(null);
     }
@@ -228,7 +291,7 @@ function Ciclos() {
     setOcupado(ciclo.id);
     try {
       await cerrarCiclo(ciclo.id);
-      showToast({ kind: 'success', title: 'Ciclo cerrado' });
+      showToast({ kind: 'success', title: 'Campaña cerrada' });
       cargar();
     } catch (error) {
       showToast({ kind: 'danger', title: 'No se pudo cerrar', description: motivoDelError(error) });
@@ -239,120 +302,369 @@ function Ciclos() {
 
   if (!ciclos) return <Skeleton className="h-64 w-full rounded-xl" />;
 
+  // LOS RESULTADOS OCUPAN EL CONTENIDO, con la barra lateral y la superior a la vista (2026-10-15).
+  if (consolidado) return <VerConsolidado datos={consolidado} onCerrar={() => setConsolidado(null)} />;
+
+  /*
+    BUSCAR, FILTRAR Y VER DE VARIAS FORMAS (2026-10-19, pedido del cliente). Con dos campañas sobra;
+    con las de varios años, mas las de prueba, hace falta encontrar la que se busca y ver de un vistazo
+    que esta abierto.
+  */
+  const anios = [...new Set(ciclos.map((ciclo) => new Date(ciclo.startsAt).getFullYear()))].sort((a, b) => b - a);
+  const termino = busca.trim().toLowerCase();
+  const filtradas = ciclos.filter(
+    (ciclo) =>
+      (filtroEstado === 'TODAS' || ciclo.status === filtroEstado) &&
+      (conPruebas || !ciclo.isTest) &&
+      (!filtroAnio || String(new Date(ciclo.startsAt).getFullYear()) === filtroAnio) &&
+      (!termino || `${ciclo.name} ${ciclo.forms.map((fila) => fila.form.name).join(' ')}`.toLowerCase().includes(termino)),
+  );
+
+  /*
+    LAS ACCIONES DE UNA CAMPAÑA, COMO EN UN CRM (2026-10-19, pedido del cliente: «eliminar solo a la
+    derecha», «que se vea mas sofisticado»). Tres niveles, y cada uno se ve distinto:
+
+      1. LA PRINCIPAL, llena en el color de la empresa: lo que se viene a hacer (abrir, ver progreso,
+         ver resultados).
+      2. Las SECUNDARIAS, como iconos dentro de una pastilla: asignar a mano y cerrar. El nombre sale al
+         pasar el cursor; ocupan poco y no compiten con la principal.
+      3. ELIMINAR, sola y al extremo derecho, en gris hasta que se pasa por encima: lejos de lo que se
+         pulsa a diario, para no darle por accidente.
+  */
+  const acciones = (ciclo: Ciclo, compacto = false) => (
+    <div className={cn('flex w-full items-center gap-2', compacto ? 'justify-end' : '')}>
+      {ciclo.status === 'DRAFT' ? (
+        <Button size="sm" loading={ocupado === ciclo.id} onClick={() => setRevisando(ciclo)}>
+          <Play size={14} />
+          Abrir
+        </Button>
+      ) : (
+        <Button size="sm" variant={ciclo.status === 'OPEN' ? 'primary' : 'outline'} onClick={() => void getConsolidado(ciclo.id).then(setConsolidado)}>
+          {ciclo.status === 'OPEN' ? <Activity size={14} /> : <ClipboardCheck size={14} />}
+          {ciclo.status === 'OPEN' ? 'Ver progreso' : 'Ver resultados'}
+        </Button>
+      )}
+      {ciclo.status === 'OPEN' ? (
+        <div className="flex items-center rounded-full border border-line bg-surface p-0.5">
+          <button
+            type="button"
+            onClick={() => setAsignando(ciclo)}
+            title="Asignar una evaluación a mano"
+            aria-label={`Asignar a mano en ${ciclo.name}`}
+            className="focus-ring flex h-7 w-8 items-center justify-center rounded-full text-ink-500 transition-colors duration-150 hover:bg-paper hover:text-ink-900"
+          >
+            <UserPlus className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <span className="h-4 w-px bg-line" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => void cerrar(ciclo)}
+            disabled={ocupado === ciclo.id}
+            title="Cerrar la campaña: lo no entregado queda pendiente"
+            aria-label={`Cerrar ${ciclo.name}`}
+            className="focus-ring flex h-7 w-8 items-center justify-center rounded-full text-ink-500 transition-colors duration-150 hover:bg-paper hover:text-ink-900 disabled:opacity-40"
+          >
+            <Square className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+      <button
+        type="button"
+        onClick={() => {
+          setConfirmacion('');
+          setBorrando(ciclo);
+        }}
+        aria-label={`Eliminar ${ciclo.name}`}
+        title="Eliminar"
+        className={cn(
+          'focus-ring flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-300 transition-colors duration-150 hover:bg-danger-soft hover:text-danger',
+          compacto ? '' : 'ml-auto',
+        )}
+      >
+        <Trash2 className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  );
+
+  const avance = (ciclo: Ciclo) =>
+    ciclo.status !== 'DRAFT' && ciclo.cifras.total > 0 ? (
+      <div className="flex items-center gap-2">
+        <div className="h-1.5 w-24 overflow-hidden rounded-full bg-paper">
+          <div
+            className="h-full rounded-full bg-ok transition-[width] duration-500 ease-pulse"
+            style={{ width: `${Math.round((ciclo.cifras.entregadas / ciclo.cifras.total) * 100)}%` }}
+          />
+        </div>
+        <span className="text-xs text-ink-700">
+          <strong className="font-semibold tabular-nums">{ciclo.cifras.entregadas}</strong> de{' '}
+          <span className="tabular-nums">{ciclo.cifras.total}</span>
+        </span>
+      </div>
+    ) : (
+      <span className="text-xs text-ink-300">sin evaluaciones aún</span>
+    );
+
+  const etiquetaPrueba = (ciclo: Ciclo) =>
+    ciclo.isTest ? (
+      <span className="inline-flex items-center gap-1 rounded-full bg-paper px-2 py-0.5 text-[11px] font-semibold text-ink-700">
+        <FlaskConical className="h-3 w-3" aria-hidden="true" />
+        PRUEBA
+      </span>
+    ) : null;
+
   return (
     <div>
-      <div className="mb-4 flex justify-end">
-        <Button onClick={() => setCreando(true)} disabled={formularios.length === 0}>
-          <Plus size={16} />
-          Nuevo ciclo
-        </Button>
-      </div>
-
       {formularios.length === 0 ? (
         <EmptyState
           icon={ListChecks}
-          title="Primero hay que decir que se evalua"
-          description="Un ciclo necesita un formulario: crea las competencias y agrupalas en «Que se evalua»."
-        />
-      ) : ciclos.length === 0 ? (
-        <EmptyState
-          icon={CalendarRange}
-          title="Todavía no hay ciclos"
-          description="Un ciclo es la campaña: «Desempeño 2026», con sus fechas. Al abrirlo se generan las evaluaciones."
+          title="Primero hay que decir qué se evalúa"
+          description="Una campaña necesita al menos un modelo: créalo en la pestaña «Modelos»."
         />
       ) : (
-        <div className="space-y-2">
-          {ciclos.map((ciclo) => (
-            <div key={ciclo.id} className="card p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
+        <>
+          {/*
+            LA BARRA, COMO EN UN CRM (2026-10-19): a la IZQUIERDA como se ve (las vistas y cuantas hay);
+            a la DERECHA que se hace (buscar, filtrar, ocultar y la accion principal, al final). Los
+            filtros puestos, en una segunda linea que solo aparece cuando hay alguno.
+          */}
+          <div className="mb-4 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <SelectorDeVista opciones={VISTAS_DE_CAMPANAS} vista={vista} fijada={fijada} onCambiar={setVista} onCandado={alternarCandado} />
+              <span className="text-xs text-ink-500">
+                {filtradas.length === ciclos.length ? `${ciclos.length} campañas` : `${filtradas.length} de ${ciclos.length}`}
+              </span>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {herramientas.abiertas ? (
+                  <>
+                    <BuscadorDesplegable valor={busca} onCambiar={setBusca} placeholder="Buscar campaña o modelo" etiqueta="Buscar campañas" />
+                    <BotonDeFiltros
+                      activos={filtrosDeCampanas - (busca.trim() ? 1 : 0)}
+                      onLimpiar={() => {
+                        setFiltroEstado('TODAS');
+                        setFiltroAnio('');
+                        setConPruebas(true);
+                      }}
+                    >
+                      <OpcionesDeFiltro
+                        titulo="Estado"
+                        valor={filtroEstado}
+                        onCambiar={setFiltroEstado}
+                        opciones={[
+                          { valor: 'TODAS', rotulo: 'Todas' },
+                          { valor: 'OPEN', rotulo: 'Abiertas' },
+                          { valor: 'DRAFT', rotulo: 'En borrador' },
+                          { valor: 'CLOSED', rotulo: 'Cerradas' },
+                        ]}
+                      />
+                      {anios.length > 1 ? (
+                        <OpcionesDeFiltro
+                          titulo="Año"
+                          valor={filtroAnio}
+                          onCambiar={setFiltroAnio}
+                          opciones={[{ valor: '', rotulo: 'Todos' }, ...anios.map((anio) => ({ valor: String(anio), rotulo: String(anio) }))]}
+                        />
+                      ) : null}
+                      <InterruptorDeFiltro rotulo="Ver las campañas de prueba" activo={conPruebas} onCambiar={setConPruebas} />
+                    </BotonDeFiltros>
+                  </>
+                ) : null}
+                <BotonHerramientas abiertas={herramientas.abiertas} filtrosActivos={filtrosDeCampanas} onAlternar={herramientas.alternar} />
+                <Button onClick={() => setCreando(true)}>
+                  <Plus size={16} />
+                  Nueva campaña
+                </Button>
+              </div>
+            </div>
+            {filtroEstado !== 'TODAS' || filtroAnio || !conPruebas ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {filtroEstado !== 'TODAS' ? (
+                  <EtiquetaDeFiltro
+                    texto={{ OPEN: 'Abiertas', DRAFT: 'En borrador', CLOSED: 'Cerradas' }[filtroEstado]}
+                    onQuitar={() => setFiltroEstado('TODAS')}
+                  />
+                ) : null}
+                {filtroAnio ? <EtiquetaDeFiltro texto={filtroAnio} onQuitar={() => setFiltroAnio('')} /> : null}
+                {!conPruebas ? <EtiquetaDeFiltro texto="Sin las de prueba" onQuitar={() => setConPruebas(true)} /> : null}
+              </div>
+            ) : null}
+          </div>
+
+          {ciclos.length === 0 ? (
+            <EmptyState
+              icon={CalendarRange}
+              title="Todavía no hay campañas"
+              description="Una campaña es la evaluación de un periodo: «Desempeño 2026», con sus fechas. Al abrirla se generan las evaluaciones."
+            />
+          ) : filtradas.length === 0 ? (
+            <p className="card p-6 text-center text-sm text-ink-500">Ninguna campaña coincide con los filtros.</p>
+          ) : vista === 'lista' ? (
+            <div className="card overflow-x-auto">
+              <Table>
+                <THead>
+                  <Tr>
+                    <Th>Campaña</Th>
+                    <Th>Estado</Th>
+                    <Th>Fechas</Th>
+                    <Th>Avance</Th>
+                    <Th className="text-right">Firmadas</Th>
+                    <Th className="w-64 text-right">Acciones</Th>
+                  </Tr>
+                </THead>
+                <TBody>
+                  {filtradas.map((ciclo) => (
+                    <Tr key={ciclo.id}>
+                      <Td>
+                        <p className="flex flex-wrap items-center gap-2 font-medium text-ink-900">
+                          {ciclo.name}
+                          {etiquetaPrueba(ciclo)}
+                        </p>
+                        <p className="text-xs text-ink-500">{ciclo.forms.map((fila) => fila.form.name).join(' + ')}</p>
+                      </Td>
+                      <Td>
+                        <EstadoDelCiclo estado={ciclo.status} />
+                      </Td>
+                      <Td className="whitespace-nowrap text-xs text-ink-700">
+                        {new Date(ciclo.startsAt).toLocaleDateString('es-CO')} al {new Date(ciclo.endsAt).toLocaleDateString('es-CO')}
+                      </Td>
+                      <Td>{avance(ciclo)}</Td>
+                      <Td className="text-right tabular-nums text-ink-700">{ciclo.cifras.firmadas}</Td>
+                      <Td>{acciones(ciclo, true)}</Td>
+                    </Tr>
+                  ))}
+                </TBody>
+              </Table>
+            </div>
+          ) : vista === 'anio' ? (
+            /*
+              POR AÑO (2026-10-19, pedido del cliente: «que se vea por ciclos»). Cada año con sus campañas
+              en orden: la anual, la semestral, las de prueba. Es la forma de ver la historia de la
+              evaluación de la empresa y de comparar un periodo con otro.
+            */
+            <div className="space-y-5">
+              {[...new Set(filtradas.map((ciclo) => new Date(ciclo.startsAt).getFullYear()))]
+                .sort((a, b) => b - a)
+                .map((anio) => {
+                  const delAnio = filtradas
+                    .filter((ciclo) => new Date(ciclo.startsAt).getFullYear() === anio)
+                    .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+                  return (
+                    <section key={anio}>
+                      <h3 className="mb-2 flex items-baseline gap-2 font-display text-lg font-semibold text-ink-900">
+                        {anio}
+                        <span className="text-xs font-normal text-ink-500">
+                          {delAnio.length} {delAnio.length === 1 ? 'campaña' : 'campañas'}
+                        </span>
+                      </h3>
+                      <ol className="relative space-y-2 border-l-2 border-line pl-5">
+                        {delAnio.map((ciclo) => (
+                          <li key={ciclo.id} className="relative">
+                            <span
+                              className="absolute -left-[27px] top-4 h-3 w-3 rounded-full border-2 border-surface"
+                              style={{ backgroundColor: ciclo.status === 'OPEN' ? 'var(--ok)' : ciclo.status === 'CLOSED' ? 'var(--ink-300)' : 'var(--brand-primary)' }}
+                              aria-hidden="true"
+                            />
+                            <div className="card flex flex-wrap items-center gap-3 p-3">
+                              <div className="min-w-0 flex-1">
+                                <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink-900">
+                                  {ciclo.name}
+                                  <EstadoDelCiclo estado={ciclo.status} />
+                                  {etiquetaPrueba(ciclo)}
+                                </p>
+                                <p className="text-xs text-ink-500">
+                                  {new Date(ciclo.startsAt).toLocaleDateString('es-CO')} al {new Date(ciclo.endsAt).toLocaleDateString('es-CO')}
+                                </p>
+                              </div>
+                              {avance(ciclo)}
+                              <div className="w-full sm:w-auto">{acciones(ciclo, true)}</div>
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
+                    </section>
+                  );
+                })}
+            </div>
+          ) : vista === 'estado' ? (
+            /*
+              POR ESTADO: tres columnas, borrador, abiertas y cerradas. Es la forma de ver el año de un
+              vistazo: que esta por lanzar, que esta en marcha y que ya se cerro.
+            */
+            <div className="grid gap-3 lg:grid-cols-3">
+              {(
+                [
+                  ['DRAFT', 'En borrador'],
+                  ['OPEN', 'Abiertas'],
+                  ['CLOSED', 'Cerradas'],
+                ] as const
+              ).map(([estado, titulo]) => {
+                const suyas = filtradas.filter((ciclo) => ciclo.status === estado);
+                return (
+                  <section key={estado} className="rounded-2xl bg-paper p-3">
+                    <h3 className="flex items-center justify-between px-1 text-xs font-semibold uppercase tracking-wide text-ink-700">
+                      {titulo}
+                      <span className="tabular-nums text-ink-500">{suyas.length}</span>
+                    </h3>
+                    <div className="mt-2 space-y-2">
+                      {suyas.length === 0 ? (
+                        <p className="rounded-xl border border-dashed border-line-strong px-3 py-4 text-center text-xs text-ink-500">Ninguna</p>
+                      ) : (
+                        suyas.map((ciclo) => (
+                          <div key={ciclo.id} className="card space-y-2 p-3">
+                            <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink-900">
+                              {ciclo.name}
+                              {etiquetaPrueba(ciclo)}
+                            </p>
+                            <p className="text-xs text-ink-500">
+                              {new Date(ciclo.startsAt).toLocaleDateString('es-CO')} al {new Date(ciclo.endsAt).toLocaleDateString('es-CO')}
+                            </p>
+                            {avance(ciclo)}
+                            {acciones(ciclo, true)}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {filtradas.map((ciclo) => (
+                <div key={ciclo.id} className="card p-4">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="font-display text-[15px] font-semibold text-ink-900">{ciclo.name}</p>
                     <EstadoDelCiclo estado={ciclo.status} />
+                    {etiquetaPrueba(ciclo)}
                   </div>
                   <p className="mt-0.5 text-xs text-ink-500">
-                    {ciclo.forms.map((cicloForm) => cicloForm.form.name).join(' + ')} ·{' '}
-                    {new Date(ciclo.startsAt).toLocaleDateString('es-CO')} al{' '}
+                    {ciclo.forms.map((cicloForm) => cicloForm.form.name).join(' + ')} · {new Date(ciclo.startsAt).toLocaleDateString('es-CO')} al{' '}
                     {new Date(ciclo.endsAt).toLocaleDateString('es-CO')}
                   </p>
-                  {/*
-                    CÓMO VA LA CAMPAÑA, EN LA PROPIA FILA (2026-09-09, lo pidió el cliente:
-                    *«ya se ejecutó, pero dónde se ve seguimiento, datos, métricas»*).
-
-                    Estaban —dentro del consolidado, detrás de un botón fantasma llamado «Ver como
-                    va»— y para quien mira eso es lo mismo que no estar. Lo que contesta la pregunta
-                    «¿cómo va?» son dos números: **cuántas se han entregado de cuántas**, y el
-                    **promedio** de las que ya tienen nota. Van aquí, y la barra los dice sin leer.
-
-                    El promedio se calla mientras no haya ninguna entregada: un promedio de cero
-                    evaluaciones no es un cero, es una cifra que todavía no existe.
-                  */}
-                  {ciclo.status !== 'DRAFT' && ciclo.cifras.total > 0 ? (
-                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <div className="flex items-center gap-2">
-                        <div className="h-1.5 w-24 overflow-hidden rounded-full bg-paper">
-                          <div
-                            className="h-full rounded-full bg-ok transition-[width] duration-500 ease-pulse"
-                            style={{ width: `${Math.round((ciclo.cifras.entregadas / ciclo.cifras.total) * 100)}%` }}
-                          />
-                        </div>
-                        <span className="text-xs text-ink-700">
-                          <strong className="font-semibold tabular-nums">{ciclo.cifras.entregadas}</strong> de{' '}
-                          <span className="tabular-nums">{ciclo.cifras.total}</span> entregadas
-                        </span>
-                      </div>
-                      {ciclo.cifras.promedio !== null ? (
-                        <span className="text-xs text-ink-500">
-                          promedio <span className="font-semibold tabular-nums text-ink-700">{ciclo.cifras.promedio}%</span>
-                        </span>
-                      ) : null}
-                      {ciclo.requiresSignature && ciclo.cifras.firmadas > 0 ? (
-                        <span className="text-xs text-ink-500">
-                          <span className="tabular-nums">{ciclo.cifras.firmadas}</span> firmadas
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {avance(ciclo)}
+                    {ciclo.cifras.promedio !== null ? (
+                      <span className="text-xs text-ink-500">
+                        promedio <span className="font-semibold tabular-nums text-ink-700">{ciclo.cifras.promedio}%</span>
+                      </span>
+                    ) : null}
+                    {ciclo.requiresSignature && ciclo.cifras.firmadas > 0 ? (
+                      <span className="text-xs text-ink-500">
+                        <span className="tabular-nums">{ciclo.cifras.firmadas}</span> firmadas
+                      </span>
+                    ) : null}
+                  </div>
                   <p className="mt-1 text-[11px] text-ink-300">
-                    {ciclo.selfEvaluation ? 'Con autoevaluacion' : 'Solo el jefe califica'} ·{' '}
-                    {ciclo.visibleToEmployee ? 'la persona ve su resultado' : 'el resultado no se le muestra'} ·{' '}
-                    {ciclo.requiresSignature ? 'se firma' : 'sin firma'}
+                    {ciclo.selfEvaluation ? 'Con autoevaluación' : 'Solo el jefe califica'} ·{' '}
+                    {ciclo.visibleToEmployee ? 'la persona ve su resultado' : 'el resultado no se le muestra'} · {ciclo.requiresSignature ? 'se firma' : 'sin firma'}
+                    {ciclo.peerCount ? ` · ${ciclo.peerCount} pares` : ''}
+                    {ciclo.perspectiveWeights ? ` · nota final: ${resumenDePesos(ciclo.perspectiveWeights)}` : ''}
                   </p>
+                  <div className="mt-3 border-t border-line pt-3">{acciones(ciclo)}</div>
                 </div>
-                <div className="flex shrink-0 gap-2">
-                  {ciclo.status === 'DRAFT' ? (
-                    <Button size="sm" loading={ocupado === ciclo.id} onClick={() => void abrir(ciclo)}>
-                      <Play size={14} />
-                      Abrir
-                    </Button>
-                  ) : null}
-                  {/*
-                    «VER RESULTADOS» Y NO «Ver como va» (2026-09-09). El cliente no encontro los
-                    resultados —*«ya se ejecuto, pero donde se ve seguimiento, datos, metricas»*—
-                    y estaban justo aqui: detras de un boton FANTASMA con un nombre que suena a
-                    estado de la campaña, no a analisis. Un texto gris al lado de dos botones
-                    llenos no se lee como la puerta principal, y era la puerta principal.
-                  */}
-                  {ciclo.status !== 'DRAFT' ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void getConsolidado(ciclo.id).then(setConsolidado)}
-                    >
-                      Ver resultados
-                    </Button>
-                  ) : null}
-                  {ciclo.status === 'OPEN' ? (
-                    <Button variant="ghost" size="sm" loading={ocupado === ciclo.id} onClick={() => void cerrar(ciclo)}>
-                      <Square size={14} />
-                      Cerrar
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
+              ))}
             </div>
-          ))}
-        </div>
+          )}
+        </>
       )}
 
       {creando ? (
@@ -367,7 +679,61 @@ function Ciclos() {
       ) : null}
 
       {apertura ? <ResultadoApertura datos={apertura} onCerrar={() => setApertura(null)} /> : null}
-      {consolidado ? <VerConsolidado datos={consolidado} onCerrar={() => setConsolidado(null)} /> : null}
+      {revisando ? (
+        <RevisarAntesDeAbrir
+          ciclo={revisando}
+          abriendo={ocupado === revisando.id}
+          onAbrir={() => void abrir(revisando)}
+          onCerrar={() => setRevisando(null)}
+        />
+      ) : null}
+      {asignando ? <AsignarAMano ciclo={asignando} onCerrar={() => setAsignando(null)} onAsignada={cargar} /> : null}
+      {borrando ? (
+        <Modal
+          open
+          onOpenChange={(abierto) => {
+            if (!abierto) setBorrando(null);
+          }}
+          icon={Trash2}
+          title="Eliminar la campaña"
+          description={borrando.name}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setBorrando(null)}>
+                Cancelar
+              </Button>
+              <Button
+                variant="danger"
+                loading={ocupado === borrando.id}
+                disabled={pideNombre(borrando) && confirmacion.trim() !== borrando.name.trim()}
+                onClick={() => void borrar(borrando)}
+              >
+                Eliminar
+              </Button>
+            </div>
+          }
+        >
+          {pideNombre(borrando) ? (
+            <div className="space-y-3">
+              <p className="rounded-xl bg-danger-soft px-4 py-3 text-sm leading-relaxed text-danger">
+                Es una campaña <strong>real</strong> {borrando.status === 'OPEN' ? 'abierta' : 'cerrada'}: se borran sus{' '}
+                {borrando.cifras.total} evaluaciones, sus respuestas y sus firmas ({borrando.cifras.firmadas}). No se puede
+                deshacer. Si solo quieres terminarla, ciérrala.
+              </p>
+              <Field htmlFor="b-confirmar" label={`Para confirmar, escribe el nombre: ${borrando.name}`}>
+                <Input id="b-confirmar" value={confirmacion} autoComplete="off" onChange={(evento) => setConfirmacion(evento.target.value)} />
+              </Field>
+            </div>
+          ) : (
+            <p className="text-sm leading-relaxed text-ink-700">
+              {borrando.isTest
+                ? 'Es una campaña de prueba: se borran también sus evaluaciones, respuestas y firmas. No afecta a ninguna campaña real.'
+                : 'Está en borrador y no ha generado evaluaciones. Se puede borrar sin perder nada.'}
+            </p>
+          )}
+        </Modal>
+      ) : null}
+      
     </div>
   );
 }
@@ -386,15 +752,15 @@ function porQueNoSePudo(error: unknown): string | undefined {
 
   switch (error.code) {
     case 'JOB_TITLES_OVERLAP':
-      return 'Dos formularios del ciclo se reparten el mismo cargo. Se quita ese cargo de uno de los dos en «Que se evalúa».';
+      return 'Dos modelos de la campaña se reparten el mismo cargo. Quita ese cargo de uno de los dos en «Modelos».';
     case 'TOO_MANY_GENERAL_FORMS':
-      return 'El ciclo lleva dos formularios sin cargos, y solo puede haber uno general.';
+      return 'La campaña lleva dos modelos generales (sin cargos ni niveles), y solo puede haber uno.';
     case 'CYCLE_WITHOUT_FORMS':
-      return 'El ciclo no tiene ningún formulario.';
+      return 'La campaña no tiene ningún modelo.';
     case 'FORM_EMPTY':
       return `«${formulario}» no tiene ninguna competencia, asi que no preguntaria nada.`;
     case 'NO_EVALUATIONS':
-      return 'No se genero ninguna evaluación: ningún cargo de la empresa encaja con los formularios elegidos, o nadie tiene responsable de área y el ciclo no lleva autoevaluacion.';
+      return 'No se generó ninguna evaluación: ningún cargo de la empresa encaja con los modelos elegidos, o nadie tiene responsable de área y la campaña no lleva autoevaluación.';
     case 'NO_PEOPLE':
       return 'No hay personas activas a las que evaluar.';
     case 'FORM_NOT_FOUND':
@@ -402,6 +768,31 @@ function porQueNoSePudo(error: unknown): string | undefined {
     default:
       return undefined;
   }
+}
+
+/** A quien aplica un modelo: sus niveles y sus cargos. `null` = es el general. */
+function alcanceDe(formulario: Formulario): string | null {
+  const nombres = [
+    ...formulario.jobLevels.map((fila) => `nivel ${fila.jobLevel.name}`),
+    ...formulario.jobTitles.map((fila) => fila.jobTitle.name),
+  ];
+  return nombres.length ? nombres.join(', ') : null;
+}
+
+const VISTAS_DE_CAMPANAS = [
+  { clave: 'tarjetas', rotulo: 'Tarjetas', icono: LayoutGrid },
+  { clave: 'lista', rotulo: 'Lista', icono: List },
+  { clave: 'estado', rotulo: 'Por estado', icono: Columns3 },
+  { clave: 'anio', rotulo: 'Por año', icono: CalendarRange },
+] as const;
+
+/** «jefe 70 % · autoevaluación 30 %»: como cuenta cada perspectiva en la nota final. */
+function resumenDePesos(pesos: Partial<Record<Perspectiva, number>>): string {
+  const conPeso = (Object.entries(pesos) as [Perspectiva, number][]).filter(([, peso]) => peso > 0);
+  const total = conPeso.reduce((suma, [, peso]) => suma + peso, 0);
+  return conPeso
+    .map(([perspectiva, peso]) => `${PERSPECTIVAS[perspectiva].label.toLowerCase()} ${Math.round((peso / total) * 100)} %`)
+    .join(' · ');
 }
 
 function EstadoDelCiclo({ estado }: { estado: Ciclo['status'] }) {
@@ -429,6 +820,13 @@ function NuevoCiclo({
     selfEvaluation: true,
     visibleToEmployee: true,
     requiresSignature: true,
+    isTest: false,
+    managerSeesSelf: false,
+    /** Pares automaticos (360°): cuantos compañeros califican a cada persona, y cuanto pesan. */
+    peerCount: 0,
+    pesoPares: 20,
+    /** Cuanto pesa el jefe en la nota final; la autoevaluacion, el resto. */
+    pesoJefe: 70,
   });
   const [guardando, setGuardando] = useState(false);
   const [buscaFormulario, setBuscaFormulario] = useState('');
@@ -457,29 +855,36 @@ function NuevoCiclo({
     manos del orden de la consulta. El servidor lo rechaza igual —es el que manda—, pero enterarse
     al pulsar «Crear» es enterarse tarde: aqui se ve al marcar la casilla.
   */
-  const cargosRepetidos = elegidos
-    .flatMap((formulario) => formulario.jobTitles.map((fila) => fila.jobTitle))
-    .filter((cargo, indice, todos) => todos.findIndex((otro) => otro.id === cargo.id) !== indice);
-  const generales = elegidos.filter((formulario) => formulario.jobTitles.length === 0);
+  const repetidos = (lista: { id: string; name: string }[]) =>
+    lista.filter((cosa, indice, todos) => todos.findIndex((otra) => otra.id === cosa.id) !== indice);
+  const cargosRepetidos = repetidos(elegidos.flatMap((formulario) => formulario.jobTitles.map((fila) => fila.jobTitle)));
+  const nivelesRepetidos = repetidos(elegidos.flatMap((formulario) => formulario.jobLevels.map((fila) => fila.jobLevel)));
+  const generales = elegidos.filter((formulario) => formulario.jobTitles.length === 0 && formulario.jobLevels.length === 0);
   const choque =
     cargosRepetidos.length > 0
-      ? `Dos formularios se reparten el mismo cargo: ${[...new Set(cargosRepetidos.map((cargo) => cargo.name))].join(', ')}.`
-      : generales.length > 1
-        ? `Hay ${generales.length} formularios sin cargos, y solo puede haber uno general por campaña.`
-        : null;
+      ? `Dos modelos se reparten el mismo cargo: ${[...new Set(cargosRepetidos.map((cargo) => cargo.name))].join(', ')}.`
+      : nivelesRepetidos.length > 0
+        ? `Dos modelos se reparten el mismo nivel: ${[...new Set(nivelesRepetidos.map((nivel) => nivel.name))].join(', ')}.`
+        : generales.length > 1
+          ? `Hay ${generales.length} modelos sin cargos ni niveles, y solo puede haber uno general por campaña.`
+          : null;
 
   const guardar = async () => {
     setGuardando(true);
     try {
+      const { pesoJefe, pesoPares, ...resto } = form;
+      const pesos: Record<string, number> = form.selfEvaluation ? { MANAGER: pesoJefe, SELF: 100 - pesoJefe } : { MANAGER: 100 };
+      if (form.peerCount > 0) pesos.PEER = pesoPares;
       await crearCiclo({
-        ...form,
+        ...resto,
+        perspectiveWeights: pesos,
         // El dia entero: el ciclo abre al principio y cierra al final de su ultimo dia.
         startsAt: new Date(`${form.startsAt}T00:00:00`).toISOString(),
         endsAt: new Date(`${form.endsAt}T23:59:59`).toISOString(),
       });
       onCreado();
     } catch (error) {
-      showToast({ kind: 'danger', title: 'No se pudo crear el ciclo', description: porQueNoSePudo(error) });
+      showToast({ kind: 'danger', title: 'No se pudo crear la campaña', description: porQueNoSePudo(error) });
     } finally {
       setGuardando(false);
     }
@@ -492,7 +897,7 @@ function NuevoCiclo({
         if (!abierto) onCerrar();
       }}
       icon={CalendarRange}
-      title="Nuevo ciclo"
+      title="Nueva campaña"
       description="La campaña del año. Queda en borrador hasta que la abras."
       footer={
         <div className="flex justify-end gap-2">
@@ -557,9 +962,7 @@ function NuevoCiclo({
                   <span className="block text-sm text-ink-900">{formulario.name}</span>
                   <span className="mt-0.5 block text-xs leading-relaxed text-ink-500">
                     {formulario.items.length} competencias ·{' '}
-                    {formulario.jobTitles.length === 0
-                      ? 'general: recoge a quien no encaje en otro'
-                      : formulario.jobTitles.map((fila) => fila.jobTitle.name).join(', ')}
+                    {alcanceDe(formulario) ?? 'general: recoge a quien no encaje en otro'}
                   </span>
                 </span>
               </label>
@@ -602,9 +1005,7 @@ function NuevoCiclo({
               ))}
             </ul>
             <p className="mt-3 text-xs text-ink-500">
-              {formulario.jobTitles.length === 0
-                ? 'Recoge a quien no encaje en ningún otro formulario del ciclo.'
-                : `Solo a: ${formulario.jobTitles.map((fila) => fila.jobTitle.name).join(', ')}.`}
+              {alcanceDe(formulario) ? `Solo a: ${alcanceDe(formulario)}.` : 'Recoge a quien no encaje en ningún otro modelo de la campaña.'}
             </p>
           </div>
         ))}
@@ -631,7 +1032,7 @@ function NuevoCiclo({
           <Casilla
             checked={form.selfEvaluation}
             onChange={(valor) => setForm({ ...form, selfEvaluation: valor })}
-            label="La persona también se autoevalua"
+            label="La persona también se autoevalúa"
             hint="Se generan dos evaluaciones por persona: la suya y la de su jefe. Es lo que sostiene la conversacion."
           />
           <Casilla
@@ -645,6 +1046,111 @@ function NuevoCiclo({
             onChange={(valor) => setForm({ ...form, requiresSignature: valor })}
             label="La persona firma que la conversacion ocurrio"
             hint="Firmar no es estar de acuerdo: es lo que convierte la evaluación en evidencia."
+          />
+        </div>
+
+        {form.selfEvaluation ? (
+          <div className="rounded-xl bg-paper p-4">
+            <Casilla
+              checked={form.managerSeesSelf}
+              onChange={(valor) => setForm({ ...form, managerSeesSelf: valor })}
+              label="El jefe ve la autoevaluación al calificar"
+              hint="Ayuda a preparar la conversación, pero puede arrastrar su nota hacia la de la persona. Solo la ve si la persona ya la entregó."
+            />
+          </div>
+        ) : null}
+
+        {/*
+          LA NOTA FINAL (2026-10-15): cuanto pesa cada perspectiva. Con 180° son dos —el jefe y la
+          propia— y un deslizador basta; si falta la autoevaluacion de alguien, cuenta solo la del jefe.
+        */}
+        {form.selfEvaluation ? (
+          <div className="rounded-xl bg-paper p-4">
+            <label htmlFor="c-peso" className="text-sm text-ink-900">
+              Cómo se forma la nota final
+            </label>
+            <input
+              id="c-peso"
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={form.pesoJefe}
+              onChange={(evento) => setForm({ ...form, pesoJefe: Number(evento.target.value) })}
+              className="mt-2 w-full accent-[var(--brand-primary)]"
+            />
+            <p className="mt-1 flex justify-between text-xs text-ink-700">
+              <span>
+                Jefe inmediato <strong className="tabular-nums">{form.pesoJefe} %</strong>
+              </span>
+              <span>
+                Autoevaluación <strong className="tabular-nums">{100 - form.pesoJefe} %</strong>
+              </span>
+            </p>
+            {form.pesoJefe === 0 ? (
+              <p className="mt-2 text-xs text-warn">Con 0 % la nota final sería solo lo que cada quien se puso.</p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/*
+          PARES AUTOMATICOS (360°) (2026-10-19). Regla fija, sin opciones: mismo nivel de cargo y misma
+          sub-area —o area, si la persona no tiene sub-area—. Solo se elige cuantos.
+        */}
+        <div className="rounded-xl bg-paper p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <label htmlFor="c-pares" className="text-sm text-ink-900">
+              Compañeros que califican a cada persona
+            </label>
+            <Select id="c-pares" className="w-40" value={form.peerCount} onChange={(evento) => setForm({ ...form, peerCount: Number(evento.target.value) })}>
+              <option value={0}>Ninguno (180°)</option>
+              {[1, 2, 3, 4, 5].map((cuantos) => (
+                <option key={cuantos} value={cuantos}>
+                  {cuantos} {cuantos === 1 ? 'par' : 'pares'}
+                </option>
+              ))}
+            </Select>
+            <Ayuda sobre="los pares">
+              Son pares quienes tienen el <strong>mismo nivel de cargo</strong> y la <strong>misma sub-área</strong> (o la misma área, si
+              la persona no tiene sub-área). Si el cargo no tiene nivel, el mismo cargo. Se reparten rotando, así que nadie califica a más
+              compañeros de los que se eligen aquí. Para la persona evaluada son anónimos, y solo califican los grupos que tengan «Par»
+              en Visibilidad.
+            </Ayuda>
+          </div>
+          {form.peerCount > 0 ? (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <label htmlFor="c-peso-pares" className="text-sm text-ink-700">
+                Peso de los pares en la nota final
+              </label>
+              <Input
+                id="c-peso-pares"
+                type="number"
+                min={0}
+                max={100}
+                className="w-24"
+                value={form.pesoPares}
+                onChange={(evento) => setForm({ ...form, pesoPares: Math.max(0, Math.min(100, Number(evento.target.value) || 0)) })}
+              />
+              <span className="text-xs text-ink-500">
+                {(() => {
+                  const jefe = form.selfEvaluation ? form.pesoJefe : 100;
+                  const auto = form.selfEvaluation ? 100 - form.pesoJefe : 0;
+                  const total = jefe + auto + form.pesoPares;
+                  return total > 0
+                    ? `Jefe ${Math.round((jefe / total) * 100)} % · autoevaluación ${Math.round((auto / total) * 100)} % · pares ${Math.round((form.pesoPares / total) * 100)} %`
+                    : null;
+                })()}
+              </span>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="rounded-xl border border-dashed border-line-strong p-4">
+          <Casilla
+            checked={form.isTest}
+            onChange={(valor) => setForm({ ...form, isTest: valor })}
+            label="Es una campaña de prueba"
+            hint="Al abrirla no se genera nada ni se avisa a nadie: asignas a mano a quién evaluar para ver cómo funciona. No entra en el histórico y se puede eliminar."
           />
         </div>
       </div>
@@ -708,7 +1214,7 @@ function ResultadoApertura({
         if (!abierto) onCerrar();
       }}
       icon={Play}
-      title="Ciclo abierto"
+      title="Campaña abierta"
       description={datos.ciclo.name}
       footer={
         <div className="flex justify-end">
@@ -781,16 +1287,34 @@ function ResultadoApertura({
   );
 }
 
+/**
+ * LOS RESULTADOS DE UNA CAMPAÑA, A PANTALLA COMPLETA (2026-10-15).
+ *
+ * Eran una ventana más con todo apilado: cifras, competencias, cortes, brecha y 900 filas, una debajo
+ * de otra. El cliente lo pidió así: *«una ventana solo para eso, grande, que se vea bien»*. Ahora es
+ * una capa de la aplicación con cuatro pestañas, cada una para UNA pregunta de quien administra:
+ *
+ *   Resumen       ¿cómo nos fue?             nota final, distribución, grupos, áreas y cargos
+ *   Competencias  ¿en qué estamos flojos?    de la más floja a la más fuerte, y dónde está peor
+ *   Personas      ¿cómo le fue a cada quien? la nota final y lo que la forma, con buscador
+ *   Seguimiento   ¿quién falta?              qué jefe tiene evaluaciones pendientes, y la evidencia
+ *
+ * Vive DENTRO de Desempeño y no en Seguimiento de formación: el cliente pidió que no se mezclen, y
+ * quien lee esto (Gestión Humana) no es quien lee el cumplimiento de la formación.
+ */
+type PestanaDeResultados = 'resumen' | 'competencias' | 'personas' | 'seguimiento';
+
 function VerConsolidado({ datos, onCerrar }: { datos: Consolidado; onCerrar: () => void }) {
   const { showToast } = useToast();
   const [bajando, setBajando] = useState(false);
+  const [pestana, setPestana] = useState<PestanaDeResultados>('resumen');
 
-  /*
-    ¿ESTA EMPRESA USA SUB-ÁREAS? Se deduce de los datos, no de una casilla: si el corte fino tiene
-    más grupos que el grueso, es que alguna área se abre en varias. Donde no las hay, los dos cortes
-    serían la misma lista y enseñar las dos es ruido.
-  */
   const haySubAreas = (datos.porSubArea?.length ?? 0) > datos.porArea.length;
+  const personas = datos.personas ?? [];
+  const conNota = personas.filter((persona) => persona.notaFinal !== null);
+  const avance = datos.total === 0 ? 0 : Math.round((datos.entregadas / datos.total) * 100);
+  const delJefe = datos.items.filter((fila) => fila.reviewerRole === 'MANAGER' && fila.status === 'SUBMITTED');
+  const firmables = datos.cycle.requiresSignature ? delJefe.length : 0;
 
   const bajar = async () => {
     setBajando(true);
@@ -804,241 +1328,414 @@ function VerConsolidado({ datos, onCerrar }: { datos: Consolidado; onCerrar: () 
   };
 
   /*
-    CORTABA EN 100 Y NO LO DECIA: `datos.items.slice(0, 100)` dejaba fuera el resto sin ningun
-    aviso, asi que la lista parecia el total. Ahora se paginan las que haya.
+    LA DISTRIBUCION DE NOTAS FINALES: cuántas personas están en cada franja. Es lo primero que se
+    pregunta en un comité («¿cuántos están por debajo?») y un promedio no lo contesta: un 70 de
+    media puede ser todos en 70 o la mitad en 40.
   */
-  const { visibles: evaluacionesVisibles, paginador: paginadorEvaluaciones } = usePaginacion(datos.items);
+  const franjas = [
+    { nombre: 'Por debajo de 60', color: 'bg-danger', cuantas: conNota.filter((p) => (p.notaFinal ?? 0) < 60).length },
+    { nombre: 'De 60 a 79', color: 'bg-warn', cuantas: conNota.filter((p) => (p.notaFinal ?? 0) >= 60 && (p.notaFinal ?? 0) < 80).length },
+    { nombre: '80 o más', color: 'bg-ok', cuantas: conNota.filter((p) => (p.notaFinal ?? 0) >= 80).length },
+  ];
+  const maxFranja = Math.max(1, ...franjas.map((franja) => franja.cuantas));
+
+  const delta =
+    datos.anterior && datos.anterior.promedio !== null && datos.promedioFinal != null
+      ? Math.round((datos.promedioFinal - datos.anterior.promedio) * 10) / 10
+      : null;
 
   return (
-    <Modal
-      open
-      onOpenChange={(abierto) => {
-        if (!abierto) onCerrar();
-      }}
-      size="lg"
-      title={datos.cycle.name}
-      icon={ClipboardCheck}
-      description={`${datos.cycle.forms.map((cicloForm) => cicloForm.form.name).join(' + ')} · ${datos.entregadas} de ${datos.total} entregadas`}
-      footer={
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {/*
-            EL ARCHIVO ENTERO, al lado de la tabla que solo enseña 100 filas. Es lo que se guarda
-            como evidencia del año y lo que pide quien audita: con fecha, completo y filtrable.
-          */}
+    <div aria-label={`Resultados de ${datos.cycle.name}`}>
+      <header className="card px-5 pt-4">
+        <button
+          type="button"
+          onClick={onCerrar}
+          className="focus-ring mb-2 inline-flex items-center gap-1.5 rounded text-sm text-ink-500 hover:text-ink-900"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          Volver a campañas
+        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="truncate font-display text-xl font-semibold text-ink-900">{datos.cycle.name}</h2>
+              <EstadoDelCiclo estado={datos.cycle.status} />
+              {datos.cycle.isTest ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-paper px-2 py-0.5 text-[11px] font-semibold text-ink-700">
+                  <FlaskConical className="h-3 w-3" aria-hidden="true" />
+                  PRUEBA
+                </span>
+              ) : null}
+            </div>
+            <p className="text-xs text-ink-500">
+              {new Date(datos.cycle.startsAt).toLocaleDateString('es-CO')} al {new Date(datos.cycle.endsAt).toLocaleDateString('es-CO')} ·{' '}
+              {datos.cycle.forms.map((cicloForm) => cicloForm.form.name).join(' + ')}
+            </p>
+          </div>
           <Button variant="outline" loading={bajando} onClick={() => void bajar()}>
             <Download size={16} />
-            Excel
+            Excel completo
           </Button>
-          <Button variant="ghost" onClick={onCerrar}>
-            Cerrar
-          </Button>
+          
         </div>
-      }
-    >
-      <div className="grid grid-cols-3 gap-3">
-        <Cifra valor={datos.entregadas} etiqueta="Entregadas" />
-        <Cifra valor={datos.firmadas} etiqueta="Firmadas" />
-        <Cifra valor={datos.promedio === null ? '—' : `${datos.promedio}%`} etiqueta="Promedio" />
-      </div>
-
-      {/*
-        CONTRA LA CAMPAÑA ANTERIOR (2026-09-21).
-
-        Va pegado a las cifras y no en una sección aparte, porque no es otro dato: es lo que hace
-        que el promedio de arriba signifique algo. «3,8» no dice si lo que se hizo funcionó; «3,8, y
-        la anterior 3,2» sí — y eso es lo que decide la formación del año que viene.
-
-        En la PRIMERA campaña no se enseña nada. Decir «sin cambio» o «0» inventaría una comparación
-        que no existe, y quien la lea creerá que se quedó igual.
-      */}
-      {datos.anterior && datos.anterior.promedio !== null && datos.promedio !== null ? (
-        <p className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-md bg-paper px-3.5 py-2.5 text-sm text-ink-700">
-          <span>
-            La campaña anterior —{datos.anterior.name}— cerró con{' '}
-            <strong className="font-medium text-ink-900">{datos.anterior.promedio}%</strong>.
-          </span>
-          {(() => {
-            const delta = Math.round((datos.promedio - datos.anterior.promedio) * 10) / 10;
-            if (delta === 0) return <span className="text-ink-500">Esta va igual.</span>;
-            return (
-              <span className={cn('font-medium', delta > 0 ? 'text-ok' : 'text-warn')}>
-                Esta va {delta > 0 ? '+' : ''}
-                {delta} puntos {delta > 0 ? 'arriba' : 'abajo'}.
-              </span>
-            );
-          })()}
-        </p>
-      ) : null}
-
-      {/*
-        Y LO MISMO, FORMULARIO A FORMULARIO (Decision #139).
-
-        Es para lo que sirve tener varios en una campaña: el promedio de conductores y el de
-        analistas separados, sin abrir dos ciclos ni sumar a mano. Con un solo formulario no se
-        enseña: seria repetir las cifras de arriba.
-      */}
-      {datos.porFormulario.length > 1 ? (
-        <div className="mt-3 overflow-hidden rounded-xl bg-paper">
-          {datos.porFormulario.map((formulario) => (
-            <div
-              key={formulario.cycleFormId}
-              className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-4 py-3 last:border-0"
+        <nav className="mt-3 flex gap-1 overflow-x-auto" aria-label="Secciones de los resultados">
+          {(
+            [
+              ['resumen', 'Resumen'],
+              ['competencias', 'Competencias'],
+              ['personas', `Personas (${personas.length})`],
+              ['seguimiento', 'Seguimiento'],
+            ] as const
+          ).map(([clave, rotulo]) => (
+            <button
+              key={clave}
+              type="button"
+              aria-pressed={pestana === clave}
+              onClick={() => setPestana(clave)}
+              className={cn(
+                'focus-ring shrink-0 border-b-2 px-3 pb-2.5 pt-1 text-sm transition-colors duration-150',
+                pestana === clave ? 'font-semibold text-ink-900' : 'border-transparent text-ink-500 hover:text-ink-900',
+              )}
+              style={pestana === clave ? { borderColor: 'var(--brand-primary)' } : undefined}
             >
-              <span className="min-w-0 text-sm font-medium text-ink-900">{formulario.name}</span>
-              <span className="shrink-0 text-xs tabular-nums text-ink-500">
-                {formulario.entregadas} de {formulario.total} entregadas ·{' '}
-                {formulario.promedio === null ? 'sin nota aun' : `promedio ${formulario.promedio}%`}
-              </span>
-            </div>
+              {rotulo}
+            </button>
           ))}
+        </nav>
+      </header>
+
+      <main className="py-6">
+        <div>
+          {/* LAS CUATRO CIFRAS, siempre a la vista: es lo que se cita. */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="card p-4">
+              <p className="text-xs text-ink-500">Nota final promedio</p>
+              <p className="mt-1 font-display text-[32px] font-bold leading-none tabular-nums" style={{ color: 'var(--brand-primary)' }}>
+                {datos.promedioFinal == null ? '—' : `${datos.promedioFinal}%`}
+              </p>
+              {delta !== null && delta !== 0 ? (
+                <p className={cn('mt-1 text-xs font-medium', delta > 0 ? 'text-ok' : 'text-warn')}>
+                  {delta > 0 ? '+' : ''}
+                  {delta} frente a {datos.anterior?.name}
+                </p>
+              ) : datos.pesos ? (
+                <p className="mt-1 text-xs text-ink-500">{resumenDePesos(datos.pesos)}</p>
+              ) : null}
+            </div>
+            <div className="card p-4">
+              <p className="text-xs text-ink-500">Avance</p>
+              <p className="mt-1 font-display text-[32px] font-bold leading-none tabular-nums text-ink-900">{avance}%</p>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-paper">
+                <div className="h-full rounded-full bg-ok" style={{ width: `${avance}%` }} />
+              </div>
+              <p className="mt-1 text-xs text-ink-500">
+                {datos.entregadas} de {datos.total} evaluaciones entregadas
+              </p>
+            </div>
+            <div className="card p-4">
+              <p className="text-xs text-ink-500">Personas con nota final</p>
+              <p className="mt-1 font-display text-[32px] font-bold leading-none tabular-nums text-ink-900">{conNota.length}</p>
+              <p className="mt-1 text-xs text-ink-500">de {personas.length} evaluadas</p>
+            </div>
+            <div className="card p-4">
+              <p className="text-xs text-ink-500">Firmadas</p>
+              <p className="mt-1 font-display text-[32px] font-bold leading-none tabular-nums text-ink-900">{datos.firmadas}</p>
+              <p className="mt-1 text-xs text-ink-500">
+                {datos.cycle.requiresSignature ? `de ${firmables} evaluaciones de jefe entregadas` : 'esta campaña no pide firma'}
+              </p>
+            </div>
+          </div>
+
+          {pestana === 'resumen' ? (
+            <div className="mt-6 grid gap-6 lg:grid-cols-2">
+              <section className="card p-5">
+                <h3 className="font-display text-base font-semibold text-ink-900">Cómo se reparten las notas finales</h3>
+                <p className="mt-0.5 text-xs text-ink-500">Cuántas personas hay en cada franja.</p>
+                {conNota.length === 0 ? (
+                  <p className="mt-6 text-sm text-ink-500">Todavía nadie tiene nota final.</p>
+                ) : (
+                  <ul className="mt-4 space-y-3">
+                    {franjas.map((franja) => (
+                      <li key={franja.nombre} className="flex items-center gap-3">
+                        <span className="w-28 shrink-0 text-sm text-ink-700">{franja.nombre}</span>
+                        <span className="h-6 flex-1 overflow-hidden rounded-md bg-paper">
+                          <span className={cn('block h-full rounded-md', franja.color)} style={{ width: `${(franja.cuantas / maxFranja) * 100}%` }} />
+                        </span>
+                        <span className="w-20 shrink-0 text-right text-sm tabular-nums text-ink-900">
+                          <strong>{franja.cuantas}</strong>{' '}
+                          <span className="text-xs text-ink-500">({Math.round((franja.cuantas / conNota.length) * 100)}%)</span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <section className="card p-5">
+                <h3 className="font-display text-base font-semibold text-ink-900">Por grupo del modelo</h3>
+                <p className="mt-0.5 text-xs text-ink-500">En qué bloque estamos más flojos.</p>
+                {(datos.porGrupo?.length ?? 0) === 0 ? (
+                  <p className="mt-6 text-sm text-ink-500">Sin respuestas todavía.</p>
+                ) : (
+                  <ul className="mt-4 space-y-2">
+                    {datos.porGrupo?.map((grupo) => (
+                      <BarraDeResultado key={grupo.nombre} nombre={grupo.nombre} promedio={grupo.promedio} />
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              {datos.porArea.length > 0 ? <Corte titulo="Por área" grupos={datos.porArea} /> : null}
+              {haySubAreas ? <Corte titulo="Por sub-área" grupos={datos.porSubArea ?? []} /> : null}
+              {datos.porCargo.length > 0 ? <Corte titulo="Por cargo" grupos={datos.porCargo} /> : null}
+              {datos.porFormulario.length > 1 ? (
+                <Corte titulo="Por modelo" grupos={datos.porFormulario.map((fila) => ({ ...fila, nombre: fila.name }))} />
+              ) : null}
+            </div>
+          ) : null}
+
+          {pestana === 'competencias' ? (
+            <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+              <section className="card p-5">
+                <h3 className="font-display text-base font-semibold text-ink-900">En qué estamos flojos</h3>
+                <p className="mt-0.5 text-xs text-ink-500">
+                  De la competencia más floja a la más fuerte. Despliega una para ver en qué área y cargo está peor y qué formación la refuerza.
+                </p>
+                {datos.porCompetencia.length === 0 ? (
+                  <p className="mt-6 text-sm text-ink-500">Sin respuestas todavía.</p>
+                ) : (
+                  <ul className="mt-4 space-y-1.5">
+                    {datos.porCompetencia.map((competencia) => (
+                      <Competencia key={competencia.competencyId} datos={competencia} />
+                    ))}
+                  </ul>
+                )}
+              </section>
+              <section className="card p-5">
+                <h3 className="font-display text-base font-semibold text-ink-900">Cómo se ven frente a cómo los ve su jefe</h3>
+                <p className="mt-0.5 text-xs text-ink-500">
+                  Las mayores diferencias entre la autoevaluación y la del jefe. En positivo, se puso más nota de la que le pusieron.
+                </p>
+                {(datos.brecha?.length ?? 0) === 0 ? (
+                  <p className="mt-6 text-sm text-ink-500">Aparece cuando alguien tenga las dos entregadas.</p>
+                ) : (
+                  <ul className="mt-4 overflow-hidden rounded-xl bg-paper">
+                    {datos.brecha.slice(0, 12).map((fila) => (
+                      <li key={fila.subjectUserId} className="flex items-center justify-between gap-3 border-b border-line px-3.5 py-2.5 last:border-b-0">
+                        <span className="min-w-0 truncate text-sm text-ink-900">{fila.subjectName ?? 'Sin nombre'}</span>
+                        <span className="flex shrink-0 items-center gap-3 text-xs tabular-nums text-ink-500">
+                          <span>
+                            {fila.auto} / {fila.jefe}
+                          </span>
+                          <span className={cn('rounded-full px-2 py-0.5 font-semibold', fila.diferencia > 0 ? 'bg-warn-soft text-warn' : 'bg-info-soft text-info')}>
+                            {fila.diferencia > 0 ? '+' : ''}
+                            {fila.diferencia}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+          ) : null}
+
+          {pestana === 'personas' ? (
+            personas.length > 0 ? (
+              <NotaFinalPorPersona personas={personas} />
+            ) : (
+              <p className="mt-6 text-sm text-ink-500">Esta campaña no tiene evaluaciones.</p>
+            )
+          ) : null}
+
+          {pestana === 'seguimiento' ? <SeguimientoDeCampana datos={datos} /> : null}
         </div>
-      ) : null}
-
-      {/*
-        EL ANALISIS, ANTES DE LA LISTA DE PERSONAS (2026-09-09, pedido del cliente: *«un resultado
-        por competencia... por cargo, area, los diferentes analisis que se puedan sacar, que la
-        informacion le sirva para tomar decisiones... para el plan»*).
-
-        Va ARRIBA y la tabla nominal debajo, y ese orden es la decision: quien abre esto una vez al
-        año no viene a leer 900 filas, viene a contestar «¿que formacion pido para el año que
-        viene?». La lista persona por persona sigue estando —es la evidencia— pero deja de ser lo
-        primero, porque como diagnostico no sirve: nadie saca un patron de 900 notas sueltas.
-      */}
-      {datos.porCompetencia.length > 0 ? (
-        <section className="mt-6">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">
-            En qué estamos flojos
-          </h3>
-          <p className="mt-1 text-xs text-ink-500">
-            De la competencia más floja a la más fuerte, sobre las evaluaciones entregadas. Despliega una
-            para ver en qué área y en qué cargo está peor.
-          </p>
-
-          <ul className="mt-3 space-y-1.5">
-            {datos.porCompetencia.map((competencia) => (
-              <Competencia key={competencia.competencyId} datos={competencia} />
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {/*
-        Y LOS DOS CORTES DE LA CAMPAÑA ENTERA. Contestan otra pregunta que la de arriba: no «que
-        competencia falla» sino «que area o que cargo va peor en conjunto», que es lo que decide a
-        quien se le lleva primero la formacion.
-      */}
-      {/*
-        «POR SUB-ÁREA» SOLO SI LAS HAY (2026-09-21).
-
-        En una empresa sin sub-áreas ese corte sería IDÉNTICO al de «Por área» —cada quien cuelga
-        directamente de la suya— y dos columnas iguales lado a lado se leen como un error. Cuando sí
-        las hay es la que dice **con qué jefatura hablar**: «Gestión Humana 3,4» no señala a nadie;
-        «Nómina 2,8» sí. Por eso la condición compara los dos tamaños en vez de mirar una bandera.
-      */}
-      {datos.porArea.length > 1 || datos.porCargo.length > 1 || haySubAreas ? (
-        <section className="mt-6 grid gap-4 sm:grid-cols-2">
-          {datos.porArea.length > 1 ? <Corte titulo="Por área" grupos={datos.porArea} /> : null}
-          {haySubAreas ? <Corte titulo="Por sub-área" grupos={datos.porSubArea ?? []} /> : null}
-          {datos.porCargo.length > 1 ? <Corte titulo="Por cargo" grupos={datos.porCargo} /> : null}
-        </section>
-      ) : null}
-
-      {/*
-        CÓMO SE VE CADA UNO FRENTE A CÓMO LO VE SU JEFE (2026-09-21).
-
-        Los datos ya estaban —dos filas por persona— y nadie los cruzaba. Señala las dos
-        conversaciones que hay que tener: quien se ve mucho mejor de lo que lo ven, y quien se
-        infravalora. Y leyendo la columna entera aparece una tercera señal: un jefe cuyas
-        diferencias son todas enormes en el mismo sentido no está calificando.
-
-        Se enseñan las SEIS más separadas, no las 900: es un diagnóstico, no un listado.
-      */}
-      {datos.brecha?.length > 0 ? (
-        <section className="mt-6">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">
-            Dónde más se separan la autoevaluación y la del jefe
-          </h3>
-          <p className="mt-1 text-xs text-ink-500">
-            Solo quien tiene las dos entregadas. En positivo, se puso más nota de la que le pusieron.
-          </p>
-          <ul className="mt-3 overflow-hidden rounded-xl bg-paper">
-            {datos.brecha.slice(0, 6).map((fila) => (
-              <li
-                key={fila.subjectUserId}
-                className="flex items-center justify-between gap-3 border-b border-line px-3.5 py-2.5 last:border-b-0"
-              >
-                <span className="min-w-0 truncate text-sm text-ink-900">{fila.subjectName ?? 'Sin nombre'}</span>
-                <span className="flex shrink-0 items-center gap-3 text-xs tabular-nums text-ink-500">
-                  <span>
-                    se puso <strong className="font-medium text-ink-900">{fila.auto}</strong> · le pusieron{' '}
-                    <strong className="font-medium text-ink-900">{fila.jefe}</strong>
-                  </span>
-                  <span
-                    className={cn(
-                      'rounded-full px-2 py-0.5 font-semibold',
-                      fila.diferencia > 0 ? 'bg-warn-soft text-warn' : 'bg-info-soft text-info',
-                    )}
-                  >
-                    {fila.diferencia > 0 ? '+' : ''}
-                    {fila.diferencia}
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      <section className="mt-6">
-        <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">
-          Persona por persona
-        </h3>
-      <div className="mt-3 overflow-x-auto">
-        <Table>
-          <THead>
-            <Tr>
-              <Th>Nombre</Th>
-              <Th>Evalua</Th>
-              <Th>Estado</Th>
-              <Th className="text-right">Nota</Th>
-            </Tr>
-          </THead>
-          <TBody>
-            {evaluacionesVisibles.map((fila) => (
-              <Tr key={fila.id}>
-                <Td>
-                  <p className="font-medium text-ink-900">{fila.subjectName ?? '—'}</p>
-                  <p className="text-xs text-ink-500">{fila.subjectArea ?? ''}</p>
-                </Td>
-                <Td>
-                  <span className="text-sm text-ink-700">
-                    {fila.reviewerRole === 'SELF' ? 'Ella misma' : (fila.evaluatorName ?? '—')}
-                  </span>
-                </Td>
-                <Td>
-                  {fila.status === 'SUBMITTED' ? (
-                    <StatusPill kind={fila.signedAt ? 'ok' : 'info'} label={fila.signedAt ? 'FIRMADA' : 'ENTREGADA'} />
-                  ) : (
-                    <StatusPill kind="neutral" label="PENDIENTE" />
-                  )}
-                </Td>
-                <Td className="text-right tabular-nums text-ink-900">
-                  {fila.score === null ? '—' : `${Math.round(Number(fila.score))}%`}
-                </Td>
-              </Tr>
-            ))}
-          </TBody>
-        </Table>
-        {paginadorEvaluaciones}
-      </div>
-      {datos.items.length > 100 ? (
-        <p className="mt-3 text-center text-xs text-ink-500">Se muestran 100 de {datos.items.length}.</p>
-      ) : null}
-      </section>
-    </Modal>
+      </main>
+    </div>
   );
 }
 
+/**
+ * «ENVIAR RECORDATORIO» (2026-10-19, pedido del cliente). Avisa ahora a quien tiene evaluaciones sin
+ * entregar en esta campaña, un aviso por persona con cuantas le faltan. No repite a nadie el mismo dia:
+ * si se pulsa dos veces, la segunda dice que ya estaban avisados.
+ */
+function BotonRecordar({ ciclo, compacto = false }: { ciclo: Ciclo; compacto?: boolean }) {
+  const { showToast } = useToast();
+  const [enviando, setEnviando] = useState(false);
+  const recordar = async () => {
+    setEnviando(true);
+    try {
+      const resultado = await recordarPendientes(ciclo.id);
+      showToast(
+        resultado.enviados > 0
+          ? {
+              kind: 'success',
+              title: `Recordatorio enviado a ${resultado.enviados} ${resultado.enviados === 1 ? 'persona' : 'personas'}`,
+              description: resultado.yaAvisadosHoy > 0 ? `${resultado.yaAvisadosHoy} ya tenían el aviso de hoy.` : undefined,
+            }
+          : {
+              kind: 'success',
+              title: resultado.evaluadoresConPendientes === 0 ? 'Nadie tiene evaluaciones pendientes' : 'Todos ya recibieron el recordatorio hoy',
+            },
+      );
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo enviar el recordatorio', description: motivoDelError(error) });
+    } finally {
+      setEnviando(false);
+    }
+  };
+  return (
+    <Button size="sm" variant="outline" loading={enviando} onClick={() => void recordar()} title="Avisar ahora a quien tiene evaluaciones sin entregar">
+      <BellRing size={14} />
+      {compacto ? null : 'Enviar recordatorio'}
+    </Button>
+  );
+}
+
+/** Una barra de resultado con el color de su franja: se lee sin leer el número. */
+function BarraDeResultado({ nombre, promedio }: { nombre: string; promedio: number | null }) {
+  return (
+    <li className="flex items-center gap-3">
+      <span className="min-w-0 flex-1 truncate text-sm text-ink-900">{nombre}</span>
+      {promedio === null ? (
+        <span className="shrink-0 text-xs text-ink-500">no suma a la nota</span>
+      ) : (
+        <>
+          <span className="h-2 w-40 shrink-0 overflow-hidden rounded-full bg-paper">
+            <span
+              className={cn('block h-full rounded-full', promedio < 60 ? 'bg-danger' : promedio < 80 ? 'bg-warn' : 'bg-ok')}
+              style={{ width: `${promedio}%` }}
+            />
+          </span>
+          <span className="w-12 shrink-0 text-right text-sm font-semibold tabular-nums text-ink-900">{promedio}%</span>
+        </>
+      )}
+    </li>
+  );
+}
+
+/**
+ * EL SEGUIMIENTO DE LA CAMPAÑA: quién falta. Lo que se mira cada semana mientras está abierta.
+ *
+ * Por EVALUADOR y no por persona evaluada: a quien hay que escribirle es al jefe que tiene doce sin
+ * entregar, no a las doce personas. Las autoevaluaciones pendientes van aparte, en una cifra: cada
+ * una la debe una persona distinta y no hay a quién perseguir en bloque.
+ */
+function SeguimientoDeCampana({ datos }: { datos: Consolidado }) {
+  const [busca, setBusca] = useState('');
+  const porEvaluador = new Map<string, { nombre: string; total: number; entregadas: number }>();
+  let autoPendientes = 0;
+  for (const fila of datos.items) {
+    if (fila.reviewerRole === 'SELF') {
+      if (fila.status !== 'SUBMITTED') autoPendientes += 1;
+      continue;
+    }
+    const actual = porEvaluador.get(fila.evaluatorUserId) ?? { nombre: fila.evaluatorName ?? 'Sin nombre', total: 0, entregadas: 0 };
+    actual.total += 1;
+    if (fila.status === 'SUBMITTED') actual.entregadas += 1;
+    porEvaluador.set(fila.evaluatorUserId, actual);
+  }
+  const evaluadores = [...porEvaluador.values()].sort((a, b) => b.total - b.entregadas - (a.total - a.entregadas));
+  const conPendientes = evaluadores.filter((evaluador) => evaluador.entregadas < evaluador.total).length;
+
+  const termino = busca.trim().toLowerCase();
+  const filas = termino
+    ? datos.items.filter((fila) => `${fila.subjectName ?? ''} ${fila.evaluatorName ?? ''} ${fila.subjectArea ?? ''}`.toLowerCase().includes(termino))
+    : datos.items;
+  const { visibles, paginador } = usePaginacion(filas);
+
+  return (
+    <div className="mt-6 space-y-6">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <section className="card p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-display text-base font-semibold text-ink-900">Quién califica y cuánto le falta</h3>
+            {datos.cycle.status === 'OPEN' && conPendientes > 0 ? <BotonRecordar ciclo={datos.cycle} /> : null}
+          </div>
+          <p className="mt-0.5 text-xs text-ink-500">
+            {conPendientes === 0 ? 'Todos los evaluadores entregaron.' : `${conPendientes} evaluadores con evaluaciones pendientes, primero los que más deben.`}
+          </p>
+          <ul className="mt-4 max-h-[420px] divide-y divide-line overflow-y-auto">
+            {evaluadores.map((evaluador) => {
+              const pct = Math.round((evaluador.entregadas / evaluador.total) * 100);
+              return (
+                <li key={evaluador.nombre + evaluador.total} className="flex items-center gap-3 py-2.5">
+                  <span className="min-w-0 flex-1 truncate text-sm text-ink-900">{evaluador.nombre}</span>
+                  <span className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-paper">
+                    <span className={cn('block h-full rounded-full', pct === 100 ? 'bg-ok' : 'bg-warn')} style={{ width: `${pct}%` }} />
+                  </span>
+                  <span className="w-24 shrink-0 text-right text-xs tabular-nums text-ink-700">
+                    {evaluador.total - evaluador.entregadas === 0 ? 'al día' : `faltan ${evaluador.total - evaluador.entregadas} de ${evaluador.total}`}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+        <div className="space-y-6">
+          <section className="card p-5">
+            <h3 className="font-display text-base font-semibold text-ink-900">Autoevaluaciones</h3>
+            <p className="mt-2 font-display text-[28px] font-bold leading-none tabular-nums text-ink-900">{autoPendientes}</p>
+            <p className="mt-1 text-xs text-ink-500">pendientes de entregar por la propia persona</p>
+          </section>
+          {datos.porArea.length > 0 ? <Corte titulo="Avance por área" grupos={datos.porArea} /> : null}
+        </div>
+      </div>
+
+      <section className="card p-5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h3 className="font-display text-base font-semibold text-ink-900">Evaluación por evaluación</h3>
+            <p className="mt-0.5 text-xs text-ink-500">La evidencia: quién evaluó a quién, cuándo y si está firmada. El Excel la trae entera.</p>
+          </div>
+          <Input
+            type="search"
+            aria-label="Buscar en las evaluaciones"
+            placeholder="Buscar por nombre o área"
+            className="w-full sm:w-64"
+            value={busca}
+            onChange={(evento) => setBusca(evento.target.value)}
+          />
+        </div>
+        <div className="mt-4 overflow-x-auto">
+          <Table>
+            <THead>
+              <Tr>
+                <Th>Evaluada</Th>
+                <Th>Perspectiva</Th>
+                <Th>Quién califica</Th>
+                <Th>Estado</Th>
+                <Th className="text-right">Nota</Th>
+              </Tr>
+            </THead>
+            <TBody>
+              {visibles.map((fila) => (
+                <Tr key={fila.id}>
+                  <Td>
+                    <p className="font-medium text-ink-900">{fila.subjectName ?? '—'}</p>
+                    <p className="text-xs text-ink-500">{fila.subjectArea ?? ''}</p>
+                  </Td>
+                  <Td className="text-sm text-ink-700">{PERSPECTIVAS[fila.reviewerRole].label}</Td>
+                  <Td className="text-sm text-ink-700">{fila.reviewerRole === 'SELF' ? 'La misma persona' : (fila.evaluatorName ?? '—')}</Td>
+                  <Td>
+                    {fila.status === 'SUBMITTED' ? (
+                      <StatusPill kind={fila.signedAt ? 'ok' : 'info'} label={fila.signedAt ? 'FIRMADA' : 'ENTREGADA'} />
+                    ) : (
+                      <StatusPill kind="neutral" label="PENDIENTE" />
+                    )}
+                  </Td>
+                  <Td className="text-right tabular-nums text-ink-900">{fila.score === null ? '—' : `${Math.round(Number(fila.score))}%`}</Td>
+                </Tr>
+              ))}
+            </TBody>
+          </Table>
+          {paginador}
+        </div>
+      </section>
+    </div>
+  );
+}
 
 /**
  * UNA COMPETENCIA EN EL ANALISIS: la nota, la brecha, y dónde está peor.
@@ -1189,9 +1886,10 @@ function ListaDeCorte({ titulo, cortes }: { titulo: string; cortes: CortePorComp
  */
 function Corte({ titulo, grupos }: { titulo: string; grupos: GrupoDeCiclo[] }) {
   return (
-    <div>
-      <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">{titulo}</h3>
-      <ul className="mt-2 overflow-hidden rounded-xl bg-paper">
+    <section className="card p-5">
+      <h3 className="font-display text-base font-semibold text-ink-900">{titulo}</h3>
+      <p className="mt-0.5 text-xs text-ink-500">Entregadas de las generadas y el promedio de lo entregado, de peor a mejor.</p>
+      <ul className="mt-4 max-h-[360px] overflow-y-auto rounded-xl bg-paper">
         {grupos.map((grupo) => (
           <li
             key={grupo.nombre}
@@ -1210,37 +1908,549 @@ function Corte({ titulo, grupos }: { titulo: string; grupos: GrupoDeCiclo[] }) {
           </li>
         ))}
       </ul>
-    </div>
+    </section>
   );
 }
-function Cifra({ valor, etiqueta }: { valor: number | string; etiqueta: string }) {
+/**
+ * LA NOTA FINAL DE CADA PERSONA (2026-10-15), con lo que la forma: lo que le puso su jefe, lo que se
+ * puso ella y, si los hubo, pares o clientes. Se ordena de la mas baja a la mas alta: la lista se lee
+ * para decidir con quien hablar primero.
+ */
+function NotaFinalPorPersona({ personas }: { personas: ResultadoDePersona[] }) {
+  const ordenadas = [...personas].sort((a, b) => (a.notaFinal ?? 101) - (b.notaFinal ?? 101));
+  const { visibles, paginador } = usePaginacion(ordenadas);
+  const perspectivas = (['MANAGER', 'SELF', 'PEER', 'DIRECT_REPORT', 'CLIENT'] as Perspectiva[]).filter((perspectiva) =>
+    personas.some((persona) => persona.porPerspectiva[perspectiva] !== undefined),
+  );
   return (
-    <div className="rounded-xl bg-paper p-4">
-      <p className="font-display text-[26px] font-bold leading-none tabular-nums text-ink-900">{valor}</p>
-      <p className="mt-1 text-xs text-ink-500">{etiqueta}</p>
+    <section className="mt-6">
+      <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">Nota final por persona</h3>
+      <div className="mt-3 overflow-x-auto">
+        <Table>
+          <THead>
+            <Tr>
+              <Th>Nombre</Th>
+              {perspectivas.map((perspectiva) => (
+                <Th key={perspectiva} className="text-right">
+                  {PERSPECTIVAS[perspectiva].label}
+                </Th>
+              ))}
+              <Th className="text-right">Nota final</Th>
+            </Tr>
+          </THead>
+          <TBody>
+            {visibles.map((persona) => (
+              <Tr key={persona.subjectUserId}>
+                <Td>
+                  <p className="font-medium text-ink-900">{persona.subjectName ?? '—'}</p>
+                  <p className="text-xs text-ink-500">{[persona.subjectJobTitle, persona.subjectArea].filter(Boolean).join(' · ')}</p>
+                </Td>
+                {perspectivas.map((perspectiva) => (
+                  <Td key={perspectiva} className="text-right tabular-nums text-ink-700">
+                    {persona.porPerspectiva[perspectiva] === undefined ? '—' : `${Math.round(persona.porPerspectiva[perspectiva] ?? 0)}%`}
+                  </Td>
+                ))}
+                <Td className="text-right font-semibold tabular-nums text-ink-900">
+                  {persona.notaFinal === null ? (
+                    <span className="text-xs font-normal text-ink-500">pendiente</span>
+                  ) : (
+                    `${Math.round(persona.notaFinal)}%`
+                  )}
+                </Td>
+              </Tr>
+            ))}
+          </TBody>
+        </Table>
+        {paginador}
+      </div>
+    </section>
+  );
+}
+
+// ─────────────────────────────  SEGUIMIENTO GENERAL  ─────────────────────────────
+
+/**
+ * EL SEGUIMIENTO DE TODO EL DESEMPEÑO, no de una campaña (2026-10-15, pedido del cliente).
+ *
+ * Los resultados de una campaña contestan «¿cómo nos fue en ESTA?». Esto contesta lo que se pregunta
+ * quien lleva el proceso un martes cualquiera: ¿qué está abierto y cuánto falta?, ¿quién debe
+ * evaluaciones?, ¿cuántas firmas faltan?, ¿vamos mejor o peor que antes? y ¿en qué competencias
+ * seguimos flojos? Todo en una pantalla, y de cada cosa se baja a los resultados de su campaña.
+ *
+ * Las campañas de PRUEBA no cuentan salvo que se pidan: mezclar un ensayo con la historia real es
+ * exactamente lo que la marca de prueba existe para evitar.
+ */
+function SeguimientoGeneral({ onFoco, onIr }: { onFoco: (enFoco: boolean) => void; onIr: (pestana: Pestana) => void }) {
+  const [ciclos, setCiclos] = useState<Ciclo[] | null>(null);
+  const [detalle, setDetalle] = useState<Map<string, Consolidado>>(new Map());
+  const [conPruebas, setConPruebas] = useState(false);
+  const [abierto, setAbierto] = useState<Consolidado | null>(null);
+  useEffect(() => onFoco(abierto !== null), [abierto, onFoco]);
+  /*
+    LO QUE FALTA CONFIGURAR (2026-10-19). Es lo primero que hay que ver al entrar si no esta hecho:
+    sin nivel, un cargo cae en el modelo general; sin responsable, nadie califica a esa area.
+  */
+  const [porConfigurar, setPorConfigurar] = useState<{ cargosSinNivel: number; cargos: number; areasSinResponsable: number } | null>(null);
+  useEffect(() => {
+    void Promise.all([listCatalog('job-titles'), listCatalog('areas')])
+      .then(([cargos, areas]) => {
+        const activos = cargos.filter((cargo) => cargo.active);
+        setPorConfigurar({
+          cargos: activos.length,
+          cargosSinNivel: activos.filter((cargo) => !cargo.jobLevelId).length,
+          areasSinResponsable: areas.filter((area) => area.active && !area.responsibleUserId).length,
+        });
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    void listCiclos()
+      .then(setCiclos)
+      .catch(() => setCiclos([]));
+  }, []);
+
+  const visibles = useMemo(
+    () => (ciclos ?? []).filter((ciclo) => ciclo.status !== 'DRAFT' && (conPruebas || !ciclo.isTest)),
+    [ciclos, conPruebas],
+  );
+
+  /*
+    SE PIDE EL DETALLE SOLO DE LO QUE SE ENSEÑA: las abiertas (para los pendientes) y las seis
+    últimas (para la evolución). Pedir el consolidado de diez años de campañas para pintar seis barras
+    sería pagar mucho por nada.
+  */
+  useEffect(() => {
+    const ordenadas = [...visibles].sort((a, b) => b.startsAt.localeCompare(a.startsAt));
+    const quiero = new Set(
+      [...(ciclos ?? []).filter((ciclo) => ciclo.status === 'OPEN'), ...ordenadas.slice(0, 6)].map((ciclo) => ciclo.id),
+    );
+    const faltan = [...quiero].filter((id) => !detalle.has(id));
+    if (faltan.length === 0) return;
+    void Promise.all(faltan.map((id) => getConsolidado(id).catch(() => null))).then((filas) =>
+      setDetalle((actual) => {
+        const nuevo = new Map(actual);
+        for (const fila of filas) if (fila) nuevo.set(fila.cycle.id, fila);
+        return nuevo;
+      }),
+    );
+  }, [visibles, detalle, ciclos]);
+
+  if (!ciclos) return <Skeleton className="h-64 w-full rounded-xl" />;
+  if (abierto) return <VerConsolidado datos={abierto} onCerrar={() => setAbierto(null)} />;
+
+  const abiertas = visibles.filter((ciclo) => ciclo.status === 'OPEN');
+  const pendientes = abiertas.reduce((suma, ciclo) => suma + (ciclo.cifras.total - ciclo.cifras.entregadas), 0);
+  const cronologicas = [...visibles].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  const conResultado = cronologicas
+    .map((ciclo) => ({ ciclo, datos: detalle.get(ciclo.id) }))
+    .filter((fila) => fila.datos && fila.datos.promedioFinal != null)
+    .slice(-6);
+  const ultima = conResultado[conResultado.length - 1];
+  const penultima = conResultado[conResultado.length - 2];
+  const delta =
+    ultima?.datos?.promedioFinal != null && penultima?.datos?.promedioFinal != null
+      ? Math.round((ultima.datos.promedioFinal - penultima.datos.promedioFinal) * 10) / 10
+      : null;
+
+  // Firmas pendientes: evaluaciones de jefe entregadas y sin firmar, en las campañas que piden firma.
+  const sinFirmar = [...detalle.values()]
+    .filter((datos) => visibles.some((ciclo) => ciclo.id === datos.cycle.id) && datos.cycle.requiresSignature)
+    .reduce(
+      (suma, datos) =>
+        suma + datos.items.filter((fila) => fila.reviewerRole === 'MANAGER' && fila.status === 'SUBMITTED' && !fila.signedAt).length,
+      0,
+    );
+
+  // Quién debe evaluaciones, sumando todas las campañas abiertas.
+  const deudores = new Map<string, { nombre: string; pendientes: number; campanas: Set<string> }>();
+  for (const ciclo of abiertas) {
+    for (const fila of detalle.get(ciclo.id)?.items ?? []) {
+      if (fila.reviewerRole === 'SELF' || fila.status === 'SUBMITTED') continue;
+      const actual = deudores.get(fila.evaluatorUserId) ?? { nombre: fila.evaluatorName ?? 'Sin nombre', pendientes: 0, campanas: new Set<string>() };
+      actual.pendientes += 1;
+      actual.campanas.add(ciclo.name);
+      deudores.set(fila.evaluatorUserId, actual);
+    }
+  }
+  const quienesDeben = [...deudores.values()].sort((a, b) => b.pendientes - a.pendientes).slice(0, 12);
+  const flojas = (ultima?.datos?.porCompetencia ?? []).filter((competencia) => competencia.promedio !== null).slice(0, 5);
+  // En curso: TODAS las abiertas, tambien las de prueba (van marcadas). El interruptor de pruebas es para las cifras.
+  const enCurso = ciclos.filter((ciclo) => ciclo.status === 'OPEN').sort((a, b) => a.endsAt.localeCompare(b.endsAt));
+
+  return (
+    <div className="space-y-6">
+      {/*
+        LO PRIMERO AL ENTRAR: COMO VAN LAS CAMPAÑAS ABIERTAS (2026-10-19, pedido del cliente: «al entrar,
+        ver como va la evaluacion que esta abierta»). Una tarjeta por campaña en curso con lo que se
+        pregunta cada mañana: cuanto va, cuanto falta, cuantos dias quedan y a quien hay que perseguir.
+      */}
+      <section>
+        <h2 className="mb-3 font-display text-lg font-semibold text-ink-900">Campañas en curso</h2>
+        {enCurso.length === 0 ? (
+          <div className="card flex flex-wrap items-center justify-between gap-3 p-5">
+            <p className="text-sm text-ink-500">No hay ninguna campaña abierta en este momento.</p>
+            <Button onClick={() => onIr('ciclos')}>
+              <Plus size={16} />
+              Nueva campaña
+            </Button>
+          </div>
+        ) : (
+          <div className="grid gap-4 lg:grid-cols-2">
+            {enCurso.map((ciclo) => {
+              const datos = detalle.get(ciclo.id);
+              const pct = ciclo.cifras.total === 0 ? 0 : Math.round((ciclo.cifras.entregadas / ciclo.cifras.total) * 100);
+              const dias = Math.ceil((new Date(ciclo.endsAt).getTime() - Date.now()) / 864e5);
+              const jefesConPendientes = new Set(
+                (datos?.items ?? []).filter((fila) => fila.reviewerRole !== 'SELF' && fila.status !== 'SUBMITTED').map((fila) => fila.evaluatorUserId),
+              ).size;
+              const autoPendientes = (datos?.items ?? []).filter((fila) => fila.reviewerRole === 'SELF' && fila.status !== 'SUBMITTED').length;
+              return (
+                <article key={ciclo.id} className="card p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="flex flex-wrap items-center gap-2 font-display text-base font-semibold text-ink-900">
+                        {ciclo.name}
+                        {ciclo.isTest ? <span className="rounded-full bg-paper px-2 py-0.5 text-[11px] font-semibold text-ink-700">PRUEBA</span> : null}
+                      </p>
+                      <p className={cn('mt-0.5 text-xs', dias <= 3 ? 'font-semibold text-warn' : 'text-ink-500')}>
+                        {dias > 1 ? `Cierra en ${dias} días` : dias === 1 ? 'Cierra mañana' : dias === 0 ? 'Cierra hoy' : 'Pasó su fecha de cierre'} ·{' '}
+                        {new Date(ciclo.endsAt).toLocaleDateString('es-CO')}
+                      </p>
+                    </div>
+                    <p className="font-display text-[32px] font-bold leading-none tabular-nums" style={{ color: 'var(--brand-primary)' }}>
+                      {pct}%
+                    </p>
+                  </div>
+                  <div className="mt-4 h-2.5 overflow-hidden rounded-full bg-paper">
+                    <div className="h-full rounded-full transition-[width] duration-700 ease-pulse" style={{ width: `${pct}%`, backgroundColor: 'var(--brand-primary)' }} />
+                  </div>
+                  <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    {[
+                      ['Entregadas', `${ciclo.cifras.entregadas} de ${ciclo.cifras.total}`],
+                      ['Jefes con pendientes', datos ? String(jefesConPendientes) : '…'],
+                      ['Autoevaluaciones sin entregar', datos ? String(autoPendientes) : '…'],
+                      ['Firmadas', String(ciclo.cifras.firmadas)],
+                    ].map(([rotulo, valor]) => (
+                      <div key={rotulo} className="rounded-lg bg-paper px-3 py-2">
+                        <dt className="text-[11px] leading-tight text-ink-500">{rotulo}</dt>
+                        <dd className="mt-0.5 text-sm font-semibold tabular-nums text-ink-900">{valor}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <div className="mt-4 flex flex-wrap justify-end gap-2">
+                    {ciclo.cifras.total > ciclo.cifras.entregadas ? <BotonRecordar ciclo={ciclo} /> : null}
+                    <Button size="sm" onClick={() => (datos ? setAbierto(datos) : void getConsolidado(ciclo.id).then(setAbierto))}>
+                      <Activity size={14} />
+                      Ver progreso
+                    </Button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {porConfigurar && (porConfigurar.cargosSinNivel > 0 || porConfigurar.areasSinResponsable > 0) ? (
+        <section className="card p-5">
+          <h3 className="font-display text-base font-semibold text-ink-900">Lo que falta configurar</h3>
+          <ul className="mt-3 space-y-2">
+            {porConfigurar.cargosSinNivel > 0 ? (
+              <li className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-paper px-3 py-2.5 text-sm">
+                <span className="text-ink-700">
+                  <strong className="tabular-nums">{porConfigurar.cargosSinNivel}</strong> de {porConfigurar.cargos} cargos sin nivel: responderían el modelo general.
+                </span>
+                <Button size="sm" variant="outline" onClick={() => onIr('modelos')}>
+                  Clasificar cargos
+                </Button>
+              </li>
+            ) : null}
+            {porConfigurar.areasSinResponsable > 0 ? (
+              <li className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-paper px-3 py-2.5 text-sm">
+                <span className="text-ink-700">
+                  <strong className="tabular-nums">{porConfigurar.areasSinResponsable}</strong> áreas o sub-áreas sin responsable: nadie calificaría a su gente.
+                </span>
+                <Link href="/configuracion" className="focus-ring rounded text-sm font-medium underline underline-offset-2" style={{ color: 'var(--brand-primary)' }}>
+                  Ir a Configuración
+                </Link>
+              </li>
+            ) : null}
+          </ul>
+        </section>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="flex items-center gap-1.5 text-sm text-ink-500">
+          Todas las campañas juntas.
+          <Ayuda sobre="el inicio de desempeño">
+            Qué está abierto, quién debe evaluaciones, cuántas firmas faltan y cómo evoluciona la nota final. De cada campaña se baja a
+            su progreso (abierta) o a sus resultados (cerrada).
+          </Ayuda>
+        </p>
+        {/* La accion principal, en la misma fila: no merece una linea para ella sola. */}
+        <div className="flex items-center gap-3">
+          <div className="w-52">
+            <InterruptorDeFiltro rotulo="Incluir las de prueba" activo={conPruebas} onCambiar={setConPruebas} />
+          </div>
+          <Button onClick={() => onIr('ciclos')}>
+            <Plus size={16} />
+            Nueva campaña
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="card p-4">
+          <p className="text-xs text-ink-500">Campañas abiertas</p>
+          <p className="mt-1 font-display text-[32px] font-bold leading-none tabular-nums text-ink-900">{abiertas.length}</p>
+          <p className="mt-1 text-xs text-ink-500">de {visibles.length} con evaluaciones</p>
+        </div>
+        <div className="card p-4">
+          <p className="text-xs text-ink-500">Evaluaciones por entregar</p>
+          <p className="mt-1 font-display text-[32px] font-bold leading-none tabular-nums" style={{ color: pendientes > 0 ? 'var(--warn)' : undefined }}>
+            {pendientes}
+          </p>
+          <p className="mt-1 text-xs text-ink-500">en las campañas abiertas</p>
+        </div>
+        <div className="card p-4">
+          <p className="text-xs text-ink-500">Firmas pendientes</p>
+          <p className="mt-1 font-display text-[32px] font-bold leading-none tabular-nums text-ink-900">{sinFirmar}</p>
+          <p className="mt-1 text-xs text-ink-500">evaluaciones de jefe entregadas sin firmar</p>
+        </div>
+        <div className="card p-4">
+          <p className="text-xs text-ink-500">Nota final, última campaña</p>
+          <p className="mt-1 font-display text-[32px] font-bold leading-none tabular-nums" style={{ color: 'var(--brand-primary)' }}>
+            {ultima?.datos?.promedioFinal != null ? `${ultima.datos.promedioFinal}%` : '—'}
+          </p>
+          <p className={cn('mt-1 text-xs', delta === null ? 'text-ink-500' : delta >= 0 ? 'text-ok' : 'text-warn')}>
+            {delta === null ? (ultima ? ultima.ciclo.name : 'sin resultados aún') : `${delta >= 0 ? '+' : ''}${delta} frente a la anterior`}
+          </p>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="card p-5">
+          <h3 className="font-display text-base font-semibold text-ink-900">Cómo evoluciona la nota final</h3>
+          <p className="mt-0.5 text-xs text-ink-500">Promedio de la nota final de cada campaña, de la más antigua a la más reciente.</p>
+          {conResultado.length === 0 ? (
+            <p className="mt-6 text-sm text-ink-500">Aparece cuando una campaña tenga notas finales.</p>
+          ) : (
+            <ul className="mt-4 space-y-2.5">
+              {conResultado.map(({ ciclo, datos }) => (
+                <li key={ciclo.id}>
+                  <button
+                    type="button"
+                    onClick={() => datos && setAbierto(datos)}
+                    className="focus-ring flex w-full items-center gap-3 rounded-lg text-left hover:bg-paper"
+                  >
+                    <span className="w-40 shrink-0 truncate text-sm text-ink-900">{ciclo.name}</span>
+                    <span className="h-5 flex-1 overflow-hidden rounded-md bg-paper">
+                      <span
+                        className="block h-full rounded-md"
+                        style={{ width: `${datos?.promedioFinal ?? 0}%`, backgroundColor: 'var(--brand-primary)' }}
+                      />
+                    </span>
+                    <span className="w-12 shrink-0 text-right text-sm font-semibold tabular-nums text-ink-900">{datos?.promedioFinal}%</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="card p-5">
+          <h3 className="font-display text-base font-semibold text-ink-900">Quién debe evaluaciones</h3>
+          <p className="mt-0.5 text-xs text-ink-500">Evaluadores con pendientes en las campañas abiertas, primero los que más deben.</p>
+          {quienesDeben.length === 0 ? (
+            <p className="mt-6 text-sm text-ink-500">{abiertas.length === 0 ? 'No hay campañas abiertas.' : 'Nadie debe evaluaciones.'}</p>
+          ) : (
+            <ul className="mt-4 divide-y divide-line">
+              {quienesDeben.map((deudor) => (
+                <li key={deudor.nombre + deudor.pendientes} className="flex items-center justify-between gap-3 py-2">
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm text-ink-900">{deudor.nombre}</span>
+                    <span className="block truncate text-xs text-ink-500">{[...deudor.campanas].join(' · ')}</span>
+                  </span>
+                  <span className="shrink-0 rounded-full bg-warn-soft px-2.5 py-0.5 text-xs font-semibold tabular-nums text-warn">
+                    {deudor.pendientes}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="card p-5 lg:col-span-2">
+          <h3 className="font-display text-base font-semibold text-ink-900">Las competencias más flojas{ultima ? ` en ${ultima.ciclo.name}` : ''}</h3>
+          <p className="mt-0.5 text-xs text-ink-500">Lo que hay que reforzar primero, con la formación que lo refuerza cuando el catálogo la declara.</p>
+          {flojas.length === 0 ? (
+            <p className="mt-6 text-sm text-ink-500">Aparece cuando haya respuestas.</p>
+          ) : (
+            <ul className="mt-4 grid gap-2 md:grid-cols-2">
+              {flojas.map((competencia) => (
+                <li key={competencia.competencyId} className="rounded-lg bg-paper px-3 py-2.5">
+                  <div className="flex items-center gap-3">
+                    <span className="min-w-0 flex-1 truncate text-sm text-ink-900">{competencia.name}</span>
+                    <span
+                      className={cn(
+                        'shrink-0 text-sm font-semibold tabular-nums',
+                        (competencia.promedio ?? 0) < 60 ? 'text-danger' : (competencia.promedio ?? 0) < 80 ? 'text-warn' : 'text-ok',
+                      )}
+                    >
+                      {competencia.promedio}%
+                    </span>
+                  </div>
+                  {competencia.formacion ? (
+                    <Link
+                      href={`/contenido-formativo/${competencia.formacion.id}`}
+                      className="focus-ring mt-1 block truncate text-xs text-ink-500 underline underline-offset-2 hover:text-ink-900"
+                    >
+                      La refuerza: {competencia.formacion.name}
+                    </Link>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      <section className="card overflow-hidden">
+        <div className="border-b border-line px-5 py-4">
+          <h3 className="font-display text-base font-semibold text-ink-900">Todas las campañas</h3>
+        </div>
+        {visibles.length === 0 ? (
+          <p className="px-5 py-6 text-sm text-ink-500">Todavía no se ha abierto ninguna campaña.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <Table>
+              <THead>
+                <Tr>
+                  <Th>Campaña</Th>
+                  <Th>Estado</Th>
+                  <Th>Avance</Th>
+                  <Th className="text-right">Nota final</Th>
+                  <Th className="text-right">Firmadas</Th>
+                  <Th className="w-36 text-right">Resultados</Th>
+                </Tr>
+              </THead>
+              <TBody>
+                {[...visibles].sort((a, b) => b.startsAt.localeCompare(a.startsAt)).map((ciclo) => {
+                  const pct = ciclo.cifras.total === 0 ? 0 : Math.round((ciclo.cifras.entregadas / ciclo.cifras.total) * 100);
+                  const datos = detalle.get(ciclo.id);
+                  return (
+                    <Tr key={ciclo.id}>
+                      <Td>
+                        <p className="font-medium text-ink-900">{ciclo.name}</p>
+                        <p className="text-xs text-ink-500">
+                          {new Date(ciclo.startsAt).toLocaleDateString('es-CO')} al {new Date(ciclo.endsAt).toLocaleDateString('es-CO')}
+                          {ciclo.isTest ? ' · prueba' : ''}
+                        </p>
+                      </Td>
+                      <Td>
+                        <EstadoDelCiclo estado={ciclo.status} />
+                      </Td>
+                      <Td>
+                        <div className="flex items-center gap-2">
+                          <span className="h-1.5 w-20 overflow-hidden rounded-full bg-paper">
+                            <span className="block h-full rounded-full bg-ok" style={{ width: `${pct}%` }} />
+                          </span>
+                          <span className="text-xs tabular-nums text-ink-700">
+                            {ciclo.cifras.entregadas}/{ciclo.cifras.total}
+                          </span>
+                        </div>
+                      </Td>
+                      <Td className="text-right tabular-nums text-ink-900">
+                        {datos?.promedioFinal != null ? `${datos.promedioFinal}%` : '—'}
+                      </Td>
+                      <Td className="text-right tabular-nums text-ink-700">{ciclo.cifras.firmadas}</Td>
+                      <Td className="text-right">
+                        <Button variant="outline" size="sm" onClick={() => void getConsolidado(ciclo.id).then(setAbierto)}>
+                          {ciclo.status === 'OPEN' ? 'Ver progreso' : 'Ver resultados'}
+                        </Button>
+                      </Td>
+                    </Tr>
+                  );
+                })}
+              </TBody>
+            </Table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
 
 // ─────────────────────────────  CATALOGO  ─────────────────────────────
 
-/** Competencias y formularios: lo que se toca una vez al año, antes de abrir el ciclo. */
+/**
+ * MI BIBLIOTECA: las competencias propias de la empresa (2026-10-15). Los modelos se arman en su
+ * pestaña; aqui se mantiene lo que hay —descripcion, la formacion que refuerza cada una— y se
+ * duplica lo que se parece a lo que se quiere crear.
+ */
 function Catalogo() {
   const { showToast } = useToast();
   const [competencias, setCompetencias] = useState<Competencia[] | null>(null);
-  const [formularios, setFormularios] = useState<Formulario[]>([]);
   const [editando, setEditando] = useState<Competencia | 'nueva' | null>(null);
-  const [armando, setArmando] = useState<Formulario | 'nuevo' | null>(null);
 
   const cargar = () => {
     void listCompetencias()
       .then(setCompetencias)
       .catch(() => setCompetencias([]));
-    void listFormularios()
-      .then(setFormularios)
-      .catch(() => undefined);
   };
   useEffect(cargar, []);
+
+  const [borrandoCompetencia, setBorrandoCompetencia] = useState<Competencia | null>(null);
+  const [motivoSinBorrar, setMotivoSinBorrar] = useState<string | null>(null);
+  const cerrarBorrado = () => {
+    setBorrandoCompetencia(null);
+    setMotivoSinBorrar(null);
+  };
+
+  /*
+    ELIMINAR UNA COMPETENCIA (2026-10-15, pedido del cliente). Solo si ningun modelo la usa y nadie la
+    ha respondido; si no, se explica por que y se ofrece desactivarla, que la quita de los modelos
+    nuevos sin tocar lo que ya se pregunto.
+  */
+  const borrar = async (competencia: Competencia) => {
+    try {
+      await borrarCompetencia(competencia.id);
+      showToast({ kind: 'success', title: 'Competencia eliminada' });
+      cerrarBorrado();
+      cargar();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'COMPETENCY_IN_USE') {
+        setMotivoSinBorrar(
+          'Ya la usa algún modelo o tiene respuestas guardadas: borrarla cambiaría lo que se preguntó. Desactívala y dejará de ofrecerse para modelos nuevos.',
+        );
+      } else {
+        showToast({ kind: 'danger', title: 'No se pudo eliminar', description: motivoDelError(error) });
+      }
+    }
+  };
+
+  const desactivar = async (competencia: Competencia) => {
+    try {
+      await actualizarCompetencia(competencia.id, { active: false });
+      showToast({ kind: 'success', title: 'Competencia desactivada' });
+      cerrarBorrado();
+      cargar();
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo desactivar', description: motivoDelError(error) });
+    }
+  };
+
+  const duplicar = async (competencia: Competencia) => {
+    try {
+      const copia = await duplicarCompetencia(competencia.id);
+      showToast({ kind: 'success', title: 'Competencia duplicada', description: copia.name });
+      cargar();
+      setEditando(copia);
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo duplicar', description: motivoDelError(error) });
+    }
+  };
 
   if (!competencias) return <Skeleton className="h-64 w-full rounded-xl" />;
 
@@ -1269,9 +2479,8 @@ function Catalogo() {
             <Table>
               <THead>
                 <Tr>
-                  <Th>Código</Th>
                   <Th>Competencia</Th>
-                  <Th>Escala</Th>
+                  <Th>Tipo</Th>
                   <Th>Estado</Th>
                   <Th className="w-24 text-right">Acciones</Th>
                 </Tr>
@@ -1279,14 +2488,13 @@ function Catalogo() {
               <TBody>
                 {competencias.map((competencia) => (
                   <Tr key={competencia.id}>
-                    <Td className="font-mono text-xs">{competencia.code}</Td>
                     <Td>
                       <p className="font-medium text-ink-900">{competencia.name}</p>
                       {competencia.description ? (
                         <p className="text-xs text-ink-500">{competencia.description}</p>
                       ) : null}
                     </Td>
-                    <Td className="text-sm text-ink-700">{ESCALAS[competencia.scale].label}</Td>
+                    <Td className="text-sm text-ink-700">{competencia.scale === 'TEXT_ONLY' ? 'Pregunta abierta' : 'Indicador'}</Td>
                     <Td>
                       <StatusPill
                         kind={competencia.active ? 'ok' : 'neutral'}
@@ -1294,9 +2502,17 @@ function Catalogo() {
                       />
                     </Td>
                     <Td className="text-right">
-                      <Button variant="ghost" size="sm" onClick={() => setEditando(competencia)}>
-                        Editar
-                      </Button>
+                      <div className="flex justify-end gap-1">
+                        <Button variant="ghost" size="sm" onClick={() => setEditando(competencia)} aria-label={`Editar ${competencia.name}`} title="Editar">
+                          <Pencil size={14} />
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => void duplicar(competencia)} aria-label={`Duplicar ${competencia.name}`} title="Duplicar">
+                          <Copy size={14} />
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setBorrandoCompetencia(competencia)} aria-label={`Eliminar ${competencia.name}`} title="Eliminar">
+                          <Trash2 size={14} />
+                        </Button>
+                      </div>
                     </Td>
                   </Tr>
                 ))}
@@ -1306,62 +2522,35 @@ function Catalogo() {
         )}
       </section>
 
-      <section>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="font-display text-lg font-semibold text-ink-900">Formularios</h2>
-            <p className="text-sm text-ink-500">
-              Que competencias se preguntan juntas, y con que peso. Un ciclo usa uno.
-            </p>
-          </div>
-          <Button onClick={() => setArmando('nuevo')} disabled={competencias.length === 0}>
-            <Plus size={16} />
-            Nuevo formulario
-          </Button>
-        </div>
-
-        {formularios.length === 0 ? (
-          <p className="card p-6 text-center text-sm text-ink-500">
-            Todavia no hay formularios. Uno agrupa las competencias que se preguntan en un ciclo.
+      {borrandoCompetencia ? (
+        <Modal
+          open
+          onOpenChange={(abierto) => {
+            if (!abierto) cerrarBorrado();
+          }}
+          icon={Trash2}
+          title="Eliminar la competencia"
+          description={borrandoCompetencia.name}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={cerrarBorrado}>
+                Cancelar
+              </Button>
+              {motivoSinBorrar ? (
+                borrandoCompetencia.active ? <Button onClick={() => void desactivar(borrandoCompetencia)}>Desactivarla</Button> : null
+              ) : (
+                <Button variant="danger" onClick={() => void borrar(borrandoCompetencia)}>
+                  Eliminar
+                </Button>
+              )}
+            </div>
+          }
+        >
+          <p className="text-sm leading-relaxed text-ink-700">
+            {motivoSinBorrar ?? 'Se borra de tu biblioteca. Solo se puede si ningún modelo la usa y nadie la ha respondido.'}
           </p>
-        ) : (
-          <div className="space-y-2">
-            {formularios.map((formulario) => (
-              <div key={formulario.id} className="card p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-display text-[15px] font-semibold text-ink-900">{formulario.name}</p>
-                    <p className="mt-0.5 text-xs text-ink-500">
-                      {formulario.items.length} competencias ·{' '}
-                      {formulario.jobTitles.length === 0
-                        ? 'toda la empresa'
-                        : `${formulario.jobTitles.length} cargos`}
-                      {formulario.base ? ` · hereda de ${formulario.base.name}` : ''}
-                      {formulario._count.derivados > 0
-                        ? ` · base de ${formulario._count.derivados} formulario${formulario._count.derivados === 1 ? '' : 's'}`
-                        : ''}
-                      {formulario._count.cycleForms > 0 ? ` · usado por ${formulario._count.cycleForms} ciclos` : ''}
-                    </p>
-                  </div>
-                  {/*
-                    EL BOTON SIGUE AHI AUNQUE NO SE PUEDA EDITAR.
-
-                    Antes se deshabilitaba, y eso dejaba sin salida: quien queria cambiar el
-                    formulario del año pasado veia un boton apagado y ningun camino. La regla —lo que
-                    ya uso un ciclo no se reescribe— es correcta; esconderla no la explica.
-
-                    Ahora se pulsa, se dice POR QUE no se puede, y se ofrece lo que si se puede:
-                    duplicarlo y editar la copia.
-                  */}
-                  <Button variant="ghost" size="sm" onClick={() => setArmando(formulario)}>
-                    Editar
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+        </Modal>
+      ) : null}
 
       {editando ? (
         <EditarCompetencia
@@ -1375,23 +2564,22 @@ function Catalogo() {
         />
       ) : null}
 
-      {armando ? (
-        <ArmarFormulario
-          formulario={armando === 'nuevo' ? null : armando}
-          formularios={formularios}
-          competencias={competencias.filter((competencia) => competencia.active)}
-          onCerrar={() => setArmando(null)}
-          onGuardado={() => {
-            setArmando(null);
-            cargar();
-            showToast({ kind: 'success', title: 'Formulario guardado' });
-          }}
-        />
-      ) : null}
     </div>
   );
 }
 
+/**
+ * UNA COMPETENCIA DE MI BIBLIOTECA (revisado el 2026-10-15 con el cliente).
+ *
+ * Dos preguntas que se fueron, y por que:
+ *
+ * - **El codigo.** Lo usa el sistema por dentro —para no duplicar una competencia al traerla de la
+ *   biblioteca de la plataforma— y nadie lo lee. Pedirlo era hacer inventar un identificador a quien
+ *   solo quiere escribir «Trabajo en equipo». Se genera solo a partir del nombre.
+ * - **La escala.** Desde los modelos por grupos la escala la pone el GRUPO (Insuficiente, Regular,
+ *   Bueno, Excelente), no cada competencia. Lo unico que la competencia decide es si se CALIFICA o se
+ *   RESPONDE ESCRIBIENDO. Las competencias de antes conservan su escala para los modelos viejos.
+ */
 function EditarCompetencia({
   competencia,
   onCerrar,
@@ -1401,12 +2589,10 @@ function EditarCompetencia({
   onCerrar: () => void;
   onGuardada: () => void;
 }) {
-  const { showToast } = useToast();
   const [form, setForm] = useState({
-    code: competencia?.code ?? '',
     name: competencia?.name ?? '',
     description: competencia?.description ?? '',
-    scale: (competencia?.scale ?? 'ONE_TO_FIVE') as EscalaCompetencia,
+    abierta: competencia?.scale === 'TEXT_ONLY',
     active: competencia?.active ?? true,
   });
   const [guardando, setGuardando] = useState(false);
@@ -1415,26 +2601,37 @@ function EditarCompetencia({
   const guardar = async () => {
     setGuardando(true);
     setError(null);
+    // Se conserva la escala que ya tuviera (1 a 10, cumple/no cumple) mientras siga siendo indicador.
+    const scale: EscalaCompetencia = form.abierta
+      ? 'TEXT_ONLY'
+      : competencia && competencia.scale !== 'TEXT_ONLY'
+        ? competencia.scale
+        : 'ONE_TO_FIVE';
+    const cuerpo = { name: form.name.trim(), description: form.description.trim() || null, scale, active: form.active };
     try {
-      const cuerpo = {
-        name: form.name.trim(),
-        description: form.description.trim() || null,
-        scale: form.scale,
-        active: form.active,
-      };
-      if (competencia) await actualizarCompetencia(competencia.id, cuerpo);
-      else await crearCompetencia({ ...cuerpo, code: form.code.trim().toUpperCase() });
+      if (competencia) {
+        await actualizarCompetencia(competencia.id, cuerpo);
+      } else {
+        // Si el codigo que sale del nombre ya existe, se prueba con un sufijo.
+        let creada = false;
+        for (let intento = 0; intento < 9 && !creada; intento += 1) {
+          try {
+            await crearCompetencia({ ...cuerpo, code: codigoDesdeNombre(form.name, intento) });
+            creada = true;
+          } catch (fallo) {
+            if (fallo instanceof ApiError && fallo.code === 'DUPLICATE_CODE') continue;
+            throw fallo;
+          }
+        }
+        if (!creada) throw new Error('No se encontró un código libre');
+      }
       onGuardada();
     } catch (fallo) {
-      const codigo = (fallo as { code?: string }).code;
       setError(
-        codigo === 'DUPLICATE_CODE'
-          ? 'Ya existe una competencia con ese código.'
-          : codigo === 'SCALE_LOCKED'
-            ? 'No se puede cambiar la escala: ya hay evaluaciones respondidas con ella, y un 4 sobre 5 no significa lo mismo que un 4 sobre 10.'
-            : 'No se pudo guardar.',
+        fallo instanceof ApiError && fallo.code === 'SCALE_LOCKED'
+          ? 'Ya hay evaluaciones respondidas con esta competencia: no puede pasar de calificarse a responderse escribiendo, porque cambiaría lo que significan esas respuestas.'
+          : (motivoDelError(fallo) ?? 'No se pudo guardar.'),
       );
-      showToast({ kind: 'danger', title: 'No se pudo guardar', description: motivoDelError(error) });
     } finally {
       setGuardando(false);
     }
@@ -1453,11 +2650,7 @@ function EditarCompetencia({
           <Button variant="ghost" onClick={onCerrar}>
             Cancelar
           </Button>
-          <Button
-            loading={guardando}
-            disabled={form.name.trim().length < 3 || (!competencia && form.code.trim().length < 2)}
-            onClick={guardar}
-          >
+          <Button loading={guardando} disabled={form.name.trim().length < 3} onClick={() => void guardar()}>
             Guardar
           </Button>
         </div>
@@ -1466,32 +2659,45 @@ function EditarCompetencia({
       <div className="space-y-4">
         {error ? <p className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p> : null}
 
-        {competencia ? null : (
-          <Field htmlFor="k-code" label="Código" required hint="Corto y en mayusculas. No se puede cambiar después.">
-            <Input
-              id="k-code"
-              value={form.code}
-              onChange={(evento) => setForm({ ...form, code: evento.target.value.toUpperCase() })}
-              placeholder="SEGURIDAD"
-              maxLength={30}
-            />
-          </Field>
-        )}
+        <div role="radiogroup" aria-label="Tipo" className="grid grid-cols-2 gap-2">
+          {[
+            { abierta: false, titulo: 'Indicador', detalle: 'Se califica con la escala del grupo del modelo' },
+            { abierta: true, titulo: 'Pregunta abierta', detalle: 'Se responde escribiendo y no suma a la nota' },
+          ].map((opcion) => {
+            const activa = form.abierta === opcion.abierta;
+            return (
+              <button
+                key={opcion.titulo}
+                type="button"
+                role="radio"
+                aria-checked={activa}
+                onClick={() => setForm({ ...form, abierta: opcion.abierta })}
+                className={cn('focus-ring rounded-xl border px-3 py-2.5 text-left transition-colors duration-150', activa ? '' : 'border-line hover:border-line-strong')}
+                style={activa ? { borderColor: 'var(--brand-primary)', backgroundColor: 'var(--brand-primary-soft)' } : undefined}
+              >
+                <span className="block text-sm font-semibold" style={activa ? { color: 'var(--brand-primary)' } : undefined}>
+                  {opcion.titulo}
+                </span>
+                <span className="mt-0.5 block text-xs text-ink-500">{opcion.detalle}</span>
+              </button>
+            );
+          })}
+        </div>
 
-        <Field htmlFor="k-name" label="Nombre" required>
+        <Field htmlFor="k-name" label={form.abierta ? 'Pregunta' : 'Nombre'} required>
           <Input
             id="k-name"
             value={form.name}
             onChange={(evento) => setForm({ ...form, name: evento.target.value })}
-            placeholder="Cumplimiento de seguridad"
+            placeholder={form.abierta ? 'Logros del periodo' : 'Trabajo en equipo'}
             maxLength={120}
           />
         </Field>
 
         <Field
           htmlFor="k-desc"
-          label="Que se espera"
-          ayuda="Lo lee quien califica, en el momento de calificar. Es lo que hace que dos jefes evaluen parecido."
+          label={form.abierta ? 'Qué se espera que respondan' : 'Qué se espera'}
+          ayuda="Lo lee quien califica, en el momento de calificar. Es lo que hace que dos jefes evalúen parecido."
         >
           <Textarea
             id="k-desc"
@@ -1502,34 +2708,12 @@ function EditarCompetencia({
           />
         </Field>
 
-        <Field
-          htmlFor="k-scale"
-          label="Escala"
-          hint={
-            competencia
-              ? 'No se puede cambiar si ya hay evaluaciones respondidas: cambiaria lo que significan.'
-              : ESCALAS[form.scale].ayuda
-          }
-        >
-          <Select
-            id="k-scale"
-            value={form.scale}
-            onChange={(evento) => setForm({ ...form, scale: evento.target.value as EscalaCompetencia })}
-          >
-            {(Object.keys(ESCALAS) as EscalaCompetencia[]).map((escala) => (
-              <option key={escala} value={escala}>
-                {ESCALAS[escala].label}
-              </option>
-            ))}
-          </Select>
-        </Field>
-
         {competencia ? (
           <Casilla
             checked={form.active}
             onChange={(valor) => setForm({ ...form, active: valor })}
             label="Activa"
-            hint="Una competencia inactiva no se puede anadir a formularios nuevos, y sigue viendose en las evaluaciones ya respondidas."
+            hint="Una competencia inactiva no se ofrece para modelos nuevos, y sigue viéndose en las evaluaciones ya respondidas."
           />
         ) : null}
       </div>
@@ -1537,514 +2721,16 @@ function EditarCompetencia({
   );
 }
 
-/**
- * ARMAR EL FORMULARIO, CON LA VISTA PREVIA AL LADO (2026-09-02).
- *
- * ─── DOS COLUMNAS, Y LA PREVIA SIEMPRE PUESTA ───
- *
- * Estaba escondida detras de "Ver como lo vera quien califique", y una vista previa que hay que ir
- * a buscar no se mira: se arma el formulario marcando casillas y se descubre como quedo con el
- * ciclo ya abierto. En una ventana ancha cabe entera al lado — se marca una competencia y aparece
- * ahi mismo, que es cuando sirve.
- *
- * ─── "A QUIEN SE LE HACE" SE PREGUNTA, NO SE DEDUCE DE UN VACIO ───
- *
- * Antes, no marcar ningun cargo significaba "toda la empresa". Funcionaba con cinco cargos en
- * pantalla; con cuarenta, la lista se come la ventana y ademas un vacio se lee igual de bien como
- * "todavia no elegi" que como "no aplica a nadie". Ahora se elige primero ENTRE DOS —toda la
- * empresa, o unos cargos— y solo entonces aparece el selector, con buscador cuando hay muchos y
- * con lo elegido arriba como pastillas que se quitan de una en una.
- */
-function ArmarFormulario({
-  formulario,
-  formularios,
-  competencias,
-  onCerrar,
-  onGuardado,
-}: {
-  formulario: Formulario | null;
-  /** Todos los formularios: de ahi salen los que pueden hacer de base. */
-  formularios: Formulario[];
-  competencias: Competencia[];
-  onCerrar: () => void;
-  onGuardado: () => void;
-}) {
-  const { showToast } = useToast();
-  const [nombre, setNombre] = useState(formulario?.name ?? `Desempeno ${new Date().getFullYear()}`);
-  const [pesos, setPesos] = useState<Record<string, number>>(() =>
-    Object.fromEntries((formulario?.items ?? []).map((item) => [item.competencyId, item.weight])),
-  );
-  const [cargos, setCargos] = useState<string[]>(
-    () => (formulario?.jobTitles ?? []).map((fila) => fila.jobTitleId),
-  );
-  // Un formulario guardado sin cargos ES el general; uno nuevo empieza siendo general.
-  const [alcance, setAlcance] = useState<'EMPRESA' | 'CARGOS'>(
-    (formulario?.jobTitles?.length ?? 0) > 0 ? 'CARGOS' : 'EMPRESA',
-  );
-  const [buscaCargo, setBuscaCargo] = useState('');
-  const [baseId, setBaseId] = useState<string | null>(formulario?.baseFormId ?? null);
-  const [cargosDisponibles, setCargosDisponibles] = useState<CatalogRow[]>([]);
-  const [guardando, setGuardando] = useState(false);
-  const bloqueado = (formulario?._count.cycleForms ?? 0) > 0;
-  const [duplicando, setDuplicando] = useState(false);
-  const soloLectura = bloqueado && !duplicando;
-
-  useEffect(() => {
-    void listCatalog('job-titles')
-      .then((filas) => setCargosDisponibles(filas.filter((fila) => fila.active)))
-      .catch(() => undefined);
-  }, []);
-
-  /*
-    QUIEN PUEDE HACER DE BASE: los que no heredan de nadie, y nunca este mismo.
-
-    Un solo nivel a proposito. Y si de ESTE ya cuelgan otros formularios, no puede colgar el: seria
-    una cadena, que es lo que no se puede leer de un vistazo ni explicar en la reunion anual.
-  */
-  const esBaseDeOtros = (formulario?._count.derivados ?? 0) > 0;
-  const candidatasABase = formularios.filter(
-    (otro) => otro.id !== formulario?.id && otro.baseFormId === null && otro.active,
-  );
-  const base = baseId ? (formularios.find((otro) => otro.id === baseId) ?? null) : null;
-  const heredadas = base?.items ?? [];
-  const idsHeredados = new Set(heredadas.map((item) => item.competencyId));
-
-  const elegidas = Object.keys(pesos);
-  const elegidos = cargosDisponibles.filter((cargo) => cargos.includes(cargo.id));
-  const termino = buscaCargo.trim().toLowerCase();
-  const candidatos = cargosDisponibles
-    .filter((cargo) => !cargos.includes(cargo.id))
-    .filter((cargo) => (termino ? cargo.name.toLowerCase().includes(termino) : true));
-
-  // Elegir "unos cargos" y no marcar ninguno guardaria un formulario general sin querer.
-  const faltaElegirCargo = alcance === 'CARGOS' && cargos.length === 0;
-
-  const guardar = async () => {
-    setGuardando(true);
-    try {
-      await guardarFormulario(duplicando ? null : (formulario?.id ?? null), {
-        name: nombre.trim(),
-        active: true,
-        items: elegidas.map((competencyId) => ({ competencyId, weight: pesos[competencyId] ?? 1 })),
-        jobTitleIds: alcance === 'EMPRESA' ? [] : cargos,
-        baseFormId: baseId,
-      });
-      onGuardado();
-    } catch (error) {
-      showToast({
-        kind: 'danger',
-        title: 'No se pudo guardar el formulario',
-        description: porQueNoSePudo(error),
-      });
-    } finally {
-      setGuardando(false);
-    }
-  };
-
-  const resumen =
-    alcance === 'EMPRESA' ? 'toda la empresa' : `${cargos.length} cargo${cargos.length === 1 ? '' : 's'}`;
-
-  return (
-    <Modal
-      open
-      size="lg"
-      icon={ListChecks}
-      onOpenChange={(abierto) => {
-        if (!abierto) onCerrar();
-      }}
-      title={duplicando ? 'Copia del formulario' : formulario ? 'Editar formulario' : 'Nuevo formulario'}
-      description={
-        soloLectura
-          ? 'Ya lo uso un ciclo, así que no se puede cambiar. Puedes duplicarlo y editar la copia.'
-          : 'Marca las competencias, ajusta cuanto pesa cada una y di a quien se le hace.'
-      }
-      footer={
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-ink-500">
-            {elegidas.length + heredadas.length === 0
-              ? 'Marca al menos una competencia.'
-              : faltaElegirCargo
-                ? 'Elige al menos un cargo, o cámbialo a toda la empresa.'
-                : `${elegidas.length + heredadas.length} competencia${
-                    elegidas.length + heredadas.length === 1 ? '' : 's'
-                  }${heredadas.length > 0 ? ` (${heredadas.length} comunes)` : ''} en ${resumen}`}
-          </p>
-          <div className="flex gap-2">
-            <Button variant="ghost" onClick={onCerrar}>
-              {soloLectura ? 'Cerrar' : 'Cancelar'}
-            </Button>
-            {/*
-              DUPLICAR SIEMPRE, no solo cuando esta bloqueado (2026-09-02).
-
-              Estaba solo como salida de "este formulario ya lo uso un ciclo". Con cuarenta cargos,
-              armar el numero 12 desde cero cuando se parece al 11 es media hora tirada: se duplica
-              el parecido y se cambian dos competencias. Es la misma accion, disponible antes de
-              necesitarla.
-            */}
-            {formulario && !duplicando ? (
-              <Button
-                variant={soloLectura ? 'primary' : 'outline'}
-                onClick={() => {
-                  setDuplicando(true);
-                  setNombre((actual) => `${actual} (copia)`);
-                }}
-              >
-                <Copy size={16} />
-                Duplicar
-              </Button>
-            ) : null}
-            {soloLectura ? null : (
-              <Button
-                loading={guardando}
-                disabled={
-                  elegidas.length + heredadas.length === 0 || nombre.trim().length < 3 || faltaElegirCargo
-                }
-                onClick={guardar}
-              >
-                Guardar
-              </Button>
-            )}
-          </div>
-        </div>
-      }
-    >
-      {soloLectura ? (
-        <p className="mb-4 flex items-start gap-2 rounded-xl bg-info-soft px-4 py-3 text-sm leading-relaxed text-info">
-          <Info className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <span>
-            Este formulario ya lo uso{' '}
-            <strong>
-              {formulario?._count.cycleForms} ciclo{formulario?._count.cycleForms === 1 ? '' : 's'}
-            </strong>
-            . Cambiarlo ahora cambiaria la pregunta debajo de respuestas que ya se dieron, asi que
-            queda como esta. <strong>Duplicalo</strong> y edita la copia: los ciclos viejos siguen
-            diciendo lo que decian, y el proximo usa el nuevo.
-          </span>
-        </p>
-      ) : null}
-
-      {duplicando ? (
-        <p className="mb-4 rounded-xl bg-ok-soft px-4 py-3 text-sm leading-relaxed text-ok">
-          Estas editando una <strong>copia</strong>. Al guardar se crea un formulario nuevo y el
-          original no se toca.
-        </p>
-      ) : null}
-
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="space-y-5">
-          <Field htmlFor="f-name" label="Nombre" required>
-            <Input id="f-name" value={nombre} onChange={(evento) => setNombre(evento.target.value)} maxLength={120} />
-          </Field>
-
-          {/*
-            LAS DOS CAPAS (Decision #141), y en este orden en la pantalla porque es el orden en que
-            se responden: primero lo de toda la empresa, despues lo del cargo.
-
-            Con cuarenta cargos, repetir "seguridad" y "trabajo en equipo" dentro de cada formulario
-            obliga a editar cuarenta el dia que una cambie —y el que se olvide se evalua distinto
-            sin que nadie lo note—. Heredando, se cambia en un sitio y el proximo ciclo lo recoge.
-          */}
-          <div>
-            <Field
-              htmlFor="f-base"
-              label="Competencias comunes"
-              hint={
-                esBaseDeOtros
-                  ? 'De este formulario ya cuelgan otros, así que el no puede colgar de ninguno.'
-                  : 'Las que se le preguntan a todo el mundo. Se escriben UNA vez y se heredan.'
-              }
-            >
-              <Select
-                id="f-base"
-                value={baseId ?? ''}
-                disabled={soloLectura || esBaseDeOtros}
-                onChange={(evento) => setBaseId(evento.target.value || null)}
-              >
-                <option value="">Ninguna: este formulario lleva solo lo suyo</option>
-                {candidatasABase.map((otro) => (
-                  <option key={otro.id} value={otro.id}>
-                    Heredar de: {otro.name} ({otro.items.length})
-                  </option>
-                ))}
-              </Select>
-            </Field>
-
-            {heredadas.length > 0 ? (
-              <ul className="mt-2 space-y-1 rounded-xl bg-paper p-3">
-                {heredadas.map((item) => (
-                  <li key={item.competencyId} className="flex items-baseline justify-between gap-3 text-sm">
-                    <span className="min-w-0 truncate text-ink-700">{item.competency.name}</span>
-                    <span className="shrink-0 text-xs text-ink-500">
-                      {ESCALAS[item.competency.scale].label}
-                      {item.weight > 1 ? ` · pesa x${item.weight}` : ''}
-                    </span>
-                  </li>
-                ))}
-                <li className="pt-1 text-xs leading-relaxed text-ink-500">
-                  Se editan en <strong>{base?.name}</strong>. Al cambiarlas ahi, el proximo ciclo las
-                  usa en todos los formularios que las heredan.
-                </li>
-              </ul>
-            ) : null}
-          </div>
-
-          <div>
-            <p className="text-sm font-medium text-ink-900">
-              {heredadas.length > 0 ? 'Competencias propias de este cargo' : 'Competencias'}
-            </p>
-            <p className="mb-2 text-xs text-ink-500">
-              El peso multiplica: una competencia con peso 3 arrastra el triple en la nota final.
-            </p>
-            <ul className="space-y-1.5">
-              {/*
-                LAS QUE YA VIENEN HEREDADAS NO SE OFRECEN: marcarlas preguntaria dos veces lo mismo
-                en la misma evaluacion y contaria doble en la nota. El servidor tambien lo rechaza.
-              */}
-              {competencias
-                .filter((competencia) => !idsHeredados.has(competencia.id))
-                .map((competencia) => {
-                const marcada = competencia.id in pesos;
-                return (
-                  <li
-                    key={competencia.id}
-                    className={cn(
-                      'flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2 transition-colors duration-150',
-                      marcada ? 'border-transparent bg-primary-soft' : 'border-line',
-                    )}
-                  >
-                    <label className="flex min-w-0 cursor-pointer items-center gap-3">
-                      <input
-                        type="checkbox"
-                        checked={marcada}
-                        onChange={(evento) =>
-                          setPesos((previo) => {
-                            const siguiente = { ...previo };
-                            if (evento.target.checked) siguiente[competencia.id] = 1;
-                            else delete siguiente[competencia.id];
-                            return siguiente;
-                          })
-                        }
-                        className="h-4 w-4 shrink-0 rounded border-line-strong accent-[var(--brand-primary)]"
-                      />
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm text-ink-900">{competencia.name}</span>
-                        <span className="block text-xs text-ink-500">{ESCALAS[competencia.scale].label}</span>
-                      </span>
-                    </label>
-
-                    {marcada ? (
-                      <label className="flex items-center gap-2 text-xs text-ink-500">
-                        Peso
-                        <Select
-                          value={String(pesos[competencia.id] ?? 1)}
-                          onChange={(evento) =>
-                            setPesos((previo) => ({ ...previo, [competencia.id]: Number(evento.target.value) }))
-                          }
-                          className="h-8 w-16"
-                        >
-                          {[1, 2, 3, 4, 5].map((peso) => (
-                            <option key={peso} value={peso}>
-                              {peso}
-                            </option>
-                          ))}
-                        </Select>
-                      </label>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-
-          <div>
-            <p className="text-sm font-medium text-ink-900">A quien se le hace</p>
-            <p className="mb-2 text-xs text-ink-500">
-              Lo que se le pregunta a un conductor no es lo que se le pregunta a un analista. Dentro
-              de una misma campaña, cada persona responde el formulario de su cargo.
-            </p>
-
-            <div className="inline-flex rounded-full bg-paper p-1">
-              <PastillaAlcance activa={alcance === 'EMPRESA'} onClick={() => setAlcance('EMPRESA')}>
-                Toda la empresa
-              </PastillaAlcance>
-              <PastillaAlcance activa={alcance === 'CARGOS'} onClick={() => setAlcance('CARGOS')}>
-                Solo algunos cargos
-              </PastillaAlcance>
-            </div>
-
-            {alcance === 'EMPRESA' ? (
-              <p className="mt-2 text-xs leading-relaxed text-ink-500">
-                Sera el formulario <strong>general</strong> del ciclo: recoge a quien no encaje en
-                ningun otro. Solo puede haber uno general por campaña.
-              </p>
-            ) : (
-              <div className="mt-3 space-y-2">
-                {elegidos.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {elegidos.map((cargo) => (
-                      <button
-                        key={cargo.id}
-                        type="button"
-                        onClick={() => setCargos((previo) => previo.filter((id) => id !== cargo.id))}
-                        className="focus-ring flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-white transition-all duration-150 hover:[filter:brightness(1.1)]"
-                        style={{ backgroundColor: 'var(--brand-primary)' }}
-                      >
-                        {cargo.name}
-                        <X className="h-3.5 w-3.5" strokeWidth={2.5} aria-label={`Quitar ${cargo.name}`} />
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs font-medium" style={{ color: 'var(--warn)' }}>
-                    Todavia no has elegido ningun cargo.
-                  </p>
-                )}
-
-                {cargosDisponibles.length > 8 ? (
-                  <input
-                    type="search"
-                    value={buscaCargo}
-                    onChange={(evento) => setBuscaCargo(evento.target.value)}
-                    placeholder="Buscar un cargo"
-                    aria-label="Buscar un cargo"
-                    className="focus-ring h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink-900 placeholder:text-ink-300"
-                  />
-                ) : null}
-
-                <div className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto">
-                  {candidatos.map((cargo) => (
-                    <button
-                      key={cargo.id}
-                      type="button"
-                      onClick={() => setCargos((previo) => [...previo, cargo.id])}
-                      className="focus-ring flex items-center gap-1 rounded-full bg-paper px-3 py-1.5 text-xs text-ink-700 transition-colors duration-150 hover:bg-primary-soft hover:text-ink-900"
-                    >
-                      <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                      {cargo.name}
-                    </button>
-                  ))}
-                  {candidatos.length === 0 ? (
-                    <p className="text-xs text-ink-300">
-                      {termino ? 'Ningún cargo coincide.' : 'Ya estan todos elegidos.'}
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/*
-          LA COLUMNA DE LA DERECHA: como lo vera quien califique, sin pulsar nada.
-
-          Se queda pegada arriba al desplazar la lista de competencias: se marca una abajo y se ve
-          aparecer arriba. Es lo mismo que hace el editor de examenes, y por el mismo motivo — armar
-          es marcar casillas, pero lo que importa es lo que llega a los ojos de quien evalua.
-        */}
-        <aside className="lg:sticky lg:top-0 lg:self-start">
-          <div className="rounded-2xl border border-line bg-paper p-4">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">
-              Asi lo vera quien califique
-            </p>
-
-            {elegidas.length === 0 && heredadas.length === 0 ? (
-              <p className="mt-3 text-sm leading-relaxed text-ink-300">
-                Marca una competencia y aparece aqui.
-              </p>
-            ) : (
-              <div className="mt-3 space-y-5">
-                {/*
-                  LA PREVIA MUESTRA LAS DOS CAPAS JUNTAS Y EN ORDEN, que es exactamente lo que va a
-                  ver quien califique: si solo ensenara las propias, se armaria el formulario
-                  creyendo que pregunta tres cosas cuando pregunta seis.
-                */}
-                {[
-                  ...heredadas.map((item) => ({
-                    competencia: item.competency,
-                    peso: item.weight,
-                    heredada: true,
-                  })),
-                  ...elegidas.flatMap((competencyId) => {
-                    const competencia = competencias.find((fila) => fila.id === competencyId);
-                    return competencia
-                      ? [{ competencia, peso: pesos[competencyId] ?? 1, heredada: false }]
-                      : [];
-                  }),
-                ].map(({ competencia, peso, heredada }) => {
-                  const competencyId = competencia.id;
-                  const tope = ESCALAS[competencia.scale].tope;
-                  return (
-                    <div key={competencyId}>
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <p className="font-display text-sm font-semibold text-ink-900">
-                          {competencia.name}
-                          {heredada ? (
-                            <span className="ml-1.5 text-[10px] font-medium uppercase tracking-wide text-ink-300">
-                              comun
-                            </span>
-                          ) : null}
-                        </p>
-                        {peso > 1 ? (
-                          <span
-                            className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                            style={{ backgroundColor: 'var(--brand-primary-soft)', color: 'var(--brand-primary)' }}
-                          >
-                            x{peso}
-                          </span>
-                        ) : null}
-                      </div>
-                      {competencia.description ? (
-                        <p className="mt-0.5 text-xs leading-relaxed text-ink-500">{competencia.description}</p>
-                      ) : null}
-                      {tope === null ? (
-                        <p className="mt-2 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink-300">
-                          Se responde escribiendo
-                        </p>
-                      ) : (
-                        <div className="mt-2">
-                          <Escala
-                            max={tope}
-                            forma="numbers"
-                            valor={null}
-                            disabled
-                            onPick={() => undefined}
-                            extremos={['Muy por debajo', 'Sobresaliente']}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </aside>
-      </div>
-    </Modal>
-  );
+/** Un código interno a partir del nombre: quien administra no tiene por qué inventarse uno. */
+function codigoDesdeNombre(nombre: string, intento: number): string {
+  const limpio = nombre
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 24);
+  const base = limpio.length >= 2 ? limpio : 'COMPETENCIA';
+  return intento === 0 ? base : `${base}_${intento + 1}`;
 }
 
-/** Las dos formas de decir a quien se le hace. Misma pastilla que el resto del producto. */
-function PastillaAlcance({
-  activa,
-  onClick,
-  children,
-}: {
-  activa: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={activa}
-      className={cn(
-        'focus-ring h-9 rounded-full px-4 text-sm transition-all duration-150',
-        activa ? 'bg-surface font-medium text-ink-900 shadow-card' : 'text-ink-500 hover:text-ink-900',
-      )}
-    >
-      {children}
-    </button>
-  );
-}

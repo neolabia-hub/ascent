@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import * as argon2 from 'argon2';
 import type {
@@ -37,6 +37,8 @@ const USER_SELECT = {
   area: { select: { id: true, code: true, name: true } },
   regional: { select: { id: true, code: true, name: true } },
   service: { select: { id: true, code: true, name: true } },
+  /** Jefe inmediato, solo si no es el responsable de su area (2026-10-15). */
+  manager: { select: { id: true, fullName: true } },
   role: { select: { id: true, code: true, name: true } },
 } satisfies Prisma.UserSelect;
 
@@ -149,6 +151,7 @@ export class UsersService {
         areaId: input.areaId,
         regionalId: input.regionalId ?? null,
         serviceId: input.serviceId ?? null,
+        managerUserId: input.managerUserId ?? null,
         roleId: role.id,
         hiredAt: input.hiredAt ? new Date(`${input.hiredAt}T00:00:00-05:00`) : null,
         birthDate: input.birthDate ? new Date(`${input.birthDate}T00:00:00-05:00`) : null,
@@ -195,9 +198,15 @@ export class UsersService {
       roleId = role.id;
     }
 
+    // Nadie es su propio jefe inmediato: la base lo impide igual, pero con un 500 que no explica nada.
+    if (input.managerUserId && input.managerUserId === id) {
+      throw new BadRequestException({ code: 'MANAGER_IS_SELF', message: 'Una persona no puede ser su propio jefe inmediato.' });
+    }
+
     const user = await this.prisma.scoped.user.update({
       where: { id },
       data: {
+        managerUserId: input.managerUserId,
         fullName: input.fullName,
         phone: input.phone,
         // Cambio de correo (personal -> corporativo): NO rompe cuenta ni historico (Decision #10).

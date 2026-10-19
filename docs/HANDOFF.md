@@ -24,6 +24,81 @@ abierto estaba repartido en siete documentos y saber que faltaba obligaba a leer
 
 ---
 
+## 2026-10-15 — DESEMPEÑO REESTRUCTURADO: COMPETENCIAS POR NIVEL, 180° HACIA 360°, PRUEBAS Y RESULTADOS
+
+**NO desplegado, sin confirmar en git.** UNA migracion, solo de estructura
+(`20261015120000_desempeno_por_competencias`): catalogo `job_levels` + `job_titles.job_level_id`,
+`users.manager_user_id`, `performance_form_groups`, `performance_form_job_levels`, tres perspectivas
+nuevas en el enum, unicidad de `performance_reviews` por evaluador, `perspective_weights` e `is_test`
+en la campaña, `score_pct` y `grade_label` en la respuesta. Ningun dato se toca: lo viejo sigue igual.
+Sin permisos nuevos. Detalle y decisiones en `docs/modulos/desempeno.md` §10.
+
+Lo pidio la coordinacion de formacion (acta de reunion con NEO IO, referencias en `docs/referencias/`):
+
+1. **Modelos por NIVEL de cargo**, no por cada uno de 200 cargos. Configuracion → Niveles de cargo, y
+   cada cargo dice su nivel. Reparto: cargo > nivel > general. No se uso «Tipo de cargo» (lo pidio el
+   usuario y ademas mide otra cosa).
+2. **Quien califica:** jefe inmediato de la ficha (nuevo, opcional) > responsable del area/sub-area >
+   responsable del area MADRE si la persona dirige la suya (antes quedaba sin evaluador).
+3. **Modelo por grupos** con escala grafica por grupo (titulo + puntaje 0-100, «NA» = No aplica), peso
+   por grupo, comentario opcional/obligatorio/no visible y visibilidad por perspectiva. Constructor a
+   pantalla completa con indice, acciones por grupo (Editar, Duplicar, Biblioteca, Nuevo indicador,
+   Nueva pregunta abierta, Visibilidad). Biblioteca de la plataforma (39, en codigo) que se COPIA a
+   la propia, «Mi biblioteca» y «De otro modelo».
+4. **180° hoy, 360° listo:** pares, colaboradores y clientes existen y se asignan a mano; son anonimos
+   para la persona evaluada. **Nota final** por perspectiva con pesos de la campaña (por defecto jefe
+   70 / auto 30; el peso de lo que falta se reparte).
+5. **Campaña de prueba** (abre vacia, asignacion manual, fuera del historico, se borra entera),
+   **Asignar a mano** tambien en campañas reales, **Revisar antes de abrir** con nombres.
+6. **Eliminar campañas cerradas** (pedido del usuario): las reales abiertas o cerradas, escribiendo su
+   nombre; auditado con cuantas evaluaciones y firmas tenia.
+7. **Resultados a pantalla completa** con cuatro pestañas (Resumen, Competencias, Personas,
+   Seguimiento). Se quedan en Desempeño y no en Seguimiento de formacion (§10.5).
+8. Ventana «Datos del grupo» reordenada como la referencia tras verla el usuario: la escala quedaba al
+   final y no se veia.
+9. Correcciones del usuario mirando la pantalla: los resultados y el constructor van DENTRO del
+   contenido con las barras visibles (no como capa encima); pestaña **Seguimiento** general de todas
+   las campañas al lado de «Mi biblioteca»; «Eliminar» y «Quitar grupo» a la derecha.
+10. Segunda ronda (detalle en `desempeno.md` §10.5 bis): **perfil de competencias** por persona (Perfil y
+    ficha de administración), filtros y tres vistas en Modelos, **clasificar cargos en lote**, opción
+    «el jefe ve la autoevaluación» (SEGUNDA migración, `20261015180000_desempeno_jefe_ve_autoevaluacion`,
+    una columna con default false), competencia sin código ni escala, eliminar competencias, Excel con
+    nota final y por grupo, comentario y peso del grupo mas visuales.
+11. **2026-10-19: pares automaticos (360°)**, TERCERA migracion (`20261019120000_desempeno_pares`,
+    `peer_count` con default 0 y CHECK 0-5). Regla: mismo nivel + mismo `areaId` (sub-area, o area si no
+    tiene), mismo modelo; rotando. Guia de usuario rehecha (`docs/guias/guia-desempeno.html`).
+    **El usuario pidio NO desplegar todavia**: primero todo y las pruebas completas.
+12. 2026-10-19, mirando la pantalla: **Inicio** es la pestaña por defecto (acciones rapidas, lo que falta
+    configurar y el seguimiento de todas las campañas); «Ver progreso» con la campaña abierta y «Ver
+    resultados» cerrada; Campañas con buscador, filtros y tres vistas; selector de vista con **candado**
+    para la predeterminada (`selector-de-vista.tsx`, en el navegador), tambien en Modelos; acciones de
+    campaña al estilo CRM (principal llena, secundarias en pastilla, eliminar sola a la derecha).
+    Se corrigio en el RUNBOOK la prueba de migraciones desde base vacia, que daba un verde falso.
+13. 2026-10-19, tarde: **«Enviar recordatorio»** (`POST /desempeno/ciclos/:id/recordar`, una vez al dia por
+    persona, tipo `PERFORMANCE_MANUAL_REMINDER`) en Inicio y en el progreso; **columna `documento_jefe`**
+    opcional en la carga masiva (segunda pasada al final del archivo; vacia no toca nada; recorrido
+    `jefe-por-excel.mjs`), y de paso se corrigio la fila de ejemplo de la plantilla, que estaba corrida una
+    columna desde `sub_area`; **tarjeta de modelo** nueva (aplica a, cifras con iconos, barra de pesos por
+    grupo) y «General» pasa a «Modelo general» con su explicacion; barras de Campañas y Modelos con las
+    vistas a la izquierda y las herramientas a la derecha; Inicio arranca con «Campañas en curso».
+    **Sin commit y sin desplegar**: el usuario pidio no desplegar todavia.
+
+**Verificado:** tsc + eslint (api, web, shared); 1062 unitarias (22 nuevas en
+`performance-competencias.spec.ts`); `desempeno-competencias.mjs` 45/45 de punta a punta CON FIRMA;
+`desempeno.mjs` (el anterior) entero en verde; `prisma migrate diff` sin diferencias propias; RLS
+aplicado y `db:verify-rls` OK. E2E: ver el final de esta entrada.
+
+**Para mirar:** `node scripts/recorridos/desempeno-demo.mjs` deja la campaña «Demostración de
+desempeño» alrededor del administrador (se autoevalua, califica a dos colaboradores como jefe, y tiene
+una evaluacion de jefe entregada para leer y firmar) y tres cuentas de demostracion 900000101-103.
+
+**Abierto (propuesto, no hecho):** objetivos individuales con evidencias; 360 automatico; nota final y
+corte por grupo en el Excel; que el jefe vea la autoevaluacion antes de calificar; carga masiva de
+nivel y jefe inmediato. **Antes de producción:** crear los niveles y clasificar los cargos, y armar los
+modelos; sin eso una campaña nueva solo tiene el modelo general.
+
+---
+
 ## 2026-10-06 — REINDUCCION: GRUPO Y PERSONAS EN QUIENES, Y AUTOMATICA POR ANIVERSARIO DE INGRESO
 
 **NO desplegado, sin confirmar en git.** UNA migracion, solo de estructura (`20261006120000_inscripcion_por_ronda`:

@@ -105,7 +105,22 @@ const SECTIONS: Section[] = [
     label: 'Cargos',
     singular: 'cargo',
     description: 'Cargos de la organizacion. Definen las inducciones especificas y las audiencias.',
-    extraFields: [{ key: 'jobTitleTypeId', label: 'Tipo de cargo', kind: 'select', optionsFrom: 'job-title-types', required: true }],
+    extraFields: [
+      { key: 'jobTitleTypeId', label: 'Tipo de cargo', kind: 'select', optionsFrom: 'job-title-types', required: true },
+      {
+        key: 'jobLevelId',
+        label: 'Nivel del cargo',
+        kind: 'select',
+        optionsFrom: 'job-levels',
+        hint: 'Decide qué modelo de desempeño responde quien ocupa este cargo. Sin nivel, el modelo general.',
+      },
+    ],
+  },
+  {
+    catalogKey: 'job-levels',
+    label: 'Niveles de cargo',
+    singular: 'nivel de cargo',
+    description: 'Líneas de responsabilidad (directivo, gerencial, profesional, auxiliar). Agrupan cargos para la evaluación de desempeño.',
   },
   { catalogKey: 'services', label: 'Servicios', singular: 'servicio', description: 'Lineas de servicio del negocio (almacenamiento, masivo, paqueteo).' },
   { catalogKey: 'regionals', label: 'Regionales', singular: 'regional', feminine: true, description: 'Sedes geograficas de la operacion.' },

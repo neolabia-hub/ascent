@@ -44,13 +44,40 @@ export interface ItemHeredado {
   competency: Competencia;
 }
 
+export type Perspectiva = 'SELF' | 'MANAGER' | 'PEER' | 'DIRECT_REPORT' | 'CLIENT';
+export type ModoDeComentario = 'OFF' | 'OPTIONAL' | 'REQUIRED';
+export interface Grado {
+  label: string;
+  /** 0 a 100. `null` = «No aplica». */
+  value: number | null;
+}
+
+/** Un grupo del modelo tal como se guarda (2026-10-15): valores, competencias laborales, objetivos. */
+export interface GrupoDelModelo {
+  id: string;
+  name: string;
+  description: string | null;
+  weight: number;
+  displayOrder: number;
+  grades: Grado[];
+  commentMode: ModoDeComentario;
+  perspectives: Perspectiva[];
+  items: FormularioItem[];
+}
+
 export interface Formulario {
   id: string;
   name: string;
   description: string | null;
+  /** Lo que lee quien califica antes de empezar. */
+  instructions: string | null;
   active: boolean;
   items: FormularioItem[];
+  /** Vacio = modelo de los de antes, cada competencia con su escala. */
+  groups: GrupoDelModelo[];
   jobTitles: { jobTitleId: string; jobTitle: { id: string; name: string } }[];
+  /** Niveles de cargo a los que aplica (2026-10-15). El cargo manda sobre el nivel. */
+  jobLevels: { jobLevelId: string; jobLevel: { id: string; name: string } }[];
   /**
    * DE DONDE HEREDA LAS COMUNES (Decision #141). `null` = no hereda de nadie.
    *
@@ -58,7 +85,7 @@ export interface Formulario {
    * lo del cargo.
    */
   baseFormId: string | null;
-  base: { id: string; name: string; items: ItemHeredado[] } | null;
+  base: { id: string; name: string; items: ItemHeredado[]; groups: GrupoDelModelo[] } | null;
   /** Usos en campañas, y cuantos formularios cuelgan de este como base. */
   _count: { cycleForms: number; derivados: number };
 }
@@ -88,6 +115,14 @@ export interface Ciclo {
    * la misma campaña, y cada persona responde el de su cargo.
    */
   forms: FormularioDelCiclo[];
+  /** Cuanto pesa cada perspectiva en la nota final. `null` en las de antes: cuenta el jefe. */
+  perspectiveWeights: Partial<Record<Perspectiva, number>> | null;
+  /** Campaña de prueba: asignada a mano, fuera del historico, borrable. */
+  isTest: boolean;
+  /** El jefe ve la autoevaluacion entregada al calificar. */
+  managerSeesSelf?: boolean;
+  /** Pares automaticos: cuantos compañeros califican a cada persona. 0 = apagado. */
+  peerCount?: number;
   _count: { reviews: number };
   /**
    * LAS CIFRAS DE LA CAMPAÑA, en la propia lista (2026-09-09). Las mismas que el consolidado y el
@@ -97,7 +132,7 @@ export interface Ciclo {
   cifras: CifrasDeCiclo;
 }
 
-export type RolEvaluador = 'SELF' | 'MANAGER';
+export type RolEvaluador = Perspectiva;
 export type EstadoEvaluacion = 'PENDING' | 'IN_PROGRESS' | 'SUBMITTED';
 
 /** Una competencia dentro de la copia congelada del ciclo. */
@@ -107,6 +142,44 @@ export interface ItemDeFormulario {
   description: string | null;
   scale: EscalaCompetencia;
   weight: number;
+}
+
+/** Un grupo dentro de la copia congelada. `grades: null` = de los de antes (escala por competencia). */
+export interface GrupoCongelado {
+  name: string;
+  description: string | null;
+  weight: number;
+  grades: Grado[] | null;
+  commentMode: ModoDeComentario;
+  perspectives: Perspectiva[];
+  items: ItemDeFormulario[];
+}
+
+const TODAS: Perspectiva[] = ['SELF', 'MANAGER', 'PEER', 'DIRECT_REPORT', 'CLIENT'];
+
+/**
+ * LOS GRUPOS QUE RESPONDE ESTA EVALUACION, leidos de su copia congelada. La misma regla que el
+ * servidor (`gruposDelSnapshot` + `gruposParaPerspectiva`): una copia de antes es un solo grupo sin
+ * grados, y cada perspectiva ve solo los grupos que la incluyen.
+ */
+export function gruposDeLaEvaluacion(evaluacion: Evaluacion): GrupoCongelado[] {
+  const copia = evaluacion.cycleForm?.formSnapshot;
+  if (!copia) return [];
+  const grupos: GrupoCongelado[] =
+    copia.groups && copia.groups.length > 0
+      ? copia.groups
+      : [
+          {
+            name: copia.name,
+            description: null,
+            weight: 1,
+            grades: null,
+            commentMode: 'OPTIONAL',
+            perspectives: TODAS,
+            items: copia.items ?? [],
+          },
+        ];
+  return grupos.filter((grupo) => grupo.perspectives.includes(evaluacion.reviewerRole));
 }
 
 export interface Evaluacion {
@@ -130,7 +203,15 @@ export interface Evaluacion {
     endsAt?: string;
     requiresSignature?: boolean;
     visibleToEmployee?: boolean;
+    isTest?: boolean;
   };
+  cycleFormId?: string;
+  /** Asignada a mano por quien administra (pruebas, excepciones, 360). */
+  assignedBy?: string | null;
+  /** La nota final de la campaña para esta persona (solo en «lo mio»). */
+  notaFinal?: number | null;
+  /** Lo que se puso la persona, si la campaña deja que el jefe lo vea al calificar. */
+  autoevaluacion?: { competencyId: string; gradeLabel: string | null; value: number | null; comment: string | null }[] | null;
   /**
    * EL FORMULARIO QUE LE TOCO A ESTA PERSONA, con su copia congelada (Decision #139).
    *
@@ -142,9 +223,22 @@ export interface Evaluacion {
   cycleForm?: {
     id: string;
     form: { name: string };
-    formSnapshot?: { formId: string; name: string; items: ItemDeFormulario[] } | null;
+    formSnapshot?: {
+      formId: string;
+      name: string;
+      instructions?: string | null;
+      groups?: GrupoCongelado[];
+      items: ItemDeFormulario[];
+    } | null;
   };
-  answers?: { competencyId: string; competencyName: string; value: number | null; comment: string | null }[];
+  answers?: {
+    competencyId: string;
+    competencyName: string;
+    value: number | null;
+    comment: string | null;
+    gradeLabel?: string | null;
+    scorePct?: string | null;
+  }[];
 }
 
 /**
@@ -155,17 +249,30 @@ export interface AperturaDeCiclo {
   evaluaciones: number;
   sinEvaluador: { userId: string; motivo: 'SIN_AREA' | 'SIN_RESPONSABLE' | 'ES_SU_PROPIO_JEFE' }[];
   sinFormulario: { userId: string; motivo: 'SIN_CARGO' | 'CARGO_SIN_FORMULARIO' }[];
+  prueba?: boolean;
+}
+
+/** Lo que pasaria al abrir, sin abrir (2026-10-15). */
+export interface VistaPrevia {
+  isTest: boolean;
+  evaluaciones: number;
+  personas: number;
+  porFormulario: { cycleFormId: string; name: string; evaluaciones: number }[];
+  sinEvaluador: (AperturaDeCiclo['sinEvaluador'][number] & { nombre: string | null })[];
+  sinFormulario: (AperturaDeCiclo['sinFormulario'][number] & { nombre: string | null })[];
+  /** Los pares que se generarian, quien se queda sin pares y que modelos no tienen grupos para ellos. */
+  pares?: { evaluaciones: number; sinPares: number; modelosSinGrupoDePar: string[] };
 }
 
 export const MOTIVOS_SIN_EVALUADOR: Record<AperturaDeCiclo['sinEvaluador'][number]['motivo'], string> = {
   SIN_AREA: 'No tiene área asignada',
-  SIN_RESPONSABLE: 'Su área no tiene responsable',
-  ES_SU_PROPIO_JEFE: 'Dirige su propia área',
+  SIN_RESPONSABLE: 'Su área no tiene responsable y no tiene jefe inmediato',
+  ES_SU_PROPIO_JEFE: 'Dirige un área que no cuelga de otra',
 };
 
 export const MOTIVOS_SIN_FORMULARIO: Record<AperturaDeCiclo['sinFormulario'][number]['motivo'], string> = {
-  SIN_CARGO: 'No tiene cargo, y el ciclo no lleva formulario general',
-  CARGO_SIN_FORMULARIO: 'Ningún formulario del ciclo cubre su cargo',
+  SIN_CARGO: 'No tiene cargo, y la campaña no lleva modelo general',
+  CARGO_SIN_FORMULARIO: 'Ningún modelo de la campaña cubre su cargo ni su nivel',
 };
 
 /** Las cifras de una campaña, o de uno de sus formularios. Se cuentan igual. */
@@ -242,7 +349,24 @@ export interface Consolidado extends CifrasDeCiclo {
     /** Positiva = se puso más nota de la que le puso su jefe. */
     diferencia: number;
   }[];
+  /** En qué BLOQUE del modelo estamos flojos (2026-10-15). */
+  porGrupo?: { nombre: string; respuestas: number; promedio: number | null }[];
+  /** La nota final de cada persona: sus perspectivas ponderadas con los pesos de la campaña. */
+  personas?: ResultadoDePersona[];
+  promedioFinal?: number | null;
+  pesos?: Partial<Record<Perspectiva, number>>;
   items: Evaluacion[];
+}
+
+export interface ResultadoDePersona {
+  subjectUserId: string;
+  subjectName: string | null;
+  subjectArea: string | null;
+  subjectJobTitle: string | null;
+  evaluaciones: number;
+  entregadas: number;
+  porPerspectiva: Partial<Record<Perspectiva, number>>;
+  notaFinal: number | null;
 }
 
 // ── Catalogo ──────────────────────────────────────────────────────────────
@@ -269,7 +393,76 @@ export function guardarFormulario(id: string | null, body: unknown): Promise<For
     : apiFetch('/desempeno/formularios', { method: 'POST', body });
 }
 
+export function borrarFormulario(id: string): Promise<{ ok: true }> {
+  return apiFetch(`/desempeno/formularios/${id}`, { method: 'DELETE' });
+}
+
+/** Copia competencias de la biblioteca de la plataforma a la propia y devuelve las de la empresa. */
+export function importarDeBiblioteca(codes: string[]): Promise<Competencia[]> {
+  return apiFetch('/desempeno/competencias/importar', { method: 'POST', body: { codes } });
+}
+
+export function borrarCompetencia(id: string): Promise<{ ok: true }> {
+  return apiFetch(`/desempeno/competencias/${id}`, { method: 'DELETE' });
+}
+
+export function duplicarCompetencia(id: string): Promise<Competencia> {
+  return apiFetch(`/desempeno/competencias/${id}/duplicar`, { method: 'POST' });
+}
+
 // ── Ciclos ────────────────────────────────────────────────────────────────
+
+/** El perfil de competencias de una persona: campaña a campaña y competencia a competencia. */
+export interface PerfilDeCompetencias {
+  campanas: { cycleId: string; name: string; startsAt: string; isTest: boolean; notaFinal: number | null }[];
+  competencias: {
+    competencyId: string;
+    name: string;
+    grupo: string | null;
+    formacion: { id: string; name: string } | null;
+    historia: { cycleId: string; nota: number | null; porPerspectiva: Partial<Record<Perspectiva, number>> }[];
+  }[];
+}
+
+export function misCompetencias(): Promise<PerfilDeCompetencias> {
+  return apiFetch('/desempeno/mis-competencias', { method: 'GET' });
+}
+
+export function competenciasDe(userId: string): Promise<PerfilDeCompetencias> {
+  return apiFetch(`/desempeno/personas/${userId}/competencias`, { method: 'GET' });
+}
+
+export function personasParaElegir(): Promise<
+  { id: string; fullName: string; documentNumber: string; jobTitle: { id: string; name: string } | null; area: { id: string; name: string } | null }[]
+> {
+  return apiFetch('/desempeno/personas', { method: 'GET' });
+}
+
+export function vistaPreviaDeCiclo(id: string): Promise<VistaPrevia> {
+  return apiFetch(`/desempeno/ciclos/${id}/vista-previa`, { method: 'GET' });
+}
+
+export function asignarAMano(
+  cycleId: string,
+  body: { subjectUserId: string; evaluatorUserId: string; reviewerRole: Perspectiva; cycleFormId?: string | null },
+): Promise<Evaluacion> {
+  return apiFetch(`/desempeno/ciclos/${cycleId}/asignar`, { method: 'POST', body });
+}
+
+/** Una campaña real abierta o cerrada se borra solo escribiendo su nombre (`confirmar`). */
+/** Recordar ahora a quien tiene evaluaciones sin entregar. No repite a la misma persona el mismo dia. */
+export function recordarPendientes(cycleId: string): Promise<{ enviados: number; yaAvisadosHoy: number; evaluadoresConPendientes: number }> {
+  return apiFetch(`/desempeno/ciclos/${cycleId}/recordar`, { method: 'POST' });
+}
+
+export function borrarCiclo(id: string, confirmar?: string): Promise<{ ok: true }> {
+  const consulta = confirmar ? `?confirmar=${encodeURIComponent(confirmar)}` : '';
+  return apiFetch(`/desempeno/ciclos/${id}${consulta}`, { method: 'DELETE' });
+}
+
+export function quitarEvaluacion(id: string): Promise<{ ok: true }> {
+  return apiFetch(`/desempeno/evaluaciones/${id}`, { method: 'DELETE' });
+}
 
 export function listCiclos(): Promise<Ciclo[]> {
   return apiFetch('/desempeno/ciclos', { method: 'GET' });
@@ -319,7 +512,10 @@ export function getEvaluacion(id: string): Promise<Evaluacion> {
 
 export function entregarEvaluacion(
   id: string,
-  body: { answers: { competencyId: string; value: number | null; comment?: string | null }[]; comment?: string | null },
+  body: {
+    answers: { competencyId: string; value: number | null; gradeIndex?: number | null; comment?: string | null }[];
+    comment?: string | null;
+  },
 ): Promise<{ ok: true; score: number | null }> {
   return apiFetch(`/desempeno/${id}/entregar`, { method: 'POST', body });
 }

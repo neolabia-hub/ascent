@@ -45,7 +45,12 @@ export const createUserSchema = z.object({
   regionalId: z.string().uuid().nullable().optional(),
   /** Linea de servicio. Opcional: hay empresas que no organizan asi a su gente. */
   serviceId: z.string().uuid().nullable().optional(),
-  roleCode: z.enum(['ADMIN', 'ANALISTA', 'USUARIO']).default('USUARIO'),
+  /**
+   * JEFE INMEDIATO, solo cuando no es el responsable de su area o sub-area (2026-10-15). Vacio = el
+   * del area, que es lo normal. Lo usa la evaluacion de desempeño para saber quien califica.
+   */
+  managerUserId: z.string().uuid().nullable().optional(),
+  roleCode:z.enum(['ADMIN', 'ANALISTA', 'USUARIO']).default('USUARIO'),
   hiredAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha AAAA-MM-DD').nullable().optional(),
   /** Opcional: hay empresas que no la piden al vincular. Nunca bloquea un alta. */
   birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha AAAA-MM-DD').nullable().optional(),
@@ -100,6 +105,8 @@ export const IMPORT_HEADERS = [
   'fecha_ingreso',
   'fecha_nacimiento',
   'vinculacion',
+  // Al final y opcional: casi siempre vacio (el jefe es el responsable de su sub-area).
+  'documento_jefe',
 ] as const;
 
 export const importRowSchema = z.object({
@@ -175,6 +182,13 @@ export const importRowSchema = z.object({
     .optional()
     .or(z.literal('')),
   vinculacion: employmentTypeSchema.optional().or(z.literal('')),
+  /**
+   * JEFE INMEDIATO, por su documento (2026-10-19). CASI SIEMPRE VACIO, y es lo normal: vacio = el
+   * responsable de su sub-area o area. Solo para la excepcion —el supervisor que lleva a unas pocas
+   * personas sin ser responsable de un area—. Vacio NO borra un jefe inmediato que ya tuviera: eso
+   * se hace en su ficha, para que un archivo con menos columnas no deshaga nada.
+   */
+  documento_jefe: z.string().max(20).optional().or(z.literal('')),
 });
 export type ImportRowInput = z.infer<typeof importRowSchema>;
 

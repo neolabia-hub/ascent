@@ -43,6 +43,8 @@ import { uploadMedia } from '@/lib/catalog-api';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/components/ui/cn';
 import { useProximoPaso } from '@/components/modules/learner/proximo-paso';
+import { PerfilDeCompetencias } from '@/components/modules/desempeno/perfil-de-competencias';
+import { misCompetencias } from '@/lib/performance-api';
 
 /**
  * PERFIL. Aqui vive la racha, y vive SOLA: es privada (Decision #23), no se compara con nadie y
@@ -190,6 +192,13 @@ export default function ProfilePage() {
         que miraba no tenia ninguna y la seccion no se pintaba.
       */}
       <MisConstancias />
+
+      {/*
+        TUS COMPETENCIAS (2026-10-15, pedido del cliente): el perfil de habilidades que sale de las
+        evaluaciones de desempeño. Solo se pinta si hay algo: una tarjeta vacía en el perfil solo
+        dice «aquí falta algo».
+      */}
+      <MisCompetencias />
 
       {/*
         TUS DATOS, DEBAJO DE LA GAMIFICACION (2026-09-30, pedido del cliente). La ficha se consulta
@@ -351,6 +360,30 @@ function MiFoto({
  * quitado del perfil. Sin constancias se dice que van a aparecer aqui y cuando: es una promesa, no
  * un reproche.
  */
+/** Tus competencias, si alguna evaluación de desempeño ya dio resultado. */
+function MisCompetencias() {
+  const [hay, setHay] = useState<boolean | null>(null);
+  useEffect(() => {
+    void misCompetencias()
+      .then((perfil) => setHay(perfil.campanas.length > 0))
+      .catch(() => setHay(false));
+  }, []);
+  if (!hay) return null;
+  return (
+    <section aria-labelledby="titulo-competencias">
+      <div className="mb-3">
+        <h2 id="titulo-competencias" className="font-display text-lg font-bold text-ink-900">
+          Tus competencias
+        </h2>
+        <p className="text-sm text-ink-500">Lo que dicen tus evaluaciones de desempeño: en qué eres fuerte y qué desarrollar.</p>
+      </div>
+      <div className="card p-4 sm:p-5">
+        <PerfilDeCompetencias cargar={misCompetencias} propio />
+      </div>
+    </section>
+  );
+}
+
 function MisConstancias() {
   const { showToast } = useToast();
   const [filas, setFilas] = useState<CertificateRow[] | null>(null);

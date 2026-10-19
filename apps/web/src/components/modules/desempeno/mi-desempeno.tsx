@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Check, ChevronRight, PenLine, ShieldCheck, UserRound } from 'lucide-react';
+import { PERSPECTIVAS } from '@neo-pulse/shared';
 import { ESCALAS, firmarEvaluacion, sobreMi, type Evaluacion } from '@/lib/performance-api';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/modal';
@@ -97,6 +98,23 @@ function LoMio({ filas, onCambio }: { filas: Evaluacion[]; onCambio: () => void 
         </div>
       </div>
 
+      {/*
+        LA NOTA FINAL DE CADA CAMPAÑA (2026-10-15): la que cuenta, con las perspectivas ponderadas.
+        Arriba y aparte, porque es lo primero que se pregunta; debajo, de donde sale.
+      */}
+      {[...new Map(ordenadas.filter((fila) => fila.notaFinal != null).map((fila) => [fila.cycleId, fila])).values()].map(
+        (fila) => (
+          <div key={fila.cycleId} className="flex items-baseline justify-between gap-3 border-b border-line px-5 py-3">
+            <span className="min-w-0 text-sm text-ink-700">
+              Nota final · <span className="text-ink-500">{fila.cycle?.name}</span>
+            </span>
+            <span className="shrink-0 font-display text-2xl font-bold tabular-nums" style={{ color: 'var(--brand-accent)' }}>
+              {Math.round(Number(fila.notaFinal))}%
+            </span>
+          </div>
+        ),
+      )}
+
       <div className="divide-y divide-line px-5">
         {ordenadas.map((fila) => (
           <button
@@ -107,7 +125,12 @@ function LoMio({ filas, onCambio }: { filas: Evaluacion[]; onCambio: () => void 
           >
             <div className="min-w-0 flex-1">
               <p className="truncate font-display text-[15px] font-semibold text-ink-900">
-                {fila.reviewerRole === 'SELF' ? 'Tu autoevaluacion' : `La escribio ${fila.evaluatorName ?? 'tu jefe'}`}
+                {fila.reviewerRole === 'SELF'
+                  ? 'Tu autoevaluacion'
+                  : fila.reviewerRole === 'MANAGER'
+                    ? `La escribio ${fila.evaluatorName ?? 'tu jefe'}`
+                    : // Pares, colaboradores y clientes son anonimos: se dice la perspectiva, no quien.
+                      `${PERSPECTIVAS[fila.reviewerRole].label} (anónimo)`}
               </p>
               <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-500">
                 <span>{fila.cycle?.name}</span>
@@ -189,7 +212,9 @@ function Detalle({
       description={
         evaluacion.reviewerRole === 'SELF'
           ? evaluacion.cycle?.name
-          : `${evaluacion.cycle?.name ?? ''} · la escribio ${evaluacion.evaluatorName ?? 'tu jefe'}`
+          : evaluacion.reviewerRole === 'MANAGER'
+            ? `${evaluacion.cycle?.name ?? ''} · la escribio ${evaluacion.evaluatorName ?? 'tu jefe'}`
+            : `${evaluacion.cycle?.name ?? ''} · ${PERSPECTIVAS[evaluacion.reviewerRole].label.toLowerCase()}, anónimo`
       }
       footer={
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -220,7 +245,7 @@ function Detalle({
             {Math.round(Number(evaluacion.score))}%
           </p>
           <p className="mt-1 text-xs text-ink-500">
-            Promedio de las competencias con escala, segun cuanto pesa cada una
+            Promedio de lo calificado, segun cuanto pesa cada grupo y cada competencia
           </p>
         </div>
       ) : null}
@@ -235,7 +260,12 @@ function Detalle({
             <div key={respuesta.competencyId}>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <p className="font-display text-[15px] font-semibold text-ink-900">{respuesta.competencyName}</p>
-                {respuesta.value !== null ? (
+                {respuesta.gradeLabel ? (
+                  // Con grados se enseña el TITULO del grado («Bueno»): es como se marco.
+                  <p className="text-sm font-medium" style={{ color: 'var(--brand-primary)' }}>
+                    {respuesta.gradeLabel}
+                  </p>
+                ) : respuesta.value !== null ? (
                   <p className="text-sm tabular-nums text-ink-700">
                     {/* Se ensena "4 de 5" y no "80%": es como se respondio, y es como se recuerda. */}
                     {item?.scale === 'YES_NO'

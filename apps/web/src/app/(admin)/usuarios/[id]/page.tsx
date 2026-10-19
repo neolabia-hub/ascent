@@ -37,6 +37,8 @@ import { formatDate } from '@/lib/format';
 import { PapelesDePersona } from '@/components/modules/admin/papeles-de-persona';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
+import { PerfilDeCompetencias } from '@/components/modules/desempeno/perfil-de-competencias';
+import { competenciasDe } from '@/lib/performance-api';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusPill } from '@/components/ui/status-pill';
@@ -124,6 +126,8 @@ export default function PerfilDePersonaPage() {
   const [papeles, setPapeles] = useState<PapelDeTercero[] | null>(null);
   /** «Dar un intento mas» (2026-10-01): solo con el permiso de desbloquear inscripciones. */
   const [puedeDesbloquear, setPuedeDesbloquear] = useState(false);
+  /** Sus competencias (2026-10-15): solo para quien lee los resultados de desempeño de todos. */
+  const [puedeVerDesempeno, setPuedeVerDesempeno] = useState(false);
   const [aDesbloquear, setADesbloquear] = useState<AssignmentRow | null>(null);
   const [motivoIntento, setMotivoIntento] = useState('');
   const [dandoIntento, setDandoIntento] = useState(false);
@@ -159,7 +163,10 @@ export default function PerfilDePersonaPage() {
       .then((filas) => setPapeles(filas.filter((papel) => papel.number || papel.fileKey)))
       .catch(() => setPapeles([]));
     void me()
-      .then((sesion) => setPuedeDesbloquear(sesion.permissions.includes('enrollments:unblock')))
+      .then((sesion) => {
+        setPuedeDesbloquear(sesion.permissions.includes('enrollments:unblock'));
+        setPuedeVerDesempeno(sesion.permissions.includes('performance:read_all'));
+      })
       .catch(() => undefined);
   }, [id]);
 
@@ -682,6 +689,19 @@ export default function PerfilDePersonaPage() {
               />
             ))}
           </Bloque>
+
+          {/*
+            SUS COMPETENCIAS (2026-10-15, pedido del cliente): el perfil de habilidades que sale de
+            sus evaluaciones de desempeño. Solo con `performance:read_all`: quien ve la formación de
+            alguien no tiene por qué leer lo que su jefe escribió de él.
+          */}
+          {puedeVerDesempeno ? (
+            <section className="card p-5">
+              <h2 className="font-display text-base font-semibold text-ink-900">Competencias</h2>
+              <p className="mb-4 mt-0.5 text-xs text-ink-500">De sus evaluaciones de desempeño: fortalezas, qué desarrollar y cómo ha ido.</p>
+              <PerfilDeCompetencias key={id} cargar={() => competenciasDe(id)} propio={false} />
+            </section>
+          ) : null}
         </div>
       )}
 

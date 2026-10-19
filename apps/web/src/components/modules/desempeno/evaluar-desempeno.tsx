@@ -7,10 +7,13 @@ import {
   entregarEvaluacion,
   getEvaluacion,
   misEvaluaciones,
+  gruposDeLaEvaluacion,
   type Evaluacion,
   type EscalaCompetencia,
-  type ItemDeFormulario,
+  type Grado,
+  type GrupoCongelado,
 } from '@/lib/performance-api';
+import { PERSPECTIVAS } from '@neo-pulse/shared';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/components/ui/cn';
 import { Escala as EscalaCompartida, EscalaSiNo } from '@/components/ui/escala';
@@ -66,7 +69,7 @@ export function EvaluarDesempeno() {
       <EmptyState
         icon={ClipboardCheck}
         title="No tienes a nadie que calificar"
-        description="Cuando se abra un ciclo de desempeño y te toque calificar a alguien, aparecera aquí."
+        description="Cuando se abra una campaña de desempeño y te toque calificar a alguien, aparecerá aquí."
       />
     );
   }
@@ -363,7 +366,17 @@ function iniciales(nombre: string | null): string {
   if (partes.length === 1) return (partes[0] ?? '').slice(0, 2).toUpperCase();
   return `${partes[0]?.[0] ?? ''}${partes[partes.length - 1]?.[0] ?? ''}`.toUpperCase();
 }
-/** El formulario de una evaluacion, con las competencias que congelo el ciclo. */
+/**
+ * EL FORMULARIO DE UNA EVALUACION, POR GRUPOS (2026-10-15).
+ *
+ * Se lee como se acordo con la empresa: un bloque por grupo —valores, competencias laborales, uso
+ * de recursos, objetivos—, cada uno con su franja de color, y dentro sus competencias con los
+ * GRADOS a la vista (Insuficiente, Regular, Bueno, Excelente). Marcar es un toque; el puntaje de
+ * cada grado lo pone la escala del grupo, no quien califica.
+ *
+ * Un modelo de los de antes (sin grupos) se pinta igual, como UN grupo, con la escala propia de
+ * cada competencia: la misma pantalla sirve para las campañas viejas y las nuevas.
+ */
 function Formulario({
   evaluacion,
   onCerrar,
@@ -377,62 +390,97 @@ function Formulario({
   const soloLectura = evaluacion.status === 'SUBMITTED';
 
   /*
-    LAS COMPETENCIAS SALEN DE LA COPIA CONGELADA DEL CICLO, no del catalogo de hoy. Si alguien
-    renombro o retiro una competencia despues de abrir el ciclo, esta evaluacion sigue preguntando
-    lo que preguntaba — que es lo unico que permite compararla con las demas del mismo año.
-
-    Ya entregada, se leen las RESPUESTAS: llevan el nombre con el que se pregunto.
+    LAS COMPETENCIAS SALEN DE LA COPIA CONGELADA DEL CICLO, no del catalogo de hoy: si alguien
+    renombro o retiro una competencia despues de abrir, esta evaluacion sigue preguntando lo que
+    preguntaba. Y solo los grupos de SU perspectiva: si los objetivos los califica solo el jefe, en
+    la autoevaluacion no aparecen.
   */
-  const items: ItemDeFormulario[] = useMemo(() => {
-    const congelado = evaluacion.cycleForm?.formSnapshot?.items;
-    if (congelado && congelado.length > 0) return congelado;
-
-    /*
-      SIN COPIA CONGELADA se cae a las respuestas ya dadas, que llevan el nombre con el que se
-      pregunto. Solo puede pasar en evaluaciones de un ciclo abierto antes de que existiera el
-      congelado; se muestran como texto para no inventarse una escala que quiza no era esa.
-    */
-    return (evaluacion.answers ?? []).map((respuesta) => ({
-      competencyId: respuesta.competencyId,
-      name: respuesta.competencyName,
-      description: null,
-      scale: 'TEXT_ONLY' as EscalaCompetencia,
-      weight: 1,
-    }));
+  const grupos: GrupoCongelado[] = useMemo(() => {
+    const congelados = gruposDeLaEvaluacion(evaluacion);
+    if (congelados.some((grupo) => grupo.items.length > 0)) return congelados;
+    // Sin copia congelada se cae a las respuestas ya dadas, como texto: no se inventa una escala.
+    return [
+      {
+        name: 'Respuestas',
+        description: null,
+        weight: 1,
+        grades: null,
+        commentMode: 'OPTIONAL',
+        perspectives: [evaluacion.reviewerRole],
+        items: (evaluacion.answers ?? []).map((respuesta) => ({
+          competencyId: respuesta.competencyId,
+          name: respuesta.competencyName,
+          description: null,
+          scale: 'TEXT_ONLY' as EscalaCompetencia,
+          weight: 1,
+        })),
+      },
+    ];
   }, [evaluacion]);
 
+  const pesoTotal = grupos.reduce((suma, grupo) => suma + grupo.weight, 0);
+  const pesosDistintos = new Set(grupos.map((grupo) => grupo.weight)).size > 1;
+
+  // Valores de la escala propia (modelos de antes) y grado elegido (modelos con grupos).
   const [valores, setValores] = useState<Record<string, number | null>>(() =>
-    Object.fromEntries(
-      (evaluacion.answers ?? []).map((respuesta) => [respuesta.competencyId, respuesta.value]),
-    ),
+    Object.fromEntries((evaluacion.answers ?? []).map((respuesta) => [respuesta.competencyId, respuesta.value])),
   );
+  const [grados, setGrados] = useState<Record<string, number | null>>(() => {
+    const inicial: Record<string, number | null> = {};
+    for (const grupo of grupos) {
+      if (!grupo.grades) continue;
+      for (const item of grupo.items) {
+        const respuesta = evaluacion.answers?.find((fila) => fila.competencyId === item.competencyId);
+        if (!respuesta?.gradeLabel) continue;
+        const indice = grupo.grades.findIndex((grado) => grado.label === respuesta.gradeLabel);
+        inicial[item.competencyId] = indice >= 0 ? indice : null;
+      }
+    }
+    return inicial;
+  });
   const [comentarios, setComentarios] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      (evaluacion.answers ?? []).map((respuesta) => [respuesta.competencyId, respuesta.comment ?? '']),
-    ),
+    Object.fromEntries((evaluacion.answers ?? []).map((respuesta) => [respuesta.competencyId, respuesta.comment ?? ''])),
   );
   const [general, setGeneral] = useState(evaluacion.comment ?? '');
   const [comentando, setComentando] = useState<Record<string, boolean>>({});
   const [confirmando, setConfirmando] = useState(false);
   const [guardando, setGuardando] = useState(false);
 
-  // Las de solo texto no cuentan para "esta completa": no tienen nota que faltar.
-  const calificables = items.filter((item) => item.scale !== 'TEXT_ONLY').length;
-  const faltan = items.filter(
-    (item) => item.scale !== 'TEXT_ONLY' && (valores[item.competencyId] ?? null) === null,
-  ).length;
-  // Lo que se lleva respondido, para que el boton de entregar lo ensene.
+  /*
+    QUE FALTA. Cuenta lo que tiene nota y no se ha marcado, y el comentario que el grupo EXIGE y
+    nadie ha escrito: el servidor rechazaria la entrega, y enterarse al pulsar es enterarse tarde.
+    Las preguntas abiertas no cuentan: se responden si hay algo que decir.
+  */
+  const pendientes = grupos.flatMap((grupo) =>
+    grupo.items.flatMap((item) => {
+      if (item.scale === 'TEXT_ONLY') return [];
+      const marcada = grupo.grades
+        ? (grados[item.competencyId] ?? null) !== null
+        : (valores[item.competencyId] ?? null) !== null;
+      const sinComentario =
+        grupo.grades !== null && grupo.commentMode === 'REQUIRED' && !comentarios[item.competencyId]?.trim();
+      return !marcada || (marcada && sinComentario) ? [item.competencyId] : [];
+    }),
+  );
+  const calificables = grupos.reduce(
+    (suma, grupo) => suma + grupo.items.filter((item) => item.scale !== 'TEXT_ONLY').length,
+    0,
+  );
+  const faltan = pendientes.length;
   const avance = calificables === 0 ? 100 : Math.round(((calificables - faltan) / calificables) * 100);
 
   const entregar = async () => {
     setGuardando(true);
     try {
       await entregarEvaluacion(evaluacion.id, {
-        answers: items.map((item) => ({
-          competencyId: item.competencyId,
-          value: item.scale === 'TEXT_ONLY' ? null : (valores[item.competencyId] ?? null),
-          comment: comentarios[item.competencyId]?.trim() || null,
-        })),
+        answers: grupos.flatMap((grupo) =>
+          grupo.items.map((item) => ({
+            competencyId: item.competencyId,
+            value: grupo.grades || item.scale === 'TEXT_ONLY' ? null : (valores[item.competencyId] ?? null),
+            gradeIndex: grupo.grades && item.scale !== 'TEXT_ONLY' ? (grados[item.competencyId] ?? null) : null,
+            comment: comentarios[item.competencyId]?.trim() || null,
+          })),
+        ),
         comment: general.trim() || null,
       });
       onEntregada();
@@ -444,208 +492,305 @@ function Formulario({
     }
   };
 
+  const titulo =
+    evaluacion.reviewerRole === 'SELF'
+      ? 'Tu autoevaluacion'
+      : (evaluacion.subjectName ?? 'Evaluacion');
+  const instrucciones = evaluacion.cycleForm?.formSnapshot?.instructions?.trim();
+
   /*
-    LA CONFIRMACION NO ES OTRA VENTANA (2026-09-02).
-
-    Estaba como segundo modal encima del primero: dos velos difuminados apilados, dos cajas con
-    esquinas redondeadas una sobre otra, y la de abajo asomando por los lados. Se veia como un error
-    de la pantalla, no como una advertencia.
-
-    Ahora es un PASO de la MISMA ventana: cambia el titulo, el icono, el contenido y los botones. La
-    pieza no se duplica, el fondo no se oscurece dos veces, y la sensacion es la correcta — no te
-    abrieron algo nuevo, te estan pidiendo que confirmes lo que ya tenias delante.
+    LA CONFIRMACION NO ES OTRA VENTANA (2026-09-02): es un PASO de la misma. Dos velos apilados se
+    leian como un error de la pantalla, no como una advertencia.
   */
   return (
-    <>
-      <Modal
-        open
-        onOpenChange={(abierto) => {
-          if (!abierto) onCerrar();
-        }}
-        icon={confirmando ? ShieldCheck : evaluacion.reviewerRole === 'SELF' ? UserRound : ClipboardCheck}
-        title={
-          confirmando
-            ? 'Entregar la evaluación'
-            : evaluacion.reviewerRole === 'SELF'
-              ? 'Tu autoevaluacion'
-              : (evaluacion.subjectName ?? 'Evaluacion')
-        }
-        description={
-          confirmando
-            ? evaluacion.reviewerRole === 'SELF'
-              ? 'Tu autoevaluacion'
-              : (evaluacion.subjectName ?? undefined)
-            : soloLectura
-              ? 'Ya entregada. Se muestra tal como quedo.'
-              : // Con varios formularios en la misma campaña, cual se esta respondiendo deja de ser
-                // obvio: un jefe con conductores y analistas abre dos formularios distintos.
-                [evaluacion.subjectJobTitle, evaluacion.subjectArea, evaluacion.cycleForm?.form.name]
-                  .filter(Boolean)
-                  .join(' · ') || undefined
-        }
-        footer={
-          confirmando ? (
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setConfirmando(false)}>
-                Volver
-              </Button>
-              <Button onClick={entregar} loading={guardando} glow>
-                Entregar la evaluacion
-              </Button>
-            </div>
-          ) : (
-          soloLectura ? (
-            <div className="flex justify-end">
-              <Button variant="ghost" onClick={onCerrar}>
-                Cerrar
-              </Button>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-ink-500">
-                {faltan === 0
-                  ? 'Todas respondidas'
-                  : `Faltan ${faltan} de ${calificables} por calificar`}
-              </p>
-              <div className="flex gap-2">
-                <Button variant="ghost" onClick={onCerrar}>
-                  Cancelar
-                </Button>
-                {/*
-                  EL BOTON ES SU PROPIO MEDIDOR (`meterPct`), la pieza que ya usa el reproductor.
-
-                  Un boton apagado con un "faltan 2" en gris a tres centimetros obliga a mirar dos
-                  sitios para saber lo mismo. Relleno, la accion ENSENA cuanto falta para poder
-                  hacerse y se abre con un latido al llegar al final: es la microinteraccion de la
-                  marca puesta donde de verdad hay un avance que contar.
-                */}
-                <Button meterPct={avance} glow onClick={() => setConfirmando(true)}>
-                  Entregar
-                </Button>
-              </div>
-            </div>
-          )
-          )
-        }
-      >
-        {confirmando ? (
-          <>
-            <div className="rounded-xl bg-warn-soft px-4 py-3.5">
-              <p className="flex items-start gap-2.5 text-sm leading-relaxed text-warn">
-                <TriangleAlert className="mt-0.5 h-[18px] w-[18px] shrink-0" strokeWidth={2} aria-hidden="true" />
-                <span>
-                  Una vez entregada <strong>no se puede corregir</strong>.
-                </span>
-              </p>
-            </div>
-            <p className="mt-3 text-sm leading-relaxed text-ink-700">
-              Es lo que la persona va a leer y firmar. Corregirla despues, sin que se note,
-              convertiria la evidencia en algo que no se puede citar.
-            </p>
-          </>
-        ) : items.length === 0 ? (
-          <p className="text-sm text-ink-500">Este ciclo no tiene competencias que responder.</p>
-        ) : (
-          <div className="space-y-6">
-            {items.map((item) => (
-              <div
-                key={item.competencyId}
-                className="rounded-2xl border border-line bg-surface p-4 transition-colors duration-150"
-              >
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <p className="font-display text-[15px] font-semibold text-ink-900">{item.name}</p>
-                  {item.weight > 1 ? (
-                    // El peso se DICE, y como pastilla: si una competencia vale el triple, quien
-                    // califica tiene derecho a verlo antes de marcar, no a encontrarlo en gris.
-                    <span
-                      className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
-                      style={{ backgroundColor: 'var(--brand-primary-soft)', color: 'var(--brand-primary)' }}
-                    >
-                      pesa x{item.weight}
-                    </span>
-                  ) : null}
-                </div>
-                {item.description ? (
-                  <p className="mt-1 text-xs leading-relaxed text-ink-500">{item.description}</p>
-                ) : null}
-
-                {/*
-                  LA DE SOLO TEXTO DICE QUE ES DE SOLO TEXTO, y con la MISMA letra que la
-                  descripcion de la competencia y la del comentario general: es una frase que
-                  explica, no un rotulo de seccion. Las mayusculas con tracking son para titular un
-                  bloque; dentro de una tarjeta donde ya hay una linea de apoyo en gris, meter una
-                  segunda con otra letra son dos voces diciendo lo mismo.
-                */}
-                {item.scale === 'TEXT_ONLY' ? (
-                  <p className="mt-1 text-xs leading-relaxed text-ink-500">
-                    Se responde escribiendo. No suma a la nota.
-                  </p>
-                ) : (
-                  <Escala
-                    escala={item.scale}
-                    valor={valores[item.competencyId] ?? null}
-                    soloLectura={soloLectura}
-                    onCambiar={(valor) => setValores((previo) => ({ ...previo, [item.competencyId]: valor }))}
-                  />
-                )}
-
-                {/*
-                  EL COMENTARIO SE PIDE, NO SE IMPONE.
-
-                  Una caja de texto abierta bajo cada competencia triplicaba el alto de la ventana y
-                  convertia una tarea de marcar cinco numeros en un formulario de redaccion. Es
-                  opcional de verdad: aparece al pedirlo, y se queda abierta si ya tiene algo
-                  escrito. En las de solo texto no hay nada que marcar, asi que va siempre abierta.
-                */}
-                {item.scale === 'TEXT_ONLY' || comentando[item.competencyId] || comentarios[item.competencyId] ? (
-                  <Textarea
-                    rows={2}
-                    className="mt-3"
-                    autoFocus={comentando[item.competencyId] === true}
-                    disabled={soloLectura}
-                    placeholder={item.scale === 'TEXT_ONLY' ? 'Escribe aqui' : 'Que sustenta esa nota'}
-                    value={comentarios[item.competencyId] ?? ''}
-                    onChange={(evento) =>
-                      setComentarios((previo) => ({ ...previo, [item.competencyId]: evento.target.value }))
-                    }
-                  />
-                ) : soloLectura ? null : (
-                  <button
-                    type="button"
-                    onClick={() => setComentando((previo) => ({ ...previo, [item.competencyId]: true }))}
-                    className="focus-ring mt-3 flex items-center gap-1.5 rounded-lg text-xs font-medium text-ink-500 transition-colors duration-150 hover:text-ink-900"
-                  >
-                    <MessageSquarePlus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                    Anadir comentario
-                  </button>
-                )}
-              </div>
-            ))}
-
-            {/*
-              El comentario general va en LA MISMA TARJETA que las competencias. Al ponerlas a ellas
-              en tarjeta y dejarlo a el suelto, parecia de otra pantalla — y es una respuesta mas.
-            */}
-            {soloLectura && !general.trim() ? null : (
-              <div className="rounded-2xl border border-line bg-surface p-4">
-                <p className="font-display text-[15px] font-semibold text-ink-900">Comentario general</p>
-                <p className="mt-1 text-xs leading-relaxed text-ink-500">
-                  Opcional. Lo que no cabe en una competencia.
-                </p>
-                <Textarea
-                  rows={3}
-                  className="mt-3"
-                  disabled={soloLectura}
-                  placeholder="Escribe aquí"
-                  value={general}
-                  onChange={(evento) => setGeneral(evento.target.value)}
-                />
-              </div>
-            )}
+    <Modal
+      open
+      onOpenChange={(abierto) => {
+        if (!abierto) onCerrar();
+      }}
+      size="lg"
+      icon={confirmando ? ShieldCheck : evaluacion.reviewerRole === 'SELF' ? UserRound : ClipboardCheck}
+      title={confirmando ? 'Entregar la evaluación' : titulo}
+      description={
+        confirmando
+          ? titulo
+          : soloLectura
+            ? 'Ya entregada. Se muestra tal como quedo.'
+            : [
+                evaluacion.reviewerRole !== 'SELF' && evaluacion.reviewerRole !== 'MANAGER'
+                  ? `Como ${PERSPECTIVAS[evaluacion.reviewerRole].label.toLowerCase()}`
+                  : null,
+                evaluacion.subjectJobTitle,
+                evaluacion.subjectArea,
+                evaluacion.cycleForm?.form.name,
+              ]
+                .filter(Boolean)
+                .join(' · ') || undefined
+      }
+      footer={
+        confirmando ? (
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setConfirmando(false)}>
+              Volver
+            </Button>
+            <Button onClick={entregar} loading={guardando} glow>
+              Entregar la evaluacion
+            </Button>
           </div>
-        )}
-      </Modal>
-    </>
+        ) : soloLectura ? (
+          <div className="flex justify-end">
+            <Button variant="ghost" onClick={onCerrar}>
+              Cerrar
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-ink-500">
+              {faltan === 0 ? 'Todo respondido' : `Faltan ${faltan} de ${calificables}`}
+            </p>
+            <div className="flex gap-2">
+              <Button variant="ghost" onClick={onCerrar}>
+                Cancelar
+              </Button>
+              {/* El boton es su propio medidor: enseña cuanto falta para poder entregar. */}
+              <Button meterPct={avance} glow disabled={faltan > 0} onClick={() => setConfirmando(true)}>
+                Entregar
+              </Button>
+            </div>
+          </div>
+        )
+      }
+    >
+      {confirmando ? (
+        <>
+          <div className="rounded-xl bg-warn-soft px-4 py-3.5">
+            <p className="flex items-start gap-2.5 text-sm leading-relaxed text-warn">
+              <TriangleAlert className="mt-0.5 h-[18px] w-[18px] shrink-0" strokeWidth={2} aria-hidden="true" />
+              <span>
+                Una vez entregada <strong>no se puede corregir</strong>.
+              </span>
+            </p>
+          </div>
+          <p className="mt-3 text-sm leading-relaxed text-ink-700">
+            Es lo que la persona va a leer y firmar. Corregirla despues, sin que se note, convertiria la
+            evidencia en algo que no se puede citar.
+          </p>
+        </>
+      ) : grupos.every((grupo) => grupo.items.length === 0) ? (
+        <p className="text-sm text-ink-500">Esta campaña no tiene competencias que responder.</p>
+      ) : (
+        <div className="space-y-6">
+          {instrucciones && !soloLectura ? (
+            <p className="whitespace-pre-line rounded-xl bg-paper px-4 py-3 text-sm leading-relaxed text-ink-700">
+              {instrucciones}
+            </p>
+          ) : null}
+
+          {grupos.map((grupo, indiceGrupo) => (
+            <section key={`${grupo.name}-${indiceGrupo}`} className="overflow-hidden rounded-2xl border border-line">
+              {/*
+                LA FRANJA DEL GRUPO, en el color principal de la empresa: es lo que hace que un modelo
+                de treinta competencias se lea como cuatro bloques y no como una lista.
+              */}
+              <div
+                className="flex flex-wrap items-baseline justify-between gap-2 px-4 py-2.5"
+                style={{ backgroundColor: 'var(--brand-primary)', color: '#ffffff' }}
+              >
+                <h3 className="font-display text-sm font-semibold uppercase tracking-[0.06em]">{grupo.name}</h3>
+                {pesosDistintos && pesoTotal > 0 ? (
+                  <span className="text-[11px] font-medium opacity-90">
+                    {grupo.weight === 0 ? 'no suma a la nota' : `${Math.round((grupo.weight / pesoTotal) * 100)} % de la nota`}
+                  </span>
+                ) : null}
+              </div>
+              {grupo.description ? (
+                <p className="border-b border-line bg-paper px-4 py-2.5 text-xs leading-relaxed text-ink-700">
+                  {grupo.description}
+                </p>
+              ) : null}
+
+              <div className="divide-y divide-line bg-surface">
+                {grupo.items.map((item) => {
+                  const abierta = item.scale === 'TEXT_ONLY';
+                  const pideComentario = grupo.grades ? grupo.commentMode : 'OPTIONAL';
+                  const comentarioVisible =
+                    abierta ||
+                    pideComentario === 'REQUIRED' ||
+                    comentando[item.competencyId] ||
+                    Boolean(comentarios[item.competencyId]);
+                  return (
+                    <div key={item.competencyId} className="p-4">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <p className="font-display text-[15px] font-semibold" style={{ color: 'var(--brand-primary)' }}>
+                          {item.name}
+                        </p>
+                        {item.weight > 1 ? (
+                          <span
+                            className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                            style={{ backgroundColor: 'var(--brand-primary-soft)', color: 'var(--brand-primary)' }}
+                          >
+                            pesa x{item.weight}
+                          </span>
+                        ) : null}
+                      </div>
+                      {item.description ? (
+                        <p className="mt-1 text-sm leading-relaxed text-ink-700">{item.description}</p>
+                      ) : null}
+                      {/*
+                        LO QUE SE PUSO LA PERSONA, si la campaña deja que el jefe lo vea (2026-10-15).
+                        En el color secundario: es una referencia para la conversacion, no la respuesta.
+                      */}
+                      {(() => {
+                        const suya = evaluacion.autoevaluacion?.find((fila) => fila.competencyId === item.competencyId);
+                        if (!suya || (!suya.gradeLabel && suya.value === null && !suya.comment)) return null;
+                        return (
+                          <p
+                            className="mt-2 inline-flex flex-wrap items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs"
+                            style={{ backgroundColor: 'var(--brand-accent-soft)', color: 'var(--brand-accent)' }}
+                          >
+                            <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
+                            Se puso: <strong>{suya.gradeLabel ?? suya.value ?? 'escribió'}</strong>
+                            {suya.comment ? <span className="text-ink-700">· «{suya.comment}»</span> : null}
+                          </p>
+                        );
+                      })()}
+
+                      {abierta ? (
+                        <p className="mt-1 text-xs leading-relaxed text-ink-500">Pregunta abierta. No suma a la nota.</p>
+                      ) : grupo.grades ? (
+                        <Grados
+                          grados={grupo.grades}
+                          elegido={grados[item.competencyId] ?? null}
+                          soloLectura={soloLectura}
+                          etiqueta={item.name}
+                          onElegir={(indice) => setGrados((previo) => ({ ...previo, [item.competencyId]: indice }))}
+                        />
+                      ) : (
+                        <Escala
+                          escala={item.scale}
+                          valor={valores[item.competencyId] ?? null}
+                          soloLectura={soloLectura}
+                          onCambiar={(valor) => setValores((previo) => ({ ...previo, [item.competencyId]: valor }))}
+                        />
+                      )}
+
+                      {/*
+                        EL COMENTARIO, COMO LO PIDA EL GRUPO: apagado, opcional (se abre al pedirlo)
+                        u obligatorio (abierto y contado en lo que falta).
+                      */}
+                      {!abierta && pideComentario === 'OFF' ? null : comentarioVisible ? (
+                        <Textarea
+                          rows={2}
+                          className="mt-3"
+                          autoFocus={comentando[item.competencyId] === true}
+                          disabled={soloLectura}
+                          aria-label={`Comentario sobre ${item.name}`}
+                          placeholder={
+                            abierta
+                              ? 'Escribe aqui'
+                              : pideComentario === 'REQUIRED'
+                                ? 'Que sustenta esa calificacion (obligatorio)'
+                                : 'Que sustenta esa calificacion'
+                          }
+                          value={comentarios[item.competencyId] ?? ''}
+                          onChange={(evento) =>
+                            setComentarios((previo) => ({ ...previo, [item.competencyId]: evento.target.value }))
+                          }
+                        />
+                      ) : soloLectura ? null : (
+                        <button
+                          type="button"
+                          onClick={() => setComentando((previo) => ({ ...previo, [item.competencyId]: true }))}
+                          className="focus-ring mt-3 flex items-center gap-1.5 rounded-lg text-xs font-medium text-ink-500 transition-colors duration-150 hover:text-ink-900"
+                        >
+                          <MessageSquarePlus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                          Añadir comentario
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+
+          {soloLectura && !general.trim() ? null : (
+            <div className="rounded-2xl border border-line bg-surface p-4">
+              <p className="font-display text-[15px] font-semibold text-ink-900">Comentario general</p>
+              <p className="mt-1 text-xs leading-relaxed text-ink-500">Opcional. Lo que no cabe en una competencia.</p>
+              <Textarea
+                rows={3}
+                className="mt-3"
+                disabled={soloLectura}
+                placeholder="Escribe aquí"
+                value={general}
+                onChange={(evento) => setGeneral(evento.target.value)}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/**
+ * LOS GRADOS DEL GRUPO, uno al lado del otro (2026-10-15).
+ *
+ * Todos a la vista y del mismo ancho: es la escala grafica que se acordo, y en el telefono baja a
+ * dos columnas sin perder el orden. El elegido se marca con el color de la empresa y una palomita;
+ * «No aplica» va en gris, porque no es un grado peor ni mejor: es otra cosa.
+ */
+function Grados({
+  grados,
+  elegido,
+  soloLectura,
+  etiqueta,
+  onElegir,
+}: {
+  grados: Grado[];
+  elegido: number | null;
+  soloLectura: boolean;
+  etiqueta: string;
+  onElegir: (indice: number) => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={etiqueta}
+      className="mt-3 grid grid-cols-2 gap-2 sm:[grid-template-columns:repeat(var(--grados),minmax(0,1fr))]"
+      style={{ ['--grados' as string]: String(grados.length) }}
+    >
+      {grados.map((grado, indice) => {
+        const activo = elegido === indice;
+        const noAplica = grado.value === null;
+        return (
+          <button
+            key={`${grado.label}-${indice}`}
+            type="button"
+            role="radio"
+            aria-checked={activo}
+            disabled={soloLectura}
+            onClick={() => onElegir(indice)}
+            className={cn(
+              'focus-ring flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-center text-sm font-medium transition-all duration-150',
+              activo ? 'shadow-btn-flat' : 'border-line bg-surface text-ink-700 hover:border-line-strong',
+              soloLectura && !activo && 'opacity-50',
+            )}
+            style={
+              activo
+                ? noAplica
+                  ? { borderColor: 'var(--ink-500)', backgroundColor: 'var(--paper)', color: 'var(--ink-900)' }
+                  : { borderColor: 'var(--brand-primary)', backgroundColor: 'var(--brand-primary-soft)', color: 'var(--brand-primary)' }
+                : undefined
+            }
+          >
+            {activo ? <Check className="h-4 w-4 shrink-0" strokeWidth={2.5} aria-hidden="true" /> : null}
+            <span className="min-w-0 truncate">{grado.label}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

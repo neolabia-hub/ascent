@@ -471,6 +471,11 @@ model JobTitle {
   code           String
   jobTitleTypeId String       @map("job_title_type_id") @db.Uuid
   jobTitleType   JobTitleType @relation(fields: [jobTitleTypeId], references: [id])
+  /// NIVEL DEL CARGO (2026-10-15): directivo, gerencial, profesional, auxiliar. Decide QUE modelo de
+  /// desempeño responde quien ocupa el cargo, para no mantener un formulario por cada uno de 200
+  /// cargos. Opcional: un cargo sin nivel se evalua con el modelo general o con el de su cargo.
+  jobLevelId     String?      @map("job_level_id") @db.Uuid
+  jobLevel       JobLevel?    @relation(fields: [jobLevelId], references: [id])
   active         Boolean      @default(true)
   displayOrder   Int          @default(0) @map("display_order")
 
@@ -483,6 +488,27 @@ model JobTitle {
 
   @@unique([tenantId, code])
   @@map("job_titles")
+}
+
+/// LINEA O NIVEL DE CARGO (2026-10-15). Distinto del TIPO de cargo (administrativo, operativo,
+/// comercial), que clasifica por naturaleza del trabajo para las audiencias de formacion. El nivel
+/// clasifica por RESPONSABILIDAD, que es lo que cambia lo que se le evalua a alguien.
+model JobLevel {
+  id           String  @id @default(uuid()) @db.Uuid
+  tenantId     String  @map("tenant_id") @db.Uuid
+  code         String
+  name         String
+  active       Boolean @default(true)
+  displayOrder Int     @default(0) @map("display_order")
+
+  jobTitles        JobTitle[]
+  performanceForms PerformanceFormJobLevel[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([tenantId, code])
+  @@map("job_levels")
 }
 
 model Service {
@@ -583,6 +609,12 @@ model User {
   area           Area      @relation(fields: [areaId], references: [id])
   /// Las areas que DIRIGE (distinto de la suya): a quien evalua en las encuestas de eficacia.
   areasQueDirige Area[]    @relation("AreasQueDirige")
+  /// JEFE INMEDIATO, cuando NO es el responsable de su area o sub-area (2026-10-15). Opcional: sin
+  /// el, el jefe sale del area como siempre. Existe para el supervisor que lleva a seis personas
+  /// dentro de un area de cuarenta, que el organigrama de dos niveles no puede expresar.
+  managerUserId  String?   @map("manager_user_id") @db.Uuid
+  manager        User?     @relation("JefeInmediato", fields: [managerUserId], references: [id])
+  aCargo         User[]    @relation("JefeInmediato")
   regionalId     String?   @map("regional_id") @db.Uuid
   // Linea de servicio a la que pertenece (almacenamiento, masivo, paqueteo). OPCIONAL: hay
   // empresas que no organizan asi a su gente, y exigirlo bloquearia su carga masiva entera.
@@ -2278,6 +2310,18 @@ enum PerformanceCycleStatus {
 enum PerformanceReviewerRole {
   SELF
   MANAGER
+  /// 360 (2026-10-15): pares, colaboradores a cargo y clientes internos. Hoy se asignan A MANO; el
+  /// modelo ya los admite sin migrar nada mas el dia que se generen solos.
+  PEER
+  DIRECT_REPORT
+  CLIENT
+}
+
+/// Como pide el comentario un grupo del modelo: no lo ofrece, lo deja opcional o lo exige.
+enum PerformanceCommentMode {
+  OFF
+  OPTIONAL
+  REQUIRED
 }
 
 enum PerformanceReviewStatus {
@@ -2350,8 +2394,17 @@ model PerformanceForm {
   base       PerformanceForm?  @relation("FormBase", fields: [baseFormId], references: [id])
   derivados  PerformanceForm[] @relation("FormBase")
 
+  /// Lo que lee quien califica antes de empezar ("completa la evaluacion leyendo cada competencia").
+  instructions String?
+
   items      PerformanceFormItem[]
+  /// LOS GRUPOS DEL MODELO (2026-10-15): valores, competencias laborales, uso de recursos,
+  /// objetivos. Cada uno con su escala de grados, su peso y quien lo califica. Un formulario sin
+  /// grupos es de los de antes: cada competencia con su propia escala.
+  groups     PerformanceFormGroup[]
   jobTitles  PerformanceFormJobTitle[]
+  /// A que NIVELES de cargo aplica. El cargo manda sobre el nivel, y el nivel sobre el general.
+  jobLevels  PerformanceFormJobLevel[]
   cycleForms PerformanceCycleForm[]
 
   createdAt DateTime @default(now()) @map("created_at")
@@ -2368,13 +2421,56 @@ model PerformanceFormItem {
   form         PerformanceForm       @relation(fields: [formId], references: [id], onDelete: Cascade)
   competencyId String                @map("competency_id") @db.Uuid
   competency   PerformanceCompetency @relation(fields: [competencyId], references: [id])
-  /// Peso relativo dentro del formulario. Con todos a 1 es un promedio simple.
+  /// El grupo al que pertenece. `null` solo en los formularios de antes de los grupos.
+  groupId      String?               @map("group_id") @db.Uuid
+  group        PerformanceFormGroup? @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  /// Peso relativo dentro del grupo (o del formulario, en los de antes). Todos a 1 = promedio simple.
   weight       Int                   @default(1)
   displayOrder Int                   @default(0) @map("display_order")
 
   @@unique([formId, competencyId])
   @@index([tenantId])
   @@map("performance_form_items")
+}
+
+/// UN GRUPO DEL MODELO (2026-10-15). La escala vive AQUI y no en cada competencia: todo el grupo se
+/// califica con los mismos grados (Insuficiente 0, Regular 40, Bueno 70, Excelente 100), que es como
+/// se lee en pantalla —una columna por grado— y como se compara despues.
+model PerformanceFormGroup {
+  id           String          @id @default(uuid()) @db.Uuid
+  tenantId     String          @map("tenant_id") @db.Uuid
+  formId       String          @map("form_id") @db.Uuid
+  form         PerformanceForm @relation(fields: [formId], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  /// Peso del grupo en la nota. 0 = se pregunta pero no cuenta (idiomas, por ejemplo).
+  weight       Int             @default(1)
+  displayOrder Int             @default(0) @map("display_order")
+  /// Los grados: [{ "label": "Bueno", "value": 70 }]. `value: null` = "No aplica": se puede marcar y
+  /// no cuenta en la nota.
+  grades       Json
+  commentMode  PerformanceCommentMode    @default(OPTIONAL) @map("comment_mode")
+  /// QUIEN CALIFICA ESTE GRUPO. Los objetivos, por ejemplo, suele calificarlos solo el jefe.
+  perspectives PerformanceReviewerRole[]
+
+  items PerformanceFormItem[]
+
+  @@index([tenantId])
+  @@index([formId])
+  @@map("performance_form_groups")
+}
+
+model PerformanceFormJobLevel {
+  id         String          @id @default(uuid()) @db.Uuid
+  tenantId   String          @map("tenant_id") @db.Uuid
+  formId     String          @map("form_id") @db.Uuid
+  form       PerformanceForm @relation(fields: [formId], references: [id], onDelete: Cascade)
+  jobLevelId String          @map("job_level_id") @db.Uuid
+  jobLevel   JobLevel        @relation(fields: [jobLevelId], references: [id])
+
+  @@unique([formId, jobLevelId])
+  @@index([tenantId])
+  @@map("performance_form_job_levels")
 }
 
 model PerformanceFormJobTitle {
@@ -2407,6 +2503,19 @@ model PerformanceCycle {
   visibleToEmployee Boolean @default(true) @map("visible_to_employee")
   /// Si la persona tiene que firmar que la conversacion ocurrio. Es lo que lo vuelve evidencia.
   requiresSignature Boolean @default(true) @map("requires_signature")
+
+  /// CUANTO PESA CADA PERSPECTIVA EN LA NOTA FINAL (2026-10-15): { "MANAGER": 70, "SELF": 30 }.
+  /// `null` en las campañas de antes: ahi la nota final es la del jefe.
+  perspectiveWeights Json? @map("perspective_weights")
+  /// CAMPAÑA DE PRUEBA: las evaluaciones se asignan a mano, no entra en comparaciones ni analisis
+  /// historico, y se puede borrar entera. Para ver como funciona sin tocar lo de verdad.
+  isTest Boolean @default(false) @map("is_test")
+  /// El jefe ve la autoevaluacion entregada de la persona al calificar. Apagado por defecto: ayuda a
+  /// preparar la conversacion, pero arrastra la nota del jefe hacia la de la persona.
+  managerSeesSelf Boolean @default(false) @map("manager_sees_self")
+  /// PARES AUTOMATICOS (2026-10-19): cuantos compañeros califican a cada persona —mismo nivel y misma
+  /// sub-area, o area si no tiene—. 0 = apagado.
+  peerCount Int @default(0) @map("peer_count")
 
   /// LOS FORMULARIOS DE LA CAMPANA (Decision #139). Varios, no uno: el de conductores y el de
   /// analistas son la MISMA campana, y obligar a abrir un ciclo por cada uno partia el consolidado
@@ -2485,13 +2594,16 @@ model PerformanceReview {
   signedAt DateTime? @map("signed_at")
   signedIp String?   @map("signed_ip")
 
+  /// Asignada A MANO por quien administra (pruebas, excepciones, 360), no por el reparto al abrir.
+  assignedBy String? @map("assigned_by") @db.Uuid
+
   answers PerformanceAnswer[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  /// Una sola evaluacion por ciclo, persona y rol del evaluador.
-  @@unique([cycleId, subjectUserId, reviewerRole])
+  /// Una evaluacion por ciclo, persona, EVALUADOR y perspectiva: con pares hay varias del mismo rol.
+  @@unique([cycleId, subjectUserId, evaluatorUserId, reviewerRole])
   @@index([tenantId, evaluatorUserId, status])
   @@index([tenantId, subjectUserId])
   @@map("performance_reviews")
@@ -2509,6 +2621,11 @@ model PerformanceAnswer {
   /// El valor numerico de la escala. `null` en las competencias de solo texto.
   value          Int?
   comment        String?
+  /// EN PORCENTAJE (2026-10-15), calculado al entregar. Con grados por grupo el valor ya es 0-100;
+  /// guardarlo aqui hace que el analisis no tenga que saber de que escala vino cada respuesta.
+  scorePct       Decimal?          @map("score_pct") @db.Decimal(5, 2)
+  /// El grado tal como se leyo ("Bueno", "No aplica"): dentro de cinco años se lee igual.
+  gradeLabel     String?           @map("grade_label")
 
   @@unique([reviewId, competencyId])
   @@index([tenantId])

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, HttpCode, Param, Patch, Post, Req, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Patch, Post, Query, Req, Res, StreamableFile } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { CurrentUser, RequirePermissions } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
@@ -38,6 +38,33 @@ export class PerformanceController {
   @RequirePermissions('performance:manage')
   updateCompetency(@Param('id') id: string, @Body() body: unknown, @CurrentUser() user: AuthUser) {
     return this.performance.updateCompetency(id, body, user);
+  }
+
+  /** Copiar competencias de la biblioteca de la plataforma a la propia (2026-10-15). */
+  @Post('competencias/importar')
+  @RequirePermissions('performance:manage')
+  @HttpCode(200)
+  importLibrary(@Body() body: unknown, @CurrentUser() user: AuthUser) {
+    return this.performance.importLibrary(body, user);
+  }
+
+  /** Solo si ningun modelo la usa y nadie la ha respondido; si no, se desactiva. */
+  @Delete('competencias/:id')
+  @RequirePermissions('performance:manage')
+  deleteCompetency(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.performance.deleteCompetency(id, user);
+  }
+
+  @Post('competencias/:id/duplicar')
+  @RequirePermissions('performance:manage')
+  duplicateCompetency(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.performance.duplicateCompetency(id, user);
+  }
+
+  @Delete('formularios/:id')
+  @RequirePermissions('performance:manage')
+  deleteForm(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.performance.deleteForm(id, user);
   }
 
   @Get('formularios')
@@ -85,6 +112,51 @@ export class PerformanceController {
     return this.performance.openCycle(id, user);
   }
 
+  /**
+   * Las personas para ELEGIR al asignar a mano. Ruta propia y no `/users/pickable`, que pide
+   * `assignments:manage`: quien gestiona el desempeño no tiene por que gestionar la formacion.
+   */
+  @Get('personas')
+  @RequirePermissions('performance:manage')
+  listPeople() {
+    return this.performance.listPeople();
+  }
+
+  /** Lo que pasaria al abrir, sin abrir: a quien le toca que modelo y quien se queda fuera. */
+  @Get('ciclos/:id/vista-previa')
+  @RequirePermissions('performance:manage')
+  previewCycle(@Param('id') id: string) {
+    return this.performance.previewCycle(id);
+  }
+
+  /** Recordar AHORA a quien tiene evaluaciones sin entregar. Una vez al dia por persona. */
+  @Post('ciclos/:id/recordar')
+  @RequirePermissions('performance:manage')
+  @HttpCode(200)
+  remindPending(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.performance.remindPending(id, user);
+  }
+
+  /** Asignar una evaluacion a mano: pruebas, excepciones y 360. */
+  @Post('ciclos/:id/asignar')
+  @RequirePermissions('performance:manage')
+  assignManually(@Param('id') id: string, @Body() body: unknown, @CurrentUser() user: AuthUser) {
+    return this.performance.assignManually(id, body, user);
+  }
+
+  /** La de prueba y la de borrador, sin mas; la real abierta o cerrada, escribiendo su nombre. */
+  @Delete('ciclos/:id')
+  @RequirePermissions('performance:manage')
+  deleteCycle(@Param('id') id: string, @Query('confirmar') confirmar: string | undefined, @CurrentUser() user: AuthUser) {
+    return this.performance.deleteCycle(id, user, confirmar);
+  }
+
+  @Delete('evaluaciones/:id')
+  @RequirePermissions('performance:manage')
+  deleteReview(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.performance.deleteReview(id, user);
+  }
+
   @Post('ciclos/:id/cerrar')
   @RequirePermissions('performance:manage')
   @HttpCode(200)
@@ -126,6 +198,20 @@ export class PerformanceController {
   @RequirePermissions('performance:read_own')
   aboutMe(@CurrentUser() user: AuthUser) {
     return this.performance.aboutMe(user);
+  }
+
+  /** Mi perfil de competencias: en que soy fuerte, que desarrollar y como he ido. */
+  @Get('mis-competencias')
+  @RequirePermissions('performance:read_own')
+  myCompetencies(@CurrentUser() user: AuthUser) {
+    return this.performance.perfilDeCompetencias(user.id, true);
+  }
+
+  /** El perfil de competencias de una persona, para quien lee los resultados de todos. */
+  @Get('personas/:userId/competencias')
+  @RequirePermissions('performance:read_all')
+  competenciesOf(@Param('userId') userId: string) {
+    return this.performance.perfilDeCompetencias(userId, false);
   }
 
   @Get(':id')

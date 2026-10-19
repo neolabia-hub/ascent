@@ -48,7 +48,12 @@ export const jobTitleTypeSchema = catalogBaseSchema;
 
 export const jobTitleSchema = catalogBaseSchema.extend({
   jobTitleTypeId: z.string().uuid(),
+  /** Nivel del cargo: decide que modelo de desempeño responde quien lo ocupa. Opcional. */
+  jobLevelId: z.string().uuid().nullable().optional(),
 });
+
+/** Nivel del cargo (directivo, gerencial, profesional, auxiliar). Ver `JobLevel` en el schema. */
+export const jobLevelSchema = catalogBaseSchema;
 
 export const serviceSchema = catalogBaseSchema;
 export const regionalSchema = catalogBaseSchema;
@@ -209,6 +214,7 @@ export const areaUpdateSchema = areaSchema.omit({ code: true }).partial();
 export const processUpdateSchema = processSchema.omit({ code: true }).partial();
 export const jobTitleTypeUpdateSchema = jobTitleTypeSchema.omit({ code: true }).partial();
 export const jobTitleUpdateSchema = jobTitleSchema.omit({ code: true }).partial();
+export const jobLevelUpdateSchema = jobLevelSchema.omit({ code: true }).partial();
 export const serviceUpdateSchema = serviceSchema.omit({ code: true }).partial();
 export const regionalUpdateSchema = regionalSchema.omit({ code: true }).partial();
 export const normUpdateSchema = normSchema.omit({ code: true }).partial();

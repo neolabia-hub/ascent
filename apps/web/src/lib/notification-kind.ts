@@ -36,6 +36,8 @@ const KIND_BY_EVENT: Record<string, NotificationKind> = {
   FORMACION_REVISADA: 'gestion',
   PASSWORD_HELP_REQUESTED: 'gestion',
   PERFORMANCE_CYCLE_OPENED: 'gestion',
+  PERFORMANCE_CYCLE_REMINDER: 'gestion',
+  PERFORMANCE_MANUAL_REMINDER: 'gestion',
   PERFORMANCE_REVIEW_SUBMITTED: 'formacion',
   ATTEMPTS_EXHAUSTED: 'gestion',
   // El instructor no se esta formando: le encargan dictar.
@@ -101,7 +103,13 @@ export function notificationHref(item: {
     return `/usuarios/${referenceId}`;
   }
   // Las evaluaciones de desempeño que te tocan responder, y la tuya cuando esta lista.
-  if (eventType === 'PERFORMANCE_CYCLE_OPENED' || eventType === 'PERFORMANCE_REVIEW_SUBMITTED') return '/mi-desempeno';
+  if (
+    eventType === 'PERFORMANCE_CYCLE_OPENED' ||
+    eventType === 'PERFORMANCE_REVIEW_SUBMITTED' ||
+    eventType === 'PERFORMANCE_CYCLE_REMINDER' ||
+    eventType === 'PERFORMANCE_MANUAL_REMINDER'
+  )
+    return '/mi-desempeno';
   if (eventType === 'OFFERING_PUBLISHED' && referenceType === 'offerings' && referenceId) {
     return `/convocatorias/${referenceId}`;
   }

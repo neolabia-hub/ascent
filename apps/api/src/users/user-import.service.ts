@@ -142,6 +142,7 @@ const ROTULO: Record<string, string> = {
   // no tiene un formato valido»—, con guion bajo y todo, que es justo la jerga que se queria evitar.
   fecha_nacimiento: 'Fecha de nacimiento',
   vinculacion: 'Vinculación',
+  documento_jefe: 'Documento del jefe inmediato',
 };
 
 /** Las dos columnas de fecha. Se nombran una vez: se normalizan igual y se explican igual. */
@@ -296,11 +297,15 @@ export class UserImportService {
       'Auxiliar de bodega',
       '', // tipo_cargo: vacio porque "Auxiliar de bodega" YA esta en el catalogo de ejemplo
       'Logistica',
+      // sub_area: faltaba (2026-10-19) y la fila de ejemplo quedaba corrida una columna desde aqui:
+      // «Antioquia» caia en sub_area y la vinculacion fuera de la tabla.
+      '',
       'Antioquia',
       'Almacenamiento',
       '2026-09-01',
       '1994-03-15',
       'DIRECTO',
+      '', // documento_jefe: vacio, que es lo normal — el jefe es el responsable de su sub-area
     ]);
     for (const [indice] of IMPORT_HEADERS.entries()) {
       hoja.getColumn(indice + 1).width = 22;
@@ -338,6 +343,11 @@ export class UserImportService {
       ['fecha_ingreso', 'No', 'AAAA-MM-DD, por ejemplo 2026-09-01. Dispara la induccion previa al inicio.'],
       ['fecha_nacimiento', 'No', 'AAAA-MM-DD. No afecta a ninguna obligacion.'],
       ['vinculacion', 'No', 'DIRECTO, CONTRATISTA, TEMPORAL o EN_MISION. Vacio = DIRECTO.'],
+      [
+        'documento_jefe',
+        'No',
+        'Casi siempre VACIO. Vacio = su jefe es el responsable de su sub-area (o area), que es lo normal. Solo se llena para la excepcion: el documento de su jefe inmediato cuando NO es el responsable de su area. Dejarlo vacio no le quita el jefe inmediato que ya tuviera.',
+      ],
     ];
     for (const fila of filas) ayuda.addRow(fila);
 
@@ -500,6 +510,55 @@ export class UserImportService {
             userId: result.userId ?? null,
           },
         });
+      }
+    }
+
+    /*
+      EL JEFE INMEDIATO, EN UNA SEGUNDA PASADA (2026-10-19).
+
+      Casi todas las filas lo traen VACIO, y es lo normal: el jefe es el responsable de su sub-area.
+      Solo se resuelve en las que lo traen, y al final del archivo porque el jefe puede venir en otra
+      fila del mismo Excel —dado de alta unas lineas mas abajo—. Lo que no cuadra no tumba la fila: la
+      persona queda creada y se dice por que se dejo el jefe de su area.
+    */
+    const conJefe = rawRows.filter((raw) => (raw.values.documento_jefe ?? '').trim());
+    if (conJefe.length > 0) {
+      const documentosDeJefes = [...new Set(conJefe.map((raw) => (raw.values.documento_jefe ?? '').trim()))];
+      const jefes = await this.prisma.scoped.user.findMany({
+        where: { documentNumber: { in: documentosDeJefes }, deletedAt: null },
+        select: { id: true, documentNumber: true },
+      });
+      const jefePorDocumento = new Map(jefes.map((jefe) => [jefe.documentNumber, jefe.id]));
+      // En una simulacion los del archivo todavia no existen: se dan por buenos si su fila esta bien.
+      const delArchivo = new Set(results.filter((fila) => fila.status === 'OK' && fila.documento).map((fila) => fila.documento as string));
+
+      for (const raw of conJefe) {
+        const fila = results.find((resultado) => resultado.rowNumber === raw.rowNumber);
+        if (!fila || fila.status !== 'OK') continue;
+        const documentoJefe = (raw.values.documento_jefe ?? '').trim();
+        const notaAntes = fila.note ?? null;
+        const anotar = (texto: string) => {
+          fila.note = [fila.note, texto].filter(Boolean).join(' · ');
+        };
+        if (documentoJefe === (raw.values.documento ?? '').trim()) {
+          anotar('El jefe inmediato no puede ser la misma persona: queda el responsable de su área');
+        } else {
+          const jefeId = jefePorDocumento.get(documentoJefe);
+          if (!jefeId && !(simular && delArchivo.has(documentoJefe))) {
+            anotar(`No hay nadie con el documento ${documentoJefe}: queda como jefe el responsable de su área`);
+          } else {
+            if (!simular && jefeId && fila.userId) {
+              await this.prisma.scoped.user.update({ where: { id: fila.userId }, data: { managerUserId: jefeId } });
+            }
+            anotar('Jefe inmediato asignado');
+          }
+        }
+        if (!simular && fila.note !== notaAntes) {
+          await this.prisma.scoped.userImportRow.updateMany({
+            where: { batchId: batch.id, rowNumber: raw.rowNumber },
+            data: { note: fila.note ?? null },
+          });
+        }
       }
     }
 

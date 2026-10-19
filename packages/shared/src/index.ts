@@ -11,6 +11,14 @@ export {
   formSchema,
   cycleSchema,
   reviewSubmitSchema,
+  perspectivas,
+  PERSPECTIVAS,
+  gradoSchema,
+  GRADOS_POR_DEFECTO,
+  modosDeComentario,
+  grupoDeModeloSchema,
+  asignacionManualSchema,
+  importarBibliotecaSchema,
 } from './schemas/performance.js';
 export type {
   PerformanceScaleCode,
@@ -18,7 +26,14 @@ export type {
   FormInput,
   CycleInput,
   ReviewSubmitInput,
+  Perspectiva,
+  Grado,
+  ModoDeComentario,
+  GrupoDeModeloInput,
+  AsignacionManualInput,
 } from './schemas/performance.js';
+export { BIBLIOTECA_DE_COMPETENCIAS, GRUPOS_DE_BIBLIOTECA } from './constants/biblioteca-desempeno.js';
+export type { CompetenciaDeBiblioteca } from './constants/biblioteca-desempeno.js';
 
 export { tenantSettingsSchema, tenantBrandingSchema } from './schemas/tenant-settings.js';
 export type { TenantSettings, TenantBranding } from './schemas/tenant-settings.js';
@@ -61,6 +76,8 @@ export {
   processUpdateSchema,
   jobTitleTypeUpdateSchema,
   jobTitleUpdateSchema,
+  jobLevelSchema,
+  jobLevelUpdateSchema,
   serviceUpdateSchema,
   regionalUpdateSchema,
   normUpdateSchema,

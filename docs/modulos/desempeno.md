@@ -10,6 +10,11 @@
 > **Lo que falta:** las cuatro preguntas al cliente de la sección 6 —que no bloquean el código, todo
 > es parametrizable, pero sí sembrar su contenido real—. Lo de **varios formularios por campaña**
 > quedó cerrado el 2026-09-02 (sección 6 septies).
+>
+> **2026-10-15: REESTRUCTURADO A EVALUACIÓN POR COMPETENCIAS (sección 10).** Modelos por NIVEL de
+> cargo, grupos con escala gráfica, 180° hoy y el modelo ya preparado para 360°, nota final por
+> perspectiva, campañas de prueba con asignación manual y resultados a pantalla completa. Lo que
+> dicen las secciones anteriores sobre «formulario por cargo» y «360 no entra» queda matizado ahí.
 
 Lo que dijo el cliente, literal (`docs/00-brief-crudo.md`, Bloque 4):
 
@@ -641,3 +646,172 @@ separadas: es un diagnóstico, no un listado.
 | La brecha, como función pura | `performance-scoring.spec.ts` — 5 casos, incluido «con una sola no aparece» |
 | «Área» frente a «Sub-área» en informes | `analytics.spec.ts` — 3 casos, incluido «Sin sub-área» no desaparece |
 | **El camino entero, por HTTP** | `node scripts/recorridos/desempeno.mjs` — 9 pasos: dos jefaturas de sub-área que reciben **exactamente a los suyos**, las guardas del árbol, el formulario congelado, calificar, firmar, el consolidado con la misma nota, y el xlsx |
+
+---
+
+## 10. Evaluación por competencias: niveles, grupos, 180° hacia 360° y pruebas (2026-10-15)
+
+Lo pidió la coordinación de formación en una reunión con NEO IO. Resumen de lo acordado:
+
+- Se evalúa por **competencias** —valores organizacionales, competencias laborales, uso de recursos y
+  objetivos—, no por las funciones de cada puesto.
+- Los formularios van por **líneas o roles** (directivos, gerentes, profesionales, auxiliares), no
+  uno por cada uno de los ~200 cargos.
+- En esta etapa la evaluación es de **180°** (autoevaluación y jefe inmediato), con la plataforma
+  **preparada para 360°**.
+- Hay que parametrizar **antes** las áreas, los roles y los jefes.
+- Hace falta una biblioteca de competencias, pesos y una **escala gráfica** (Insuficiente, Regular,
+  Bueno, Excelente), además de poder **duplicar** desde bibliotecas anteriores.
+- Hay que poder **probar asignando a mano** a personas concretas.
+
+Referencias visuales del cliente: `docs/referencias/` (se tomó la estructura, no la interfaz).
+
+### 10.1 ¿Qué modelo responde cada persona? Por NIVEL, no por cargo
+
+Son dos preguntas distintas, y cada una tiene su dato:
+
+| Pregunta | Se responde con | Dónde se configura |
+|---|---|---|
+| **QUÉ** se le pregunta (qué modelo) | El **nivel de su cargo** | Configuración → Niveles de cargo, y en cada Cargo su «Nivel del cargo» |
+| **QUIÉN** la califica | Su **jefe inmediato**, o si no tiene, el **responsable de su área o sub-área** | Ficha de la persona («Jefe inmediato») · Configuración → Áreas |
+
+El reparto va de lo específico a lo general: **1)** el modelo que nombra SU CARGO (la excepción),
+**2)** el que nombra SU NIVEL (lo normal), **3)** el general (sin cargos ni niveles). Con 200 cargos
+se clasifica cada cargo UNA vez y se mantienen cuatro modelos, no doscientos.
+
+**El nivel es un catálogo nuevo (`job_levels`)** y no el «Tipo de cargo» existente: el tipo
+(administrativo, operativo, comercial) clasifica por la naturaleza del trabajo y lo usan las
+audiencias de formación; el nivel clasifica por responsabilidad, que es lo que cambia lo que se
+evalúa. Mezclarlos habría roto una de las dos cosas.
+
+**El jefe, en orden:** (1) el **jefe inmediato** de la ficha (`users.manager_user_id`, nuevo y
+opcional), para el supervisor que lleva a seis personas dentro de un área de cuarenta; (2) el
+**responsable del área o sub-área**; (3) si la persona ES ese responsable, el **responsable del área
+madre**. Antes se quedaba sin evaluador (`ES_SU_PROPIO_JEFE`) aunque la respuesta estuviera en el
+árbol.
+
+### 10.2 El modelo: grupos con escala gráfica
+
+Un modelo (`performance_forms`, en pantalla «Modelo») tiene **grupos** (`performance_form_groups`):
+
+| Campo | Para qué |
+|---|---|
+| Nombre, descripción, posición | Lo que lee quien califica, en franjas del color de la empresa |
+| **Grados** (`grades`, JSON) | La escala gráfica: título y puntaje 0-100 de cada grado; `null` = «No aplica» (se marca y no cuenta). En pantalla se escribe NA |
+| **Peso** | Cuánto pesa el grupo en la nota; 0 = se pregunta y no suma |
+| **Comentario** | Visible opcional, visible obligatorio o no visible |
+| **Visibilidad** (`perspectives`) | Quién califica ese grupo. Los objetivos suelen ser solo del jefe |
+
+**La escala vive en el GRUPO** y no en cada competencia: todo el grupo se lee con las mismas
+columnas. Las preguntas abiertas son competencias con escala `TEXT_ONLY`: se responden escribiendo
+y no suman.
+
+**La nota:** promedio ponderado dentro de cada grupo (por el peso de la competencia) y entre grupos
+(por el peso del grupo). Lo no respondido y «No aplica» no cuentan como cero
+(`calcularNotaPorGrupos`). El servidor recibe el **índice del grado** y no el puntaje: no se puede
+mandar un valor que la escala no tiene. Cada respuesta guarda su porcentaje (`score_pct`) y el título
+del grado (`grade_label`), que es como se lee dentro de cinco años.
+
+**Los modelos de antes siguen funcionando:** una copia congelada sin grupos se lee como UN grupo sin
+grados, con la escala propia de cada competencia (`gruposDelSnapshot`). No se migró ningún dato.
+
+**Biblioteca:** la de la plataforma vive en código (`BIBLIOTECA_DE_COMPETENCIAS`, 39 competencias en
+cinco grupos) y se **copia** a la propia al usarla; desde ahí la empresa la edita como quiera. Se trae
+también «de otro modelo», un grupo entero o competencia a competencia, y las propias se duplican.
+
+### 10.3 Perspectivas: 180° hoy, 360° sin migrar
+
+`PerformanceReviewerRole` tiene ahora `SELF`, `MANAGER`, `PEER`, `DIRECT_REPORT` y `CLIENT`, y la
+unicidad pasó a ciclo + persona + **evaluador** + perspectiva (varios pares por persona). La campaña
+**genera sola** la autoevaluación y la del jefe; pares, colaboradores y clientes se **asignan a mano**
+por ahora. Para la persona evaluada son **anónimos**.
+
+**La nota final de cada persona:** se promedia dentro de cada perspectiva (tres pares son una voz) y
+se pondera con los pesos de la campaña (`perspective_weights`, p. ej. jefe 70, autoevaluación 30).
+Si a alguien le falta una perspectiva, su peso se reparte entre las que tiene. Las campañas de antes
+no tienen pesos: su nota final es la del jefe.
+
+### 10.4 Campañas de prueba, asignación manual y borrado
+
+- **Campaña de prueba** (`is_test`): abre **sin generar nada ni avisar a nadie**; las evaluaciones se
+  asignan a mano. No entra en la comparación con la campaña anterior y se elimina entera, aunque
+  tenga firmas.
+- **Asignar a mano** (`POST /desempeno/ciclos/:id/asignar`): persona, evaluador, perspectiva y,
+  opcionalmente, modelo. Sirve también en campañas reales (quien entró después de abrir, quien
+  dirige un área sin madre) y para el 360.
+- **Revisar antes de abrir** (`GET /desempeno/ciclos/:id/vista-previa`): la misma cuenta que la
+  apertura sin escribir nada, con nombres de quien se queda sin modelo o sin jefe.
+- **Eliminar campañas** (pedido del cliente): la de prueba y la de borrador, sin más; una **real
+  abierta o cerrada**, escribiendo su nombre (`?confirmar=`), porque son evaluaciones firmadas. La
+  auditoría guarda cuántas había y cuántas firmadas.
+
+### 10.5 Los resultados: una pantalla propia, dentro de Desempeño
+
+«Ver resultados» abre una **capa a pantalla completa** con cuatro pestañas, cada una para una
+pregunta: **Resumen** (nota final promedio, avance, distribución de notas finales, por grupo, área,
+sub-área, cargo y modelo), **Competencias** (de la más floja a la más fuerte, dónde está peor, qué
+formación la refuerza, y la brecha entre autoevaluación y jefe), **Personas** (nota final y de dónde
+sale) y **Seguimiento** (qué evaluador tiene pendientes, autoevaluaciones pendientes, avance por área
+y la evidencia evaluación por evaluación).
+
+**Por qué aquí y no en Seguimiento de formación:** el cliente pidió que no se mezclen; quien lo lee es
+otra persona (Gestión Humana, con `performance:read_all`) y los permisos son distintos. Un tablero
+común obligaría a decidir en cada cifra quién la puede ver.
+
+**Dentro de la aplicación, no encima** (corregido el mismo día por el cliente: *«por qué resultados
+salen aparte sin barras laterales y top bar»*). Los resultados y el constructor de modelos ocupan el
+área de contenido con la barra lateral y la superior visibles, y un botón «Volver». La capa a pantalla
+completa queda para proyectar o ampliar algo puntual, no para pantallas de trabajo.
+
+**Y una pestaña «Seguimiento» de TODO el desempeño** (pedido del cliente), al lado de «Mi
+biblioteca»: campañas abiertas, evaluaciones por entregar, firmas pendientes, nota final de la última
+campaña frente a la anterior, evolución de la nota final de las seis últimas, quién debe evaluaciones
+sumando todas las abiertas, las cinco competencias más flojas con la formación que las refuerza, y la
+tabla de todas las campañas con «Ver resultados». Las de prueba no cuentan salvo que se marque
+«Incluir campañas de prueba».
+
+### 10.5 bis Lo que se añadió el mismo día, mirando la pantalla con el cliente
+
+| Qué | Por qué |
+|---|---|
+| **Perfil de competencias** de cada persona: en su Perfil («Tus competencias») y en su ficha de administración («Competencias», con `performance:read_all`). Nota final, fortalezas, para desarrollar (con la formación que la refuerza), por grupo y competencia a competencia con lo que dijo cada perspectiva y el cambio frente a la campaña anterior | Lo que traen Zoho People y Bizneo: el perfil de habilidades de la persona, no solo el resultado de una campaña. La nota de cada competencia se forma con la MISMA regla que la nota final (`perfilDeCompetencias`) |
+| **Modelos: buscador, filtros** (nivel, estado, uso) **y tres vistas**: tarjetas, lista y «Por nivel» (una columna por nivel; una vacía es una línea sin modelo) | Con veinte modelos hace falta encontrarlos. Las «categorías» son los niveles: no se creó un catálogo aparte que duplicara lo mismo |
+| **Clasificar cargos en lote** (Modelos → «Clasificar cargos»), con el aviso de cuántos no tienen nivel, y **«Sugerir por el nombre»**: la primera palabra del cargo contra la raíz de cada nivel («Analista de gestión humana» → «Analistas»), marcado para revisar antes de aplicar | Con 200 cargos, abrirlos de uno en uno no es razonable. El nivel de cada PERSONA no se sube: sale de su cargo |
+| **Constructor**: importancia de cada indicador como cinco puntos con su efecto («cuenta 3 veces más»), subir y bajar, la escala de cada fila como vista previa que se puede marcar (no se guarda), «Cargos con modelo propio» plegado | Lo pidió el cliente mirando la pantalla: los cuadros vacíos no hacían nada y no se entendía para qué estaban |
+| **El jefe ve la autoevaluación al calificar**, opción de la campaña APAGADA por defecto (`manager_sees_self`, segunda migración) | Ayuda a preparar la conversación pero arrastra la nota del jefe (sesgo de anclaje): lo decide quien abre la campaña. Solo el jefe, y solo si ya está entregada |
+| **Competencia sin código ni escala**: el código se genera del nombre y no se ve; la competencia solo dice si es indicador o pregunta abierta | La escala la pone el grupo. El código lo usa el sistema por dentro para no duplicar al traer de la biblioteca |
+| **Eliminar competencias** si nadie las usa; si un modelo las usa o tienen respuestas, se explica y se ofrece desactivarlas | Una competencia respondida es evidencia de lo que se preguntó |
+| **Excel**: hojas «Nota final» (por persona, con cada perspectiva) y «Por grupo», y la perspectiva real en la evidencia | Lo pendiente del primer corte |
+| **Datos del grupo**: comentario con tres botones con ícono, y el peso con su efecto a la vista («este grupo vale 30 % de la nota») y un cuadro arriba del modelo para repartirlos todos | El cliente preguntó «¿quién decide el 50 % y desde dónde?» y «¿para qué es el peso?» |
+
+**Jefe inmediato o responsable del área, ¿hace falta el primero?** Casi nunca. Lo normal es que el
+jefe salga del responsable del área o sub-área, y no hay que tocar nada. El campo de la ficha existe
+para la excepción: un supervisor que lleva a unas pocas personas dentro de un área grande sin ser su
+responsable. La alternativa sería crear una sub-área por cada supervisor, que ensucia el organigrama y
+los informes. Vacío = el del área, que es lo que verá casi toda la empresa.
+
+### 10.6 Cómo se prueba
+
+| Qué | Dónde |
+|---|---|
+| Reparto cargo > nivel > general, jefe inmediato y área madre, nota por grupos, nota final, copias viejas | `performance-competencias.spec.ts` (22 casos) |
+| El camino entero: nivel, biblioteca, modelo, campaña de prueba, asignación manual, comentario obligatorio, grado fuera de escala, autoevaluación, anonimato del par, nota final, **firma**, consolidado y borrado | `node scripts/recorridos/desempeno-competencias.mjs` (45 comprobaciones) |
+| Una demostración que se QUEDA, alrededor del administrador: autoevaluarse, calificar como jefe, leer y firmar lo suyo | `node scripts/recorridos/desempeno-demo.mjs` |
+
+### 10.7 Lo que no se hizo, y queda propuesto
+
+- **Objetivos individuales con evidencias** (la referencia «Cronograma de capacitación» con pestaña
+  de evidencias y comentarios): **APLAZADO por decisión del usuario el 2026-10-19, para una fase
+  posterior; no es un pendiente de esta etapa.** Hoy «Objetivos» es un grupo con objetivos **del rol**.
+- **PARES AUTOMÁTICOS: HECHO el 2026-10-19** (tercera migración, `peer_count` en la campaña, 0 = apagado).
+  Regla fija acordada con el cliente, sin opciones: **mismo nivel de cargo y misma sub-área, o área si
+  la persona no tiene sub-área**; si el cargo no tiene nivel, el mismo cargo; y solo entre quienes
+  responden el mismo modelo. Como `areaId` es siempre el nodo más hondo, «sub-área y si no, área» es
+  simplemente «el mismo `areaId`». Se reparten rotando (`planificarPares`): cada persona recibe hasta N
+  y nadie califica a más de N. No se generan sobre un modelo sin ningún grupo con «Par» en
+  Visibilidad, y la revisión previa lo dice. En las campañas de prueba no se generan (se asigna a mano).
+- **Colaboradores y clientes internos** automáticos: siguen asignándose a mano; falta decidir de dónde
+  salen (los colaboradores, de quién tiene a la persona como jefe; los clientes, no hay dato).
+- **Carga por Excel** del jefe inmediato (el nivel ya se clasifica en lote desde Modelos).
+- **9-box** (desempeño × potencial) y **calibración** entre jefes: siguen fuera, como se decidió en la
+  sección 2.

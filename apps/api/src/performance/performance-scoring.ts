@@ -72,18 +72,160 @@ export function calcularNota(respuestas: RespuestaCalificable[]): number | null 
   return Math.round((suma / pesos) * 10) / 10;
 }
 
+// ─────────────────────────  LOS GRUPOS DEL MODELO (2026-10-15)  ─────────────────────────
+
+export type Perspectiva = 'SELF' | 'MANAGER' | 'PEER' | 'DIRECT_REPORT' | 'CLIENT';
+export const TODAS_LAS_PERSPECTIVAS: Perspectiva[] = ['SELF', 'MANAGER', 'PEER', 'DIRECT_REPORT', 'CLIENT'];
+
+export interface GradoCongelado {
+  label: string;
+  /** 0 a 100. `null` = «No aplica». */
+  value: number | null;
+}
+
+export interface ItemCongelado {
+  competencyId: string;
+  name: string;
+  description: string | null;
+  /** La escala propia de la competencia. Con grados de grupo solo importa si es TEXT_ONLY. */
+  scale: EscalaCompetencia;
+  weight: number;
+}
+
+/**
+ * UN GRUPO TAL COMO QUEDO AL ABRIR LA CAMPAÑA.
+ *
+ * `grades: null` es un grupo de los de ANTES: cada competencia se responde con su propia escala.
+ * Asi una campaña de 2026 sin grupos y una de 2027 con grupos se leen con el mismo codigo.
+ */
+export interface GrupoCongelado {
+  name: string;
+  description: string | null;
+  weight: number;
+  grades: GradoCongelado[] | null;
+  commentMode: 'OFF' | 'OPTIONAL' | 'REQUIRED';
+  perspectives: Perspectiva[];
+  items: ItemCongelado[];
+}
+
+/**
+ * LOS GRUPOS DE UNA COPIA CONGELADA, sea de la forma que sea.
+ *
+ * Las copias anteriores al 2026-10-15 solo tienen `items`: se leen como UN grupo sin grados, con el
+ * nombre del formulario, que es exactamente lo que eran. Nada que migrar en la base: la evidencia
+ * del año pasado sigue diciendo lo que decia.
+ */
+export function gruposDelSnapshot(snapshot: unknown): GrupoCongelado[] {
+  if (!snapshot || typeof snapshot !== 'object') return [];
+  const copia = snapshot as { name?: string; groups?: GrupoCongelado[]; items?: ItemCongelado[] };
+  if (Array.isArray(copia.groups) && copia.groups.length > 0) return copia.groups;
+  return [
+    {
+      name: copia.name ?? 'Competencias',
+      description: null,
+      weight: 1,
+      grades: null,
+      commentMode: 'OPTIONAL',
+      perspectives: TODAS_LAS_PERSPECTIVAS,
+      items: copia.items ?? [],
+    },
+  ];
+}
+
+/** Lo que una perspectiva tiene que responder: los grupos que la incluyen. */
+export function gruposParaPerspectiva(grupos: GrupoCongelado[], perspectiva: string): GrupoCongelado[] {
+  return grupos.filter((grupo) => grupo.perspectives.includes(perspectiva as Perspectiva));
+}
+
+/** ¿Se responde con texto y no con nota? Las preguntas abiertas de un grupo. */
+export function esPreguntaAbierta(item: ItemCongelado): boolean {
+  return item.scale === 'TEXT_ONLY';
+}
+
+export interface RespuestaDeGrupo {
+  /** En porcentaje (0-100). `null` = sin responder, «No aplica» o pregunta abierta. */
+  pct: number | null;
+  peso: number;
+}
+
+/**
+ * LA NOTA DE UNA EVALUACION CON GRUPOS (2026-10-15).
+ *
+ * Dos pisos de promedio ponderado: dentro de cada grupo, por el peso de cada competencia; y entre
+ * grupos, por el peso del grupo. Asi «valores» puede valer el 30 % de la nota aunque tenga tres
+ * competencias y «competencias laborales» doce.
+ *
+ * Las mismas reglas de siempre: lo que no se respondio —o se marco «No aplica»— no cuenta como cero
+ * y sale del denominador; un grupo sin ninguna respuesta con nota no entra en el promedio de grupos;
+ * un grupo de peso 0 se pregunta y no cuenta; y si no queda nada, la nota es `null`, no 0.
+ */
+export function calcularNotaPorGrupos(grupos: { peso: number; respuestas: RespuestaDeGrupo[] }[]): number | null {
+  let suma = 0;
+  let pesos = 0;
+  for (const grupo of grupos) {
+    if (grupo.peso <= 0) continue;
+    let sumaGrupo = 0;
+    let pesosGrupo = 0;
+    for (const respuesta of grupo.respuestas) {
+      if (respuesta.pct === null) continue;
+      const peso = Math.max(1, respuesta.peso);
+      sumaGrupo += respuesta.pct * peso;
+      pesosGrupo += peso;
+    }
+    if (pesosGrupo === 0) continue;
+    suma += (sumaGrupo / pesosGrupo) * grupo.peso;
+    pesos += grupo.peso;
+  }
+  if (pesos === 0) return null;
+  return Math.round((suma / pesos) * 10) / 10;
+}
+
+/**
+ * LA NOTA FINAL DE UNA PERSONA, juntando las perspectivas (2026-10-15).
+ *
+ * Primero se promedia DENTRO de cada perspectiva —tres pares son una sola voz, la de los pares— y
+ * despues se ponderan entre si con los pesos de la campaña.
+ *
+ * El peso se reparte SOLO entre las perspectivas que la persona tiene entregadas: si la campaña dice
+ * jefe 70 y auto 30 y falta la autoevaluacion, la nota final es la del jefe, no el 70 % de ella. Y si
+ * ninguna de las que tiene pesa —solo la autoevaluacion, con peso 0— la nota final es `null`: la
+ * persona aun no tiene la nota que cuenta.
+ */
+export function notaFinal(
+  porPerspectiva: Partial<Record<Perspectiva, number[]>>,
+  pesos: Partial<Record<Perspectiva, number>>,
+): number | null {
+  let suma = 0;
+  let total = 0;
+  for (const [perspectiva, notas] of Object.entries(porPerspectiva) as [Perspectiva, number[]][]) {
+    if (!notas || notas.length === 0) continue;
+    const peso = pesos[perspectiva] ?? 0;
+    if (peso <= 0) continue;
+    const media = notas.reduce((a, b) => a + b, 0) / notas.length;
+    suma += media * peso;
+    total += peso;
+  }
+  if (total === 0) return null;
+  return Math.round((suma / total) * 10) / 10;
+}
+
+/** Los pesos de una campaña de ANTES de las perspectivas: la nota final era la del jefe. */
+export const PESOS_DE_ANTES: Partial<Record<Perspectiva, number>> = { MANAGER: 100 };
+
 export interface PersonaAEvaluar {
   userId: string;
   areaId: string | null;
   jobTitleId: string | null;
   /** Con que formulario del ciclo se le evalua. Lo decide `repartirFormularios`. */
   cycleFormId: string;
+  /** Jefe inmediato declarado en su ficha. Manda sobre el responsable del area. */
+  managerUserId?: string | null;
 }
 
 export interface EvaluacionAGenerar {
   subjectUserId: string;
   evaluatorUserId: string;
-  reviewerRole: 'SELF' | 'MANAGER';
+  reviewerRole: Perspectiva;
   cycleFormId: string;
 }
 
@@ -92,8 +234,10 @@ export interface EvaluacionAGenerar {
 export interface FormularioDelCiclo {
   /** La fila de `performance_cycle_forms`: el formulario DENTRO de esta campaña. */
   cycleFormId: string;
-  /** Los cargos que declara. Vacio = es el general del ciclo. */
+  /** Los cargos que declara. */
   jobTitleIds: string[];
+  /** Los niveles de cargo que declara (2026-10-15). Sin cargos ni niveles = el general. */
+  jobLevelIds?: string[];
 }
 
 export interface SinFormulario {
@@ -104,9 +248,14 @@ export interface SinFormulario {
 export interface ProblemaDeReparto {
   /** Un cargo reclamado por dos formularios del mismo ciclo. */
   cargosSolapados: string[];
+  /** Un nivel reclamado por dos formularios del mismo ciclo. */
+  nivelesSolapados: string[];
   /** Cuantos formularios generales lleva el ciclo. Mas de uno es ambiguo. */
   generales: number;
 }
+
+const esGeneral = (formulario: FormularioDelCiclo) =>
+  formulario.jobTitleIds.length === 0 && (formulario.jobLevelIds?.length ?? 0) === 0;
 
 /**
  * LO QUE HACE IMPOSIBLE REPARTIR, antes de repartir.
@@ -117,15 +266,15 @@ export interface ProblemaDeReparto {
  * se dice antes de generar seiscientas evaluaciones.
  */
 export function problemasDeReparto(formularios: FormularioDelCiclo[]): ProblemaDeReparto {
-  const vistos = new Map<string, number>();
-  for (const formulario of formularios) {
-    for (const cargo of formulario.jobTitleIds) {
-      vistos.set(cargo, (vistos.get(cargo) ?? 0) + 1);
-    }
-  }
+  const repetidos = (ids: string[]) => {
+    const vistos = new Map<string, number>();
+    for (const id of ids) vistos.set(id, (vistos.get(id) ?? 0) + 1);
+    return [...vistos.entries()].filter(([, cuantos]) => cuantos > 1).map(([id]) => id);
+  };
   return {
-    cargosSolapados: [...vistos.entries()].filter(([, cuantos]) => cuantos > 1).map(([cargo]) => cargo),
-    generales: formularios.filter((formulario) => formulario.jobTitleIds.length === 0).length,
+    cargosSolapados: repetidos(formularios.flatMap((formulario) => formulario.jobTitleIds)),
+    nivelesSolapados: repetidos(formularios.flatMap((formulario) => formulario.jobLevelIds ?? [])),
+    generales: formularios.filter(esGeneral).length,
   };
 }
 
@@ -145,22 +294,36 @@ export function problemasDeReparto(formularios: FormularioDelCiclo[]): ProblemaD
  * mismo criterio que quien se queda sin jefe: meterlo en el primer formulario disponible seria
  * preguntarle a un conductor por competencias de analista, y eso se descubre cuando ya lo respondio.
  */
+/*
+ * ─── Y DESDE EL 2026-10-15, EL NIVEL EN MEDIO ───
+ *
+ * Con 200 cargos, un formulario por cargo es inmantenible. El modelo se declara por NIVEL de cargo
+ * —directivos, gerentes, profesionales, auxiliares— y cada cargo dice su nivel una sola vez, en
+ * Configuracion. La precedencia es de lo especifico a lo general:
+ *
+ *   1. el formulario que nombra SU CARGO      (la excepcion: «Conductores» tiene el suyo)
+ *   2. el formulario que nombra SU NIVEL      (lo normal: «Auxiliares»)
+ *   3. el general                             (quien no encaje en nada)
+ */
 export function repartirFormularios(
-  personas: { userId: string; jobTitleId: string | null }[],
+  personas: { userId: string; jobTitleId: string | null; jobLevelId?: string | null }[],
   formularios: FormularioDelCiclo[],
 ): { asignaciones: Map<string, string>; sinFormulario: SinFormulario[] } {
   const porCargo = new Map<string, string>();
+  const porNivel = new Map<string, string>();
   for (const formulario of formularios) {
     for (const cargo of formulario.jobTitleIds) porCargo.set(cargo, formulario.cycleFormId);
+    for (const nivel of formulario.jobLevelIds ?? []) porNivel.set(nivel, formulario.cycleFormId);
   }
-  const general = formularios.find((formulario) => formulario.jobTitleIds.length === 0) ?? null;
+  const general = formularios.find(esGeneral) ?? null;
 
   const asignaciones = new Map<string, string>();
   const sinFormulario: SinFormulario[] = [];
 
   for (const persona of personas) {
     const propio = persona.jobTitleId ? porCargo.get(persona.jobTitleId) : undefined;
-    const elegido = propio ?? general?.cycleFormId;
+    const deSuNivel = persona.jobLevelId ? porNivel.get(persona.jobLevelId) : undefined;
+    const elegido = propio ?? deSuNivel ?? general?.cycleFormId;
     if (!elegido) {
       sinFormulario.push({
         userId: persona.userId,
@@ -199,10 +362,40 @@ export interface SinEvaluador {
  * La AUTOEVALUACION si se genera siempre que el ciclo la pida, tenga jefe o no: es de la persona
  * sobre si misma y no depende de nadie mas.
  */
+/*
+ * ─── QUIEN ES EL JEFE, EN ORDEN (2026-10-15) ───
+ *
+ *   1. El JEFE INMEDIATO de su ficha, si lo tiene: el supervisor que lleva a seis personas dentro de
+ *      un area de cuarenta, que el organigrama de dos niveles no puede decir.
+ *   2. El responsable de su AREA o SUB-AREA.
+ *   3. Si la persona ES ese responsable, el responsable del AREA MADRE: quien dirige Nomina lo evalua
+ *      quien dirige Gestion Humana. Antes se quedaba sin evaluador (ES_SU_PROPIO_JEFE) aunque la
+ *      respuesta estuviera en el arbol.
+ *
+ * Solo si nada de eso da a alguien distinto de la persona, se reporta.
+ */
+export function jefeDe(
+  persona: { userId: string; areaId: string | null; managerUserId?: string | null },
+  responsablePorArea: Map<string, string>,
+  padrePorArea: Map<string, string | null> = new Map(),
+): { jefe: string } | { motivo: SinEvaluador['motivo'] } {
+  if (persona.managerUserId && persona.managerUserId !== persona.userId) return { jefe: persona.managerUserId };
+  if (!persona.areaId) return { motivo: 'SIN_AREA' };
+
+  const responsable = responsablePorArea.get(persona.areaId);
+  if (!responsable) return { motivo: 'SIN_RESPONSABLE' };
+  if (responsable !== persona.userId) return { jefe: responsable };
+
+  const madre = padrePorArea.get(persona.areaId);
+  const deLaMadre = madre ? responsablePorArea.get(madre) : undefined;
+  if (deLaMadre && deLaMadre !== persona.userId) return { jefe: deLaMadre };
+  return { motivo: 'ES_SU_PROPIO_JEFE' };
+}
+
 export function planificarEvaluaciones(
   personas: PersonaAEvaluar[],
   responsablePorArea: Map<string, string>,
-  opciones: { autoevaluacion: boolean },
+  opciones: { autoevaluacion: boolean; padrePorArea?: Map<string, string | null> },
 ): { evaluaciones: EvaluacionAGenerar[]; sinEvaluador: SinEvaluador[] } {
   const evaluaciones: EvaluacionAGenerar[] = [];
   const sinEvaluador: SinEvaluador[] = [];
@@ -217,33 +410,92 @@ export function planificarEvaluaciones(
       });
     }
 
-    if (!persona.areaId) {
-      sinEvaluador.push({ userId: persona.userId, motivo: 'SIN_AREA' });
-      continue;
-    }
-
-    const jefe = responsablePorArea.get(persona.areaId);
-    if (!jefe) {
-      sinEvaluador.push({ userId: persona.userId, motivo: 'SIN_RESPONSABLE' });
-      continue;
-    }
-
-    if (jefe === persona.userId) {
-      // Quien dirige el area no se califica a si misma como si fuera su jefe: esa evaluacion la
-      // tiene que asignar una persona, y por eso sale en la lista de avisos.
-      sinEvaluador.push({ userId: persona.userId, motivo: 'ES_SU_PROPIO_JEFE' });
+    // Quien dirige el area y no tiene area madre no se califica a si misma como si fuera su jefe:
+    // esa evaluacion la asigna una persona a mano, y por eso sale en la lista de avisos.
+    const resultado = jefeDe(persona, responsablePorArea, opciones.padrePorArea);
+    if ('motivo' in resultado) {
+      sinEvaluador.push({ userId: persona.userId, motivo: resultado.motivo });
       continue;
     }
 
     evaluaciones.push({
       subjectUserId: persona.userId,
-      evaluatorUserId: jefe,
+      evaluatorUserId: resultado.jefe,
       reviewerRole: 'MANAGER',
       cycleFormId: persona.cycleFormId,
     });
   }
 
   return { evaluaciones, sinEvaluador };
+}
+
+// ─────────────────────────  LOS PARES (360°), AUTOMATICOS  ─────────────────────────
+
+export interface PersonaParaPares {
+  userId: string;
+  /** Su area o sub-area: la mas honda en la que esta. */
+  areaId: string | null;
+  jobLevelId: string | null;
+  jobTitleId: string | null;
+  cycleFormId: string;
+}
+
+/**
+ * QUIEN ES PAR DE QUIEN (2026-10-19, regla acordada con el cliente: una sola, sin opciones).
+ *
+ *   Pares = mismo NIVEL de cargo y misma SUB-AREA. Si la persona no tiene sub-area, su AREA.
+ *   Si su cargo no tiene nivel, el mismo CARGO.
+ *
+ * Como `areaId` apunta siempre al nodo mas hondo donde esta la persona, «misma sub-area, y si no
+ * tiene, misma area» es simplemente «el mismo `areaId`». No hizo falta una segunda regla.
+ *
+ * ─── CUANTOS, Y POR QUE ROTANDO ───
+ *
+ * Cada persona recibe hasta `cuantos` pares. Dentro de cada grupo de pares se ordena a la gente y
+ * cada quien evalua a los `cuantos` siguientes, dando la vuelta: asi NADIE califica a mas de
+ * `cuantos` personas. Elegir al azar podria cargar a uno con diez y dejar a otro sin ninguna. Un
+ * grupo de una sola persona no tiene pares, y se cuenta para decirlo.
+ *
+ * Solo entre quienes responden el MISMO modelo: un par califica con el formulario de la persona
+ * evaluada, y mezclar modelos dejaria a alguien respondiendo preguntas de otra linea.
+ */
+export function planificarPares(
+  personas: PersonaParaPares[],
+  cuantos: number,
+): { evaluaciones: EvaluacionAGenerar[]; sinPares: string[] } {
+  if (cuantos <= 0) return { evaluaciones: [], sinPares: [] };
+  const grupos = new Map<string, PersonaParaPares[]>();
+  for (const persona of personas) {
+    if (!persona.areaId) continue;
+    const linea = persona.jobLevelId ? `nivel:${persona.jobLevelId}` : persona.jobTitleId ? `cargo:${persona.jobTitleId}` : null;
+    if (!linea) continue;
+    const clave = `${persona.areaId}|${linea}|${persona.cycleFormId}`;
+    grupos.set(clave, [...(grupos.get(clave) ?? []), persona]);
+  }
+
+  const evaluaciones: EvaluacionAGenerar[] = [];
+  const sinPares: string[] = [];
+  for (const grupo of grupos.values()) {
+    const ordenado = [...grupo].sort((a, b) => a.userId.localeCompare(b.userId));
+    if (ordenado.length < 2) {
+      sinPares.push(...ordenado.map((persona) => persona.userId));
+      continue;
+    }
+    const n = Math.min(cuantos, ordenado.length - 1);
+    ordenado.forEach((evaluado, indice) => {
+      for (let paso = 1; paso <= n; paso += 1) {
+        const evaluador = ordenado[(indice + paso) % ordenado.length];
+        if (!evaluador) continue;
+        evaluaciones.push({
+          subjectUserId: evaluado.userId,
+          evaluatorUserId: evaluador.userId,
+          reviewerRole: 'PEER',
+          cycleFormId: evaluado.cycleFormId,
+        });
+      }
+    });
+  }
+  return { evaluaciones, sinPares };
 }
 
 /** Una evaluacion vista desde la brecha: de quien es, quien la puso y que nota saco. */
@@ -292,8 +544,9 @@ export function brechaDeAutoevaluacion(evaluaciones: EvaluacionComparable[]): Br
     if (Number.isNaN(nota)) continue;
 
     const actual = porPersona.get(evaluacion.subjectUserId) ?? { nombre: evaluacion.subjectName, auto: null, jefe: null };
+    // Solo el JEFE: con pares y clientes en la misma campaña, «todo lo que no es SELF» ya no es el jefe.
     if (evaluacion.reviewerRole === 'SELF') actual.auto = nota;
-    else actual.jefe = nota;
+    else if (evaluacion.reviewerRole === 'MANAGER') actual.jefe = nota;
     porPersona.set(evaluacion.subjectUserId, actual);
   }
 

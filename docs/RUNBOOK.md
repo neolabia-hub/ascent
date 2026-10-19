@@ -3,6 +3,32 @@
 Solo se ANEXA o se corrige; no se reescribe entre sesiones. Lo aprendido rompiendo algo va aqui.
 El diario de sesiones (que se hizo cada dia, que quedo abierto) vive en `docs/HANDOFF.md`.
 
+## Un indice con nombre de mas de 63 caracteres: Postgres lo recorta y Prisma lo quiere renombrar (2026-10-15)
+
+Al escribir a mano la migracion de desempeño, el indice unico nuevo se llamo
+`performance_reviews_cycle_id_subject_user_id_evaluator_user_id_reviewer_role_key`. Postgres corta
+los identificadores a 63 caracteres **sin avisar**, y Prisma deriva OTRO nombre recortado
+(`..._evaluator_user_key`). La migracion aplica bien, pero la siguiente generada intentaria
+renombrarlo. Se vio con:
+
+```
+npx prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma `
+  --shadow-database-url "postgresql://neopulse:neopulse_dev@localhost:5433/neopulse_shadow" --script
+```
+
+**Regla:** tras escribir una migracion a mano, correr ese diff y que no salga NADA propio. (Hoy salen
+seis lineas ajenas —indices manuales que el schema no declara: `activity_versions_tenant_review_idx`
+y compañia—; son de antes y no se tocan sin decidirlo.)
+
+## Ver desempeño con los ojos: la demostracion alrededor del administrador (2026-10-15)
+
+`node scripts/recorridos/desempeno-demo.mjs` (con `mirar.ps1` arriba) deja la campaña de PRUEBA
+«Demostración de desempeño»: el administrador tiene su autoevaluacion, dos colaboradores que calificar
+como jefe y una evaluacion de jefe ya entregada para leer y firmar en su espacio de aprendiz →
+Desempeño. Crea o reutiliza tres cuentas (documentos 900000101-103) y regenera su clave en cada
+corrida; la imprime al final. Se puede repetir: borra la demostracion anterior. No es una prueba y no
+limpia: para quitarla, eliminar la campaña desde Desempeño → Campañas.
+
 ## El 401 de la consola al volver a una pestaña abierta NO es un fallo (2026-09-21)
 
 **Sintoma**, reportado desde produccion: se deja la aplicacion abierta, se vuelve al rato, se pulsa
@@ -231,10 +257,19 @@ base vacía, la cadena se lee en orden y revienta. Pasó exactamente así el 202
 ```powershell
 # En el PC, antes de subir: un Postgres de usar y tirar
 docker run --rm -d --name pg-prueba -e POSTGRES_PASSWORD=x -p 5499:5432 postgres:16
+docker exec pg-prueba psql -U postgres -c "CREATE ROLE neopulse_app LOGIN PASSWORD 'x';"
 $env:DATABASE_URL = 'postgresql://postgres:x@localhost:5499/postgres'
-pnpm --filter @neo-pulse/api exec prisma migrate deploy   # tiene que llegar al final
-docker rm -f pg-prueba
+$env:DIRECT_DATABASE_URL = 'postgresql://postgres:x@localhost:5499/postgres'
+pnpm --filter @neo-pulse/api exec prisma migrate deploy   # tiene que llegar al final, sobre 5499
+docker stop pg-prueba                                     # --rm lo borra al pararlo
+$env:DATABASE_URL = $null; $env:DIRECT_DATABASE_URL = $null
 ```
+
+**CORREGIDO el 2026-10-19: el fragmento anterior daba un VERDE FALSO.** Solo ponía `DATABASE_URL`, y
+las migraciones van por `directUrl` = `DIRECT_DATABASE_URL`, que Prisma sacaba del `.env`: la prueba
+corría contra la base de DESARROLLO («No pending migrations») y nunca tocaba la vacía. Mirar que la
+salida diga `at "localhost:5499"`. El rol `neopulse_app` hay que crearlo antes porque la migración de
+`user_sessions` le da permisos sin comprobar que exista; en producción existe (lo crea el arranque).
 
 Y toda migración de datos se escribe **idempotente**: `ADD COLUMN IF NOT EXISTS`,
 `CREATE INDEX IF NOT EXISTS`, y las restricciones dentro de un `DO` que consulte `pg_constraint`.

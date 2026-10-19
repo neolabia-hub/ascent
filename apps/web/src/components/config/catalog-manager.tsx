@@ -31,7 +31,7 @@ import { usePaginacion } from '@/components/ui/use-paginacion';
 /** Campo extra propio de un catalogo (ademas de code/name). */
 export interface ExtraField {
   /** `parentId` es el de las SUB-ÁREAS: de qué área cuelga esta (2026-09-17). */
-  key: 'jobTitleTypeId' | 'annualHoursRequired' | 'colorHex' | 'areaId' | 'responsibleUserId' | 'parentId';
+  key: 'jobTitleTypeId' | 'jobLevelId' | 'annualHoursRequired' | 'colorHex' | 'areaId' | 'responsibleUserId' | 'parentId';
   label: string;
   kind: 'select' | 'number' | 'color' | 'user';
   /** Para kind=select: catalogo del que salen las opciones. */
@@ -142,6 +142,7 @@ export function CatalogManager({ catalogKey, singular, feminine = false, extraFi
       name: row.name,
       extra: {
         jobTitleTypeId: row.jobTitleTypeId ?? '',
+        jobLevelId: row.jobLevelId ?? '',
         areaId: row.areaId ?? '',
         responsibleUserId: row.responsibleUserId ?? '',
         annualHoursRequired: row.annualHoursRequired ? String(row.annualHoursRequired) : '',
@@ -307,6 +308,12 @@ export function CatalogManager({ catalogKey, singular, feminine = false, extraFi
     () => extraFields.find((f) => f.kind === 'select' || f.kind === 'number' || f.kind === 'user'),
     [extraFields],
   );
+  /*
+    EL NIVEL DEL CARGO, EN SU PROPIA COLUMNA (2026-10-15). Es lo que decide que modelo de desempeño
+    responde quien ocupa el cargo, y con 200 cargos la unica forma de ver cuales faltan por clasificar
+    es leerlo en la tabla, no abriendolos de uno en uno.
+  */
+  const conNivel = extraColumn?.key !== 'jobLevelId' && extraFields.some((f) => f.key === 'jobLevelId');
 
   if (rows === null) {
     return (
@@ -401,6 +408,7 @@ export function CatalogManager({ catalogKey, singular, feminine = false, extraFi
               <Th>Código</Th>
               <Th>Nombre</Th>
               {extraColumn ? <Th>{extraColumn.label}</Th> : null}
+              {conNivel ? <Th>Nivel</Th> : null}
               <Th>Estado</Th>
               <Th className="w-32 text-right">Acciones</Th>
             </Tr>
@@ -489,6 +497,21 @@ export function CatalogManager({ catalogKey, singular, feminine = false, extraFi
                               </button>
                             ))
                           : (row.annualHoursRequired ?? '—')}
+                  </Td>
+                ) : null}
+                {conNivel ? (
+                  <Td className="text-ink-500">
+                    {row.jobLevel?.name ?? (
+                      // Sin nivel no es un error —cae en el modelo general—, pero es una tarea de un clic.
+                      <button
+                        type="button"
+                        onClick={() => openEdit(row)}
+                        title="Sin nivel, este cargo se evalúa con el modelo general de la campaña"
+                        className="focus-ring rounded px-1 text-xs text-ink-500 underline decoration-dotted underline-offset-4 hover:text-ink-900"
+                      >
+                        Sin nivel
+                      </button>
+                    )}
                   </Td>
                 ) : null}
                 <Td>
