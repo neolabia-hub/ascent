@@ -1,5 +1,6 @@
 'use client';
 
+import { AprobarClientes } from '@/components/modules/desempeno/clientes-internos';
 import { EvaluarDesempeno } from '@/components/modules/desempeno/evaluar-desempeno';
 import { MiDesempeno } from '@/components/modules/desempeno/mi-desempeno';
 
@@ -13,12 +14,14 @@ import { MiDesempeno } from '@/components/modules/desempeno/mi-desempeno';
  * suyo escondido en el Perfil, entre las constancias. Nadie busca su evaluacion de desempeno en el
  * perfil. Y quien hacia las dos cosas tenia que aprender dos rutas para un solo tema.
  *
- * Ahora es UNA pantalla, "Desempeno", que enseña lo que a cada quien le toca:
+ * Ahora es UNA pantalla, "Desempeno", con DOS partes que no se mezclan (2026-10-21):
  *
- *   - Si te evaluaron, LO TUYO arriba: la de tu jefe y la propia, para leer y firmar.
- *   - Si calificas a alguien, tu lista de pendientes debajo, con cuanto llevas.
- *   - Si te toca todo, las dos cosas, en ese orden — lo propio se lee en un minuto; calificar a
- *     veinte lleva media hora, y lo largo no se pone primero.
+ *   - ARRIBA, LO TUYO: «Tu evaluación», un bloque por campaña con quien te evalua, como vas, lo que
+ *     ya puedes leer y firmar, y —si la campaña lo pide— tus clientes internos para proponer.
+ *   - ABAJO, LO QUE HACES POR OTROS: aprobar los clientes internos que propuso tu equipo y
+ *     calificar a quien te toca, con cuanto llevas.
+ *
+ * Lo propio se lee en un minuto; calificar a veinte lleva media hora, y lo largo no se pone primero.
  *
  * ─── Y SIGUE SIN SER UN ITEM PERMANENTE VACIO ───
  *
@@ -32,12 +35,12 @@ export default function DesempenoPage() {
       <div>
         <h1 className="font-display text-[26px] font-semibold text-ink-900 lg:text-[32px]">Desempeño</h1>
         <p className="mt-1 text-sm leading-relaxed text-ink-500">
-          Como va tu trabajo, y el de la gente que calificas. Se responde una vez y no se puede
-          corregir despues.
+          Arriba, tu evaluación. Abajo, lo que te toca hacer por otros. Lo que se entrega no se puede corregir después.
         </p>
       </div>
 
       <MiDesempeno />
+      <AprobarClientes />
       <EvaluarDesempeno />
     </div>
   );

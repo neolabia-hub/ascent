@@ -5,6 +5,8 @@ import {
   gruposParaPerspectiva,
   jefeDe,
   notaFinal,
+  perspectivasVisibles,
+  planificarColaboradores,
   planificarPares,
   problemasDeReparto,
   repartirFormularios,
@@ -239,6 +241,48 @@ describe('planificarPares', () => {
 
   it('con 0 no genera nada', () => {
     expect(planificarPares([persona('a', 'x', 'n'), persona('b', 'x', 'n')], 0).evaluaciones).toHaveLength(0);
+  });
+});
+
+describe('planificarColaboradores', () => {
+  const gente = [
+    { userId: 'jefa', jefe: 'gerente', cycleFormId: 'f-coord' },
+    { userId: 'a', jefe: 'jefa', cycleFormId: 'f-aux' },
+    { userId: 'b', jefe: 'jefa', cycleFormId: 'f-aux' },
+    { userId: 'c', jefe: 'jefa', cycleFormId: 'f-aux' },
+    { userId: 'gerente', jefe: null, cycleFormId: 'f-ger' },
+  ];
+
+  it('quienes la tienen como jefe la califican, con el modelo de ELLA', () => {
+    const evaluaciones = planificarColaboradores(gente, 100);
+    const deLaJefa = evaluaciones.filter((fila) => fila.subjectUserId === 'jefa');
+    expect(deLaJefa.map((fila) => fila.evaluatorUserId).sort()).toEqual(['a', 'b', 'c']);
+    expect(deLaJefa.every((fila) => fila.reviewerRole === 'DIRECT_REPORT' && fila.cycleFormId === 'f-coord')).toBe(true);
+    // Y la jefa califica a su gerente.
+    expect(evaluaciones.some((fila) => fila.subjectUserId === 'gerente' && fila.evaluatorUserId === 'jefa')).toBe(true);
+  });
+
+  it('con tope, solo hasta N y siempre los mismos', () => {
+    const una = planificarColaboradores(gente, 2).filter((fila) => fila.subjectUserId === 'jefa');
+    const otra = planificarColaboradores(gente, 2).filter((fila) => fila.subjectUserId === 'jefa');
+    expect(una).toHaveLength(2);
+    expect(una).toEqual(otra);
+  });
+
+  it('con 0 no genera nada, y quien no tiene modelo no recibe colaboradores', () => {
+    expect(planificarColaboradores(gente, 0)).toHaveLength(0);
+    const sinModelo = planificarColaboradores([{ userId: 'x', jefe: null, cycleFormId: null }, { userId: 'y', jefe: 'x', cycleFormId: 'f' }], 100);
+    expect(sinModelo).toHaveLength(0);
+  });
+});
+
+describe('perspectivasVisibles', () => {
+  it('jefe y autoevaluacion siempre; las anonimas solo con el minimo', () => {
+    const visibles = perspectivasVisibles({ MANAGER: 1, SELF: 1, PEER: 3, DIRECT_REPORT: 1, CLIENT: 2 }, 3);
+    expect([...visibles].sort()).toEqual(['MANAGER', 'PEER', 'SELF']);
+  });
+  it('con minimo 1 se ve todo lo que haya', () => {
+    expect(perspectivasVisibles({ DIRECT_REPORT: 1 }, 1).has('DIRECT_REPORT')).toBe(true);
   });
 });
 

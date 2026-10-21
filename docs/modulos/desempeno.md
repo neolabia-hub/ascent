@@ -810,8 +810,180 @@ los informes. Vacío = el del área, que es lo que verá casi toda la empresa.
   simplemente «el mismo `areaId`». Se reparten rotando (`planificarPares`): cada persona recibe hasta N
   y nadie califica a más de N. No se generan sobre un modelo sin ningún grupo con «Par» en
   Visibilidad, y la revisión previa lo dice. En las campañas de prueba no se generan (se asigna a mano).
-- **Colaboradores y clientes internos** automáticos: siguen asignándose a mano; falta decidir de dónde
-  salen (los colaboradores, de quién tiene a la persona como jefe; los clientes, no hay dato).
-- **Carga por Excel** del jefe inmediato (el nivel ya se clasifica en lote desde Modelos).
+- **Colaboradores y clientes internos: HECHO el 2026-10-20**, ver la sección 11.
+- **Carga por Excel** del jefe inmediato: HECHO (columna `documento_jefe`, solo para quien lo necesite).
 - **9-box** (desempeño × potencial) y **calibración** entre jefes: siguen fuera, como se decidió en la
   sección 2.
+
+## 11. El 360° completo, con opciones (2026-10-20)
+
+Pedido del usuario: *«no depender de decisiones, porque los clientes pueden tener varias opciones de
+cómo lo usan: déjalo que se pueda usar con opciones»*. Cada campaña elige quién evalúa; nada queda
+fijo en el código salvo las reglas que no tienen alternativa razonable (de dónde sale el jefe, quién
+es par).
+
+### 11.1 Los grados, como los usa el mercado
+
+| Alcance | Quién califica a la persona | Cómo se enciende en la campaña |
+|---|---|---|
+| **90°** | Su jefe | Siempre (no se puede apagar) |
+| **180°** | Jefe + pares | «Pares · 180°»: de 1 a 5 por persona |
+| **270°** | Jefe + pares + colaboradores (la gente a su cargo) | «Colaboradores · 270°»: hasta 1..10, o todos |
+| **360°** | Lo anterior + clientes internos | «Clientes internos · 360°»: a mano o por nominación |
+
+La **autoevaluación** se suma aparte en cualquiera de ellos. Algunas empresas llaman «180°» a jefe +
+autoevaluación; la pantalla muestra el alcance con la tabla de arriba y añade «+ autoevaluación».
+
+### 11.2 Dos piezas distintas: el MODELO dice qué responde cada uno, la CAMPAÑA dice quién evalúa
+
+- **Visibilidad del grupo** (en el modelo): qué grupos responde cada perspectiva. Marcar «Par» en un
+  grupo **no genera pares**: solo dice que, si hay pares, ese grupo es para ellos.
+- **Quién evalúa** (en la campaña): qué evaluaciones se generan. Pedir pares en la campaña sobre un
+  modelo sin ningún grupo con «Par» no genera nada, y la revisión previa lo avisa.
+
+Se necesitan las dos. Por eso un mismo modelo sirve para una campaña 90° y para otra 360°.
+
+### 11.3 La nota final: pesos que se reparten entre los que respondieron
+
+Cada perspectiva lleva un peso; **no tienen que sumar 100**. Se promedia dentro de cada perspectiva
+(tres pares son una voz) y se pondera solo entre las que de verdad tienen respuestas entregadas. La
+pantalla muestra el porcentaje real que resulta. Ejemplo: jefe 50, autoevaluación 20, colaboradores
+15, clientes 15. A quien no tiene gente a cargo le falta la de colaboradores: sus 15 se reparten y
+queda jefe 59 %, autoevaluación 24 %, clientes 18 %.
+
+### 11.4 Colaboradores (270°)
+
+Salen de la MISMA regla que decide quién califica a quién (`jefeDe`): si A es el jefe de B, B califica
+a A. Sin dato nuevo. `direct_report_count`: 0 ninguno, 1..10 hasta ese número (orden estable por id,
+repetir la cuenta da los mismos), 100 todos. El colaborador responde **el modelo de su jefe**, solo
+los grupos con «Colaborador» en Visibilidad (`planificarColaboradores`).
+
+### 11.5 Clientes internos (360°): tres opciones
+
+`client_mode`:
+
+- `NONE`: no hay.
+- `MANUAL`: quien administra los asigna con «Asignar a mano», perspectiva Cliente interno.
+- `NOMINATION`: **la persona propone y su jefe aprueba**, como hacen las herramientas de 360°. El
+  sistema no sabe a quién atiende cada persona; nadie lo sabe mejor que ella, y el jefe filtra a quien
+  no conoce su trabajo. La campaña fija mínimo y máximo (`client_min`, `client_max`).
+
+Lo propuesto es una evaluación en estado **`PROPOSED`**: no le aparece al evaluador, no se le avisa, no
+se recuerda y no cuenta en ninguna cifra (lista, consolidado, comparación, recordatorios) hasta que el
+jefe la aprueba (pasa a `PENDING` y se avisa al evaluador). Rechazar la borra y la persona puede
+proponer a otra. Rutas por identidad, sin permiso propio: `GET nominaciones/mias`,
+`GET nominaciones/personas` (solo nombre, cargo y área; solo si tienes una campaña que te pide
+proponer), `POST ciclos/:id/nominar`, `DELETE nominaciones/:id`, `GET nominaciones/por-aprobar`,
+`POST nominaciones/:id/aprobar|rechazar` (el jefe de la persona en esa campaña, o `performance:manage`).
+En la web: dos bloques en «Desempeño» que solo aparecen si hay algo, y el aviso
+`PERFORMANCE_NOMINATION_PENDING` lleva ahí.
+
+### 11.6 El anonimato con mínimo
+
+Con una sola respuesta de un colaborador, «colaborador: 40» dice quién fue aunque diga anónimo.
+`anonymity_min` (de serie 3 en campañas nuevas; 1 en las de antes, que se comportan igual que
+siempre): por debajo de ese número de respuestas entregadas, la persona **no ve esa perspectiva por
+separado** ni en «Lo tuyo» ni en su perfil (`perspectivasVisibles`). **Su nota final la incluye
+igual**: ocultar no es descontar. Jefe y autoevaluación se ven siempre; quien administra ve todo.
+
+### 11.7 Informe 360° en el perfil
+
+«Puntos ciegos» (la persona se puso 15 puntos o más que el promedio de las demás perspectivas) y
+«Fortalezas ocultas» (al revés), por competencia, en el perfil de competencias.
+
+### 11.8 Un fallo de fondo que destapó la prueba
+
+`performance_reviews.score` era `DECIMAL(4,2)`: máximo 99,99. Con grados, «Excelente» en todo da 100
+y **la entrega fallaba con error 500**. Ninguna prueba sacaba 100. Migración
+`20261020130000_desempeno_nota_cien` lo amplía a `(5,2)` sin reescribir nada.
+
+### 11.9 Migraciones y pruebas
+
+- `20261020120000_desempeno_360`: `PROPOSED`, `direct_report_count`, `client_mode`, `client_min`,
+  `client_max`, `anonymity_min`, con CHECK de rangos. Todo con valores por defecto que dejan las
+  campañas existentes exactamente como estaban (ninguno, anonimato 1). Sin UPDATE/INSERT/DELETE.
+- `20261020130000_desempeno_nota_cien`: la nota 100.
+- Unitarias: `planificarColaboradores`, `perspectivasVisibles` en `performance-competencias.spec.ts`.
+- Recorrido: `node scripts/recorridos/desempeno-360.mjs` — opciones guardadas, rango mal rechazado,
+  colaboradores en la revisión previa, proponer, pasar del máximo (409), lo propuesto invisible y sin
+  contar, aprobar y rechazar, la propia persona no se aprueba (403), entrega con nota 100, anonimato
+  con mínimo 2 que oculta una y muestra dos, nota final que incluye lo oculto, perfil.
+
+## 12. Que no se confunda quien lo usa: «Tu evaluación», áreas, filtros y años (2026-10-21)
+
+Al recorrer la prueba 360° de punta a punta, el cliente pidió que nadie se confunda: el colaborador veía
+tres bloques que decían lo mismo, y quien administra no podía mirar un área ni filtrar la evidencia.
+
+### 12.1 «Tu evaluación»: un solo bloque por campaña
+
+«Quién te evalúa», «Lo tuyo» y «Tus clientes internos» se unieron. En Desempeño (aprendiz), arriba va
+LO TUYO y abajo LO QUE HACES POR OTROS:
+
+- **Tu evaluación** (`mi-desempeno.tsx`): nota final arriba; una fila por quien evalúa. El jefe con
+  nombre («Aún no te evalúa», o la nota para leer y firmar). La autoevaluación («Pendiente: la respondes
+  abajo»). Pares, colaboradores y clientes, **anónimos y solo contados** («1 de 2 respondieron»); las que
+  pasan el mínimo salen como «Par 1», «Par 2». Si la campaña pide nominación, los clientes se proponen
+  **en esa misma fila** (`ProponerClientesDe`). Dentro y no como bloque suelto: es parte de la propia
+  evaluación y así no se confunde con «por aprobar», que es del jefe. Para que no se pase por alto, si
+  faltan por proponer la cabecera lo dice en naranja y la fila se resalta.
+- Abajo: **Clientes internos por aprobar** (tarea de jefe) y **Lo que te toca calificar**.
+- Endpoint nuevo `GET /desempeno/quien-me-evalua` (permiso `performance:read_own`): por campaña
+  abierta, los jefes con nombre y si entregaron, la autoevaluación, y de PEER, DIRECT_REPORT y CLIENT
+  solo `asignadas` y `respondidas`. Nunca nombres de anónimos. Lo `PROPOSED` no cuenta.
+- Arreglo: la lista del buscador de clientes se cortaba (la tarjeta tenía `overflow-hidden`).
+
+### 12.2 Lo que te toca calificar, por relación
+
+La lista se agrupa por el papel en que se califica: Tu autoevaluación, Tu equipo, Tus compañeros
+(pares), Tu jefe, Personas a las que atiendes. Con más de 8 en «Tu equipo» repartidos en varias
+sub-áreas, se parte por sub-área. Siempre con título, aunque haya un solo grupo: dice en qué papel
+calificas. Las pendientes primero; las entregadas en su pestaña; buscador con más de 8.
+
+### 12.3 Resultados por área o sub-área
+
+`GET /desempeno/ciclos/:id/consolidado?area=<id>` (y el Excel) recorta por el área de la persona
+EVALUADA; un área incluye sus sub-áreas. El recorte es en el servidor: cifras, Resumen, Competencias,
+Personas, Seguimiento y la comparación con la campaña anterior (de esa misma área) salen del mismo
+recorte. El consolidado devuelve `areas` (las de la gente de la campaña entera, con cuántas personas)
+para el selector. Un `area` que no es un id se ignora.
+
+### 12.4 Filtros en «Evaluación por evaluación»
+
+Botón «Filtros» (como en Modelos y Campañas): estado (pendientes, entregadas, entregadas sin firmar,
+firmadas), quién califica (solo las perspectivas presentes) y nota (por debajo de 60, de 60 a 79, 80
+o más). Etiquetas para quitarlos y «se ven X de Y».
+
+### 12.5 Modelos por año
+
+El modelo se reutiliza entre años; el año es de la campaña. Campañas ya filtraba por año. Modelos
+ahora filtra por **año en que se creó o se usó** (`listForms` trae `cycleForms.cycle.startsAt`), y en
+la vista Lista la columna Campañas dice los años de uso.
+
+### 12.6 Sugerir el nivel por el nombre del cargo
+
+Antes solo encajaba si una palabra empezaba por la otra: «Jefe» no encajaba con «Jefaturas». Ahora
+encajan también si comparten las 5 primeras letras («Directora»/«Directivos», «Gerente»/«Gerencial»)
+o son de una familia conocida aunque sea corta (`jef`, `lider`, `supervis`, `coordin`, `geren`,
+`direct`, `auxiliar`, `asistent`, `operari`, `operativ`, `analist`, `tecnic`...). Con menos de 5 en común
+y sin familia no se sugiere («Profesional» y «Programador» comparten 3). Sigue siendo propuesta: dice
+por qué palabra, nunca toca un cargo con nivel y lo que no reconoce queda sin marcar.
+
+### 12.7 El mínimo de anonimato, para qué sirve
+
+Protege el anonimato en grupos pequeños: con un solo colaborador que respondió, el jefe sabría quién
+fue. Por debajo del mínimo la perspectiva no se ve aparte pero cuenta en la nota final. Por defecto 3
+en campañas nuevas; la empresa lo baja a 1 si prefiere ver todo.
+
+### 12.8 Plan anual: la cabecera aprobada es de quien aprueba
+
+Fuera de desempeño, en la misma sesión: `PATCH /plans/:id` sobre un plan ya aprobado (meta, objetivo,
+alcance) exige además `plans:approve` (403 `PLAN_HEADER_NEEDS_APPROVER`). El analista (`plans:manage`)
+la edita solo en borrador; la pantalla esconde «Editar» cuando no puede.
+
+### 12.9 Pruebas
+
+- Recorrido `desempeno-360.mjs`: además, `quien-me-evalua` (jefe con nombre, clientes 1 de 1 sin
+  nombres, mínimo 2) y el consolidado por área (área ajena da 0; la suya, el total).
+- Datos de prueba en dev: equipo «Operaciones (demostración)» (jefe 900000101; colaboradores
+  900000102 a 900000104; cliente DEMO001), modelos «Modelo 360 - Jefatura» y «Modelo 360 - Operativo»,
+  campaña «Evaluación 360 de prueba».

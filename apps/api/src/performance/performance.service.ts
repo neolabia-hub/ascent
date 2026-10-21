@@ -8,6 +8,7 @@ import {
   cycleSchema,
   formSchema,
   importarBibliotecaSchema,
+  nominacionSchema,
   reviewSubmitSchema,
 } from '@neo-pulse/shared';
 import { Prisma } from '@prisma/client';
@@ -26,6 +27,9 @@ import {
   notaFinal,
   planificarEvaluaciones,
   planificarPares,
+  planificarColaboradores,
+  perspectivasVisibles,
+  jefeDe,
   problemasDeReparto,
   repartirFormularios,
   brechaDeAutoevaluacion,
@@ -173,6 +177,8 @@ export class PerformanceService {
           },
         },
         _count: { select: { cycleForms: true, derivados: true } },
+        // En que campañas se uso, con su fecha: para filtrar los modelos por año (2026-10-21).
+        cycleForms: { select: { cycle: { select: { startsAt: true } } } },
       },
     });
   }
@@ -491,7 +497,8 @@ export class PerformanceService {
     if (cycles.length === 0) return [];
 
     const reviews = await this.prisma.scoped.performanceReview.findMany({
-      where: { cycleId: { in: cycles.map((cycle) => cycle.id) } },
+      // Las propuestas sin aprobar todavia no son evaluaciones: no cuentan en nada.
+      where: { cycleId: { in: cycles.map((cycle) => cycle.id) }, status: { not: 'PROPOSED' } },
       select: { cycleId: true, status: true, score: true, signedAt: true },
     });
 
@@ -549,6 +556,11 @@ export class PerformanceService {
         isTest: data.isTest,
         managerSeesSelf: data.selfEvaluation && data.managerSeesSelf,
         peerCount: data.peerCount,
+        directReportCount: data.directReportCount,
+        clientMode: data.clientMode,
+        clientMin: data.clientMin,
+        clientMax: data.clientMax,
+        anonymityMin: data.anonymityMin,
         createdBy: user.id,
         // El orden en que se eligieron: es el que veran el consolidado y la pantalla.
         forms: { create: formIds.map((formId, indice) => ({ tenantId, formId, displayOrder: indice })) },
@@ -616,6 +628,7 @@ export class PerformanceService {
       sinEvaluador: plan.sinEvaluador.map((fila) => ({ ...fila, nombre: nombres.get(fila.userId) ?? null })),
       sinFormulario: plan.sinFormulario.map((fila) => ({ ...fila, nombre: nombres.get(fila.userId) ?? null })),
       pares: plan.pares,
+      colaboradores: plan.colaboradores,
     };
   }
 
@@ -920,6 +933,38 @@ export class PerformanceService {
         : { evaluaciones: [], sinPares: [] };
     evaluaciones.push(...pares.evaluaciones);
 
+    /*
+      LOS COLABORADORES (270°, 2026-10-20), si la campaña los pide: quienes tienen a cada persona como
+      jefe la califican a ella. El jefe de cada quien sale de la MISMA regla que decide quien califica
+      a quien, asi que no hay una segunda fuente de verdad. Solo con modelos que tengan algun grupo con
+      «Colaborador» en Visibilidad.
+    */
+    const conGruposDeColaborador = new Set(
+      congelados
+        .filter((congelado) => congelado.formSnapshot.groups.some((grupo) => grupo.perspectives.includes('DIRECT_REPORT') && grupo.items.length > 0))
+        .map((congelado) => congelado.cycleFormId),
+    );
+    const colaboradores =
+      cycle.directReportCount > 0
+        ? planificarColaboradores(
+            personas.map((persona) => {
+              const resultado = jefeDe(
+                { userId: persona.id, areaId: persona.areaId, managerUserId: persona.managerUserId },
+                responsablePorArea,
+                padrePorArea,
+              );
+              const cycleFormId = asignaciones.get(persona.id) ?? null;
+              return {
+                userId: persona.id,
+                jefe: 'jefe' in resultado ? resultado.jefe : null,
+                cycleFormId: cycleFormId && conGruposDeColaborador.has(cycleFormId) ? cycleFormId : null,
+              };
+            }),
+            cycle.directReportCount,
+          )
+        : [];
+    evaluaciones.push(...colaboradores);
+
     return {
       cycle,
       congelados,
@@ -927,6 +972,11 @@ export class PerformanceService {
       sinEvaluador,
       sinFormulario,
       asignaciones,
+      colaboradores: {
+        evaluaciones: colaboradores.length,
+        modelosSinGrupoDeColaborador:
+          cycle.directReportCount > 0 ? congelados.filter((congelado) => !conGruposDeColaborador.has(congelado.cycleFormId)).map((congelado) => congelado.nombre) : [],
+      },
       pares: {
         evaluaciones: pares.evaluaciones.length,
         sinPares: pares.sinPares.length,
@@ -1034,7 +1084,7 @@ export class PerformanceService {
     if (cycle.status !== 'OPEN') throw new ConflictException({ code: 'CYCLE_NOT_OPEN' });
 
     const pendientes = await this.prisma.scoped.performanceReview.findMany({
-      where: { cycleId, status: { not: 'SUBMITTED' } },
+      where: { cycleId, status: { in: ['PENDING', 'IN_PROGRESS'] } },
       select: { evaluatorUserId: true },
     });
     const cuantas = new Map<string, number>();
@@ -1168,7 +1218,7 @@ export class PerformanceService {
         ...(soloLoVisible ? { OR: [{ cycle: { visibleToEmployee: true } }, { reviewerRole: 'SELF' as const }] } : {}),
       },
       include: {
-        cycle: { select: { id: true, name: true, startsAt: true, isTest: true, perspectiveWeights: true } },
+        cycle: { select: { id: true, name: true, startsAt: true, isTest: true, perspectiveWeights: true, anonymityMin: true } },
         cycleForm: { select: { formSnapshot: true } },
         answers: { select: { competencyId: true, competencyName: true, value: true, scorePct: true, gradeLabel: true } },
       },
@@ -1226,6 +1276,11 @@ export class PerformanceService {
           }
         }
       }
+      // Lo que la propia persona puede ver de cada perspectiva anonima (minimo de respuestas).
+      const cuenta: Partial<Record<Perspectiva, number>> = {};
+      for (const review of suyas) cuenta[review.reviewerRole as Perspectiva] = (cuenta[review.reviewerRole as Perspectiva] ?? 0) + 1;
+      const visibles = soloLoVisible ? perspectivasVisibles(cuenta, campana.anonymityMin) : null;
+
       for (const [competencyId, porPerspectiva] of notas) {
         const fila = competencias.get(competencyId);
         if (!fila) continue;
@@ -1240,7 +1295,9 @@ export class PerformanceService {
               (Object.values(porPerspectiva).flat().reduce((a, b) => a + b, 0) / Object.values(porPerspectiva).flat().length) * 10,
             ) / 10,
           porPerspectiva: Object.fromEntries(
-            Object.entries(porPerspectiva).map(([rol, valores]) => [
+            Object.entries(porPerspectiva)
+              .filter(([rol]) => !visibles || visibles.has(rol as Perspectiva))
+              .map(([rol, valores]) => [
               rol,
               Math.round((valores.reduce((a, b) => a + b, 0) / valores.length) * 10) / 10,
             ]),
@@ -1262,6 +1319,247 @@ export class PerformanceService {
       })),
       competencias: [...competencias.values()],
     };
+  }
+
+  // ─────────────────────  CLIENTES INTERNOS POR NOMINACION (360°, 2026-10-20)  ─────────────────────
+  //
+  // El sistema no sabe a quien atiende cada persona: no hay dato que lo diga. Lo resuelve como las
+  // herramientas de 360°: LA PERSONA PROPONE a quienes atiende (entre un minimo y un maximo que pone
+  // la campaña) y SU JEFE APRUEBA. Lo propuesto es una evaluacion en estado PROPOSED: no la ve el
+  // evaluador, no se avisa y no cuenta en nada hasta que el jefe la aprueba.
+
+  /** Mis propuestas, en cada campaña abierta que pide nominacion y en la que me evaluan. */
+  async misNominaciones(user: AuthUser) {
+    const ciclos = await this.prisma.scoped.performanceCycle.findMany({
+      where: { status: 'OPEN', clientMode: 'NOMINATION' },
+      select: { id: true, name: true, endsAt: true, clientMin: true, clientMax: true, isTest: true },
+    });
+    const resultado = [];
+    for (const ciclo of ciclos) {
+      const propia = await this.prisma.scoped.performanceReview.findFirst({
+        where: { cycleId: ciclo.id, subjectUserId: user.id, reviewerRole: { in: ['SELF', 'MANAGER'] } },
+        select: { id: true },
+      });
+      if (!propia) continue;
+      const clientes = await this.prisma.scoped.performanceReview.findMany({
+        where: { cycleId: ciclo.id, subjectUserId: user.id, reviewerRole: 'CLIENT' },
+        select: { id: true, status: true, evaluatorUserId: true },
+      });
+      const nombres = await this.nombresDePersonas(clientes.map((fila) => fila.evaluatorUserId));
+      resultado.push({
+        ciclo,
+        propuestas: clientes.map((fila) => ({
+          id: fila.id,
+          evaluatorUserId: fila.evaluatorUserId,
+          nombre: nombres.get(fila.evaluatorUserId) ?? null,
+          aprobada: fila.status !== 'PROPOSED',
+        })),
+      });
+    }
+    return resultado;
+  }
+
+  /**
+   * QUIEN ME EVALUA, en cada campaña abierta (2026-10-21). La persona no sabia quien era su jefe en
+   * la campaña ni cuantos pares, colaboradores o clientes la calificaban, y el minimo de anonimato
+   * parecia que «no salia nada». Aqui se dice: el jefe CON nombre (nunca fue anonimo) y, de las
+   * perspectivas anonimas, solo cuantas hay y cuantas respondieron, nunca quien. Lo propuesto sin
+   * aprobar no cuenta.
+   */
+  async quienMeEvalua(user: AuthUser) {
+    const reviews = await this.prisma.scoped.performanceReview.findMany({
+      where: { subjectUserId: user.id, status: { not: 'PROPOSED' }, cycle: { status: 'OPEN' } },
+      select: {
+        reviewerRole: true,
+        status: true,
+        evaluatorUserId: true,
+        cycle: { select: { id: true, name: true, endsAt: true, anonymityMin: true, clientMode: true } },
+      },
+    });
+    const nombres = await this.nombresDePersonas(
+      reviews.filter((review) => review.reviewerRole === 'MANAGER').map((review) => review.evaluatorUserId),
+    );
+    const porCiclo = new Map<string, typeof reviews>();
+    for (const review of reviews) porCiclo.set(review.cycle.id, [...(porCiclo.get(review.cycle.id) ?? []), review]);
+
+    const ANONIMAS: Perspectiva[] = ['PEER', 'DIRECT_REPORT', 'CLIENT'];
+    return [...porCiclo.values()].flatMap((suyas) => {
+      const ciclo = suyas[0]?.cycle;
+      if (!ciclo) return [];
+      const propia = suyas.find((review) => review.reviewerRole === 'SELF');
+      return [{
+        ciclo,
+        jefes: suyas
+          .filter((review) => review.reviewerRole === 'MANAGER')
+          .map((review) => ({ nombre: nombres.get(review.evaluatorUserId) ?? null, entregada: review.status === 'SUBMITTED' })),
+        autoevaluacion: propia ? { entregada: propia.status === 'SUBMITTED' } : null,
+        anonimas: ANONIMAS.flatMap((rol) => {
+          const deEste = suyas.filter((review) => review.reviewerRole === rol);
+          // Clientes por nominacion: aunque aun no haya ninguno aprobado, se dice que faltan.
+          if (deEste.length === 0 && !(rol === 'CLIENT' && ciclo.clientMode !== 'NONE')) return [];
+          return [{ rol, asignadas: deEste.length, respondidas: deEste.filter((review) => review.status === 'SUBMITTED').length }];
+        }),
+      }];
+    });
+  }
+
+  /** Proponer clientes internos. Se avisa al jefe una vez, con cuantos propuso. */
+  async nominar(cycleId: string, body: unknown, user: AuthUser) {
+    const { evaluatorUserIds } = nominacionSchema.parse(body);
+    const tenantId = this.prisma.currentTenantId;
+    const cycle = await this.prisma.scoped.performanceCycle.findUnique({ where: { id: cycleId } });
+    if (!cycle) throw new NotFoundException({ code: 'CYCLE_NOT_FOUND' });
+    if (cycle.status !== 'OPEN' || cycle.clientMode !== 'NOMINATION') throw new ConflictException({ code: 'NOMINATION_CLOSED' });
+
+    const propia = await this.prisma.scoped.performanceReview.findFirst({
+      where: { cycleId, subjectUserId: user.id, reviewerRole: { in: ['SELF', 'MANAGER'] } },
+      select: { cycleFormId: true },
+    });
+    if (!propia) throw new ForbiddenException({ code: 'NOT_EVALUATED_IN_CYCLE' });
+
+    const nuevos = [...new Set(evaluatorUserIds)].filter((id) => id !== user.id);
+    const yaEstan = await this.prisma.scoped.performanceReview.findMany({
+      where: { cycleId, subjectUserId: user.id, reviewerRole: 'CLIENT' },
+      select: { evaluatorUserId: true },
+    });
+    const yaIds = new Set(yaEstan.map((fila) => fila.evaluatorUserId));
+    const aCrear = nuevos.filter((id) => !yaIds.has(id));
+    if (yaIds.size + aCrear.length > cycle.clientMax) {
+      throw new ConflictException({ code: 'TOO_MANY_CLIENTS', max: cycle.clientMax, message: `Esta campaña admite hasta ${cycle.clientMax} clientes internos.` });
+    }
+    const existen = await this.prisma.scoped.user.count({ where: { id: { in: aCrear }, active: true, deletedAt: null } });
+    if (existen !== aCrear.length) throw new BadRequestException({ code: 'PERSON_NOT_FOUND' });
+
+    if (aCrear.length > 0) {
+      await this.prisma.scoped.performanceReview.createMany({
+        data: aCrear.map((evaluatorUserId) => ({
+          tenantId,
+          cycleId,
+          cycleFormId: propia.cycleFormId,
+          subjectUserId: user.id,
+          evaluatorUserId,
+          reviewerRole: 'CLIENT' as const,
+          status: 'PROPOSED' as const,
+          assignedBy: user.id,
+        })),
+        skipDuplicates: true,
+      });
+      // Se avisa al jefe, que es quien aprueba.
+      const jefe = await this.prisma.scoped.performanceReview.findFirst({
+        where: { cycleId, subjectUserId: user.id, reviewerRole: 'MANAGER' },
+        select: { evaluatorUserId: true },
+      });
+      if (jefe) {
+        const quien = await this.prisma.scoped.user.findUnique({ where: { id: jefe.evaluatorUserId }, select: { id: true, email: true } });
+        if (quien) {
+          await this.notifications.notify(tenantId, {
+            eventType: 'PERFORMANCE_NOMINATION_PENDING',
+            recipientUserId: quien.id,
+            recipientEmail: quien.email,
+            subject: `${cycle.name}: tienes clientes internos por aprobar`,
+            body: 'Una persona de tu equipo propuso quiénes la evalúan como clientes internos. Apruébalos o recházalos en Desempeño.',
+            referenceType: 'performance_cycles',
+            referenceId: cycleId,
+          });
+        }
+      }
+      await this.audit.record({
+        tenantId,
+        userId: user.id,
+        action: 'PERFORMANCE_CLIENTS_NOMINATED',
+        resourceType: 'performance_cycles',
+        resourceId: cycleId,
+        newValues: { propuestos: aCrear.length },
+      });
+    }
+    return this.misNominaciones(user);
+  }
+
+  /**
+   * A quien puedo proponer: las personas activas de la empresa menos yo. Solo nombre, cargo y area
+   * —nada de documento ni correo—, y solo a quien tiene ahora mismo una campaña que le pide proponer.
+   */
+  async personasParaNominar(user: AuthUser) {
+    const pendientes = await this.misNominaciones(user);
+    if (pendientes.length === 0) throw new ForbiddenException({ code: 'NO_NOMINATION_OPEN' });
+    const personas = await this.prisma.scoped.user.findMany({
+      where: { active: true, deletedAt: null, id: { not: user.id } },
+      orderBy: { fullName: 'asc' },
+      select: { id: true, fullName: true, jobTitle: { select: { id: true, name: true } }, area: { select: { id: true, name: true } } },
+    });
+    return personas.map((persona) => ({ ...persona, documentNumber: '' }));
+  }
+
+  /** Retirar una propuesta propia que el jefe todavia no aprobo. */
+  async quitarNominacion(id: string, user: AuthUser) {
+    const review = await this.prisma.scoped.performanceReview.findUnique({ where: { id } });
+    if (!review || review.subjectUserId !== user.id || review.reviewerRole !== 'CLIENT') throw new NotFoundException({ code: 'NOMINATION_NOT_FOUND' });
+    if (review.status !== 'PROPOSED') throw new ConflictException({ code: 'ALREADY_APPROVED' });
+    await this.prisma.scoped.performanceReview.delete({ where: { id } });
+    return { ok: true as const };
+  }
+
+  /** Lo que tengo por aprobar como jefe: las propuestas de mi gente, en campañas abiertas. */
+  async nominacionesPorAprobar(user: AuthUser) {
+    const comoJefe = await this.prisma.scoped.performanceReview.findMany({
+      where: { evaluatorUserId: user.id, reviewerRole: 'MANAGER', cycle: { status: 'OPEN', clientMode: 'NOMINATION' } },
+      select: { cycleId: true, subjectUserId: true },
+    });
+    if (comoJefe.length === 0) return [];
+    const propuestas = await this.prisma.scoped.performanceReview.findMany({
+      where: {
+        reviewerRole: 'CLIENT',
+        status: 'PROPOSED',
+        OR: comoJefe.map((fila) => ({ cycleId: fila.cycleId, subjectUserId: fila.subjectUserId })),
+      },
+      select: { id: true, cycleId: true, subjectUserId: true, evaluatorUserId: true, cycle: { select: { name: true, clientMin: true, clientMax: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+    const nombres = await this.nombresDePersonas(propuestas.flatMap((fila) => [fila.subjectUserId, fila.evaluatorUserId]));
+    return propuestas.map((fila) => ({
+      id: fila.id,
+      cycleId: fila.cycleId,
+      campana: fila.cycle.name,
+      persona: nombres.get(fila.subjectUserId) ?? null,
+      cliente: nombres.get(fila.evaluatorUserId) ?? null,
+    }));
+  }
+
+  /** Aprobar o rechazar una propuesta. Solo el jefe de la persona, o quien administra el desempeño. */
+  async decidirNominacion(id: string, aprobar: boolean, user: AuthUser) {
+    const tenantId = this.prisma.currentTenantId;
+    const review = await this.prisma.scoped.performanceReview.findUnique({ where: { id }, include: { cycle: { select: { name: true } } } });
+    if (!review || review.reviewerRole !== 'CLIENT' || review.status !== 'PROPOSED') throw new NotFoundException({ code: 'NOMINATION_NOT_FOUND' });
+    const esSuJefe = await this.prisma.scoped.performanceReview.count({
+      where: { cycleId: review.cycleId, subjectUserId: review.subjectUserId, reviewerRole: 'MANAGER', evaluatorUserId: user.id },
+    });
+    if (esSuJefe === 0 && !user.hasPermission('performance:manage')) throw new ForbiddenException({ code: 'NOT_YOUR_TEAM' });
+
+    if (!aprobar) {
+      await this.prisma.scoped.performanceReview.delete({ where: { id } });
+    } else {
+      await this.prisma.scoped.performanceReview.update({ where: { id }, data: { status: 'PENDING' } });
+      const evaluador = await this.prisma.scoped.user.findUnique({ where: { id: review.evaluatorUserId }, select: { id: true, email: true } });
+      if (evaluador) {
+        await this.notifications.notify(tenantId, {
+          eventType: 'PERFORMANCE_CYCLE_OPENED',
+          recipientUserId: evaluador.id,
+          recipientEmail: evaluador.email,
+          subject: `${review.cycle.name}: tienes una evaluacion por responder`,
+          body: 'Te pidieron que evalúes a una persona como cliente interno. Tu respuesta es anónima para ella.',
+          referenceType: 'performance_cycles',
+          referenceId: review.cycleId,
+        });
+      }
+    }
+    await this.audit.record({
+      tenantId,
+      userId: user.id,
+      action: aprobar ? 'PERFORMANCE_NOMINATION_APPROVED' : 'PERFORMANCE_NOMINATION_REJECTED',
+      resourceType: 'performance_reviews',
+      resourceId: id,
+    });
+    return { ok: true as const };
   }
 
   /** Personas activas para un selector: nombre, documento, cargo y area. Nada mas. */
@@ -1316,7 +1614,7 @@ export class PerformanceService {
   /** Lo que me toca responder a mi. Es la pantalla de quien califica. */
   async myReviews(user: AuthUser) {
     const reviews = await this.prisma.scoped.performanceReview.findMany({
-      where: { evaluatorUserId: user.id, cycle: { status: 'OPEN' } },
+      where: { evaluatorUserId: user.id, cycle: { status: 'OPEN' }, status: { not: 'PROPOSED' } },
       orderBy: [{ status: 'asc' }, { createdAt: 'asc' }],
       include: {
         cycle: { select: { id: true, name: true, endsAt: true, isTest: true } },
@@ -1340,7 +1638,7 @@ export class PerformanceService {
       orderBy: { submittedAt: 'desc' },
       include: {
         cycle: {
-          select: { id: true, name: true, requiresSignature: true, visibleToEmployee: true, perspectiveWeights: true, isTest: true },
+          select: { id: true, name: true, requiresSignature: true, visibleToEmployee: true, perspectiveWeights: true, isTest: true, anonymityMin: true },
         },
         // De aqui salen las preguntas al leer lo propio: la copia congelada del formulario que le
         // toco a esta persona.
@@ -1361,10 +1659,28 @@ export class PerformanceService {
       finalPorCiclo.set(review.cycleId, notaFinalDe(delCiclo, review.cycle.perspectiveWeights));
     }
 
-    return (await this.conNombres(reviews)).map((review) => ({
-      ...anonimizarParaElEvaluado(review),
-      notaFinal: finalPorCiclo.get(review.cycleId) ?? null,
-    }));
+    /*
+      EL MINIMO DE ANONIMATO (2026-10-20): de pares, colaboradores y clientes la persona solo ve lo
+      que tiene al menos `anonymityMin` respuestas en esa campaña. La nota final ya se calculo con todo:
+      ocultar no es descontar.
+    */
+    const visiblesPorCiclo = new Map<string, Set<Perspectiva>>();
+    for (const review of reviews) {
+      if (visiblesPorCiclo.has(review.cycleId)) continue;
+      const cuenta: Partial<Record<Perspectiva, number>> = {};
+      for (const otra of reviews.filter((fila) => fila.cycleId === review.cycleId)) {
+        const rol = otra.reviewerRole as Perspectiva;
+        cuenta[rol] = (cuenta[rol] ?? 0) + 1;
+      }
+      visiblesPorCiclo.set(review.cycleId, perspectivasVisibles(cuenta, review.cycle.anonymityMin));
+    }
+
+    return (await this.conNombres(reviews))
+      .filter((review) => visiblesPorCiclo.get(review.cycleId)?.has(review.reviewerRole as Perspectiva) ?? true)
+      .map((review) => ({
+        ...anonimizarParaElEvaluado(review),
+        notaFinal: finalPorCiclo.get(review.cycleId) ?? null,
+      }));
   }
 
   /**
@@ -1629,7 +1945,7 @@ export class PerformanceService {
    * - Todo se ordena **de lo mas flojo a lo mas fuerte**, porque la lista se lee para decidir en
    *   que reforzar, y lo que hay que decidir va primero.
    */
-  async cycleSummary(id: string) {
+  async cycleSummary(id: string, areaId?: string) {
     const cycle = await this.prisma.scoped.performanceCycle.findUnique({
       where: { id },
       include: {
@@ -1641,10 +1957,38 @@ export class PerformanceService {
     });
     if (!cycle) throw new NotFoundException({ code: 'CYCLE_NOT_FOUND' });
 
-    const reviews = await this.prisma.scoped.performanceReview.findMany({
-      where: { cycleId: id },
+    const todas = await this.prisma.scoped.performanceReview.findMany({
+      where: { cycleId: id, status: { not: 'PROPOSED' } },
       orderBy: { createdAt: 'asc' },
     });
+
+    /*
+      POR AREA O SUB-AREA (2026-10-21). Una campaña por nivel mezcla a gente de muchas areas —todos
+      los auxiliares de la empresa— y cada gerente quiere ver a la suya. El filtro va AQUI y no en la
+      pantalla: asi el resumen, las competencias, las personas, el seguimiento y la comparacion con la
+      campaña anterior salen del mismo recorte, y no cuatro cuentas que no cuadran. Elegir un area
+      incluye sus sub-areas. Se filtra por el area de la persona EVALUADA.
+    */
+    const sujetos = await this.prisma.scoped.user.findMany({
+      where: { id: { in: [...new Set(todas.map((review) => review.subjectUserId))] } },
+      select: { id: true, area: { select: { id: true, name: true, parent: { select: { id: true, name: true } } } } },
+    });
+    const areasDeLaCampana = new Map<string, { id: string; name: string; parentId: string | null; personas: number }>();
+    for (const sujeto of sujetos) {
+      const { area } = sujeto;
+      if (!area) continue;
+      if (area.parent && !areasDeLaCampana.has(area.parent.id)) {
+        areasDeLaCampana.set(area.parent.id, { id: area.parent.id, name: area.parent.name, parentId: null, personas: 0 });
+      }
+      const fila = areasDeLaCampana.get(area.id) ?? { id: area.id, name: area.name, parentId: area.parent?.id ?? null, personas: 0 };
+      fila.personas += 1;
+      areasDeLaCampana.set(area.id, fila);
+      if (area.parent) areasDeLaCampana.get(area.parent.id)!.personas += 1;
+    }
+    const enElArea = areaId
+      ? new Set(sujetos.filter((sujeto) => sujeto.area?.id === areaId || sujeto.area?.parent?.id === areaId).map((sujeto) => sujeto.id))
+      : null;
+    const reviews = enElArea ? todas.filter((review) => enElArea.has(review.subjectUserId)) : todas;
     const items = await this.conNombres(reviews);
     const entregadas = items.filter((review) => review.status === 'SUBMITTED');
 
@@ -1809,7 +2153,7 @@ export class PerformanceService {
         fecha: una empresa puede hacer dos campañas en un año o saltarse uno, y anclar en el
         calendario mentiria en los dos casos. `null` = es la primera, que es un estado normal.
       */
-      anterior: await this.comparacionConElAnterior(cycle),
+      anterior: await this.comparacionConElAnterior(cycle, areaId),
       /*
         LA BRECHA ENTRE COMO SE VE UNO Y COMO LO VE SU JEFE.
 
@@ -1823,6 +2167,9 @@ export class PerformanceService {
       promedioFinal,
       pesos: (cycle.perspectiveWeights as Partial<Record<Perspectiva, number>> | null) ?? PESOS_DE_ANTES,
       items,
+      /** Las areas y sub-areas de la gente de esta campaña, para el filtro. Siempre de la campaña entera. */
+      areas: [...areasDeLaCampana.values()].sort((a, b) => a.name.localeCompare(b.name, 'es')),
+      areaId: areaId ?? null,
     };
   }
 
@@ -1832,7 +2179,7 @@ export class PerformanceService {
    * `null` cuando no hay ninguno: es la primera campaña, y decir «0» o «sin cambio» seria
    * inventarse una comparacion que no existe.
    */
-  private async comparacionConElAnterior(cycle: { id: string; startsAt: Date }) {
+  private async comparacionConElAnterior(cycle: { id: string; startsAt: Date }, areaId?: string) {
     const anterior = await this.prisma.scoped.performanceCycle.findFirst({
       // Una campaña de PRUEBA no es historia: compararse con ella mentiria.
       where: { status: 'CLOSED', isTest: false, startsAt: { lt: cycle.startsAt } },
@@ -1841,8 +2188,18 @@ export class PerformanceService {
     });
     if (!anterior) return null;
 
+    // Con un area elegida, se compara con lo que esa MISMA area saco antes: compararla con la empresa
+    // entera diria que mejoro o empeoro algo que no se midio.
+    const delArea = areaId
+      ? (
+          await this.prisma.scoped.user.findMany({
+            where: { OR: [{ areaId }, { area: { parentId: areaId } }] },
+            select: { id: true },
+          })
+        ).map((persona) => persona.id)
+      : null;
     const reviews = await this.prisma.scoped.performanceReview.findMany({
-      where: { cycleId: anterior.id },
+      where: { cycleId: anterior.id, status: { not: 'PROPOSED' }, ...(delArea ? { subjectUserId: { in: delArea } } : {}) },
       select: { status: true, score: true, signedAt: true },
     });
     return { id: anterior.id, name: anterior.name, startsAt: anterior.startsAt, ...resumirEvaluaciones(reviews) };
@@ -1856,8 +2213,8 @@ export class PerformanceService {
    * pantalla —no de una consulta paralela—: un informe que no cuadra con lo que se acaba de mirar
    * destruye la confianza en los dos a la vez.
    */
-  async cycleSummaryXlsx(id: string): Promise<{ archivo: Buffer; nombre: string }> {
-    const datos = await this.cycleSummary(id);
+  async cycleSummaryXlsx(id: string, areaId?: string): Promise<{ archivo: Buffer; nombre: string }> {
+    const datos = await this.cycleSummary(id, areaId);
     const tenant = await this.prisma.scoped.tenant.findUnique({
       where: { id: this.prisma.currentTenantId },
       select: { name: true },

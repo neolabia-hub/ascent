@@ -759,7 +759,8 @@ export default function PlanDetallePage() {
             año dejarlo puesto bloquea el año entero. Quien no pueda lo sabra por el mensaje del
             servidor, que dice el motivo real ("ya obligo a gente: reabrelo").
           */}
-          {plan.status !== 'CLOSED' ? (
+          {/* Aprobado, la cabecera (meta, objetivo, alcance) solo la corrige quien aprueba: el servidor lo exige. */}
+          {plan.status !== 'CLOSED' && (isDraft || canApprove) ? (
             <Button variant="ghost" onClick={openEdit}>
               <Pencil size={16} />
               Editar
@@ -840,6 +841,7 @@ export default function PlanDetallePage() {
         title={`Plan ${plan.year}`}
         description="Lo que la empresa se comprometio a hacer este año"
         actions={
+          plan.status === 'CLOSED' || !(isDraft || canApprove) ? undefined : (
           /*
             EDITAR VA ARRIBA, JUNTO A CERRAR, y no en un pie.
 
@@ -869,6 +871,7 @@ export default function PlanDetallePage() {
               <span className="min-w-0 overflow-hidden whitespace-nowrap pr-0.5 text-sm">Editar</span>
             </span>
           </button>
+          )
         }
       >
         <dl className="space-y-5">

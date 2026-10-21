@@ -657,6 +657,8 @@ function Ciclos({ onFoco }: { onFoco: (enFoco: boolean) => void }) {
                     {ciclo.selfEvaluation ? 'Con autoevaluación' : 'Solo el jefe califica'} ·{' '}
                     {ciclo.visibleToEmployee ? 'la persona ve su resultado' : 'el resultado no se le muestra'} · {ciclo.requiresSignature ? 'se firma' : 'sin firma'}
                     {ciclo.peerCount ? ` · ${ciclo.peerCount} pares` : ''}
+                    {ciclo.directReportCount ? ` · ${ciclo.directReportCount === 100 ? 'todos sus' : `hasta ${ciclo.directReportCount}`} colaboradores` : ''}
+                    {ciclo.clientMode === 'NOMINATION' ? ` · clientes propuestos (${ciclo.clientMin}-${ciclo.clientMax})` : ciclo.clientMode === 'MANUAL' ? ' · clientes a mano' : ''}
                     {ciclo.perspectiveWeights ? ` · nota final: ${resumenDePesos(ciclo.perspectiveWeights)}` : ''}
                   </p>
                   <div className="mt-3 border-t border-line pt-3">{acciones(ciclo)}</div>
@@ -822,11 +824,15 @@ function NuevoCiclo({
     requiresSignature: true,
     isTest: false,
     managerSeesSelf: false,
-    /** Pares automaticos (360°): cuantos compañeros califican a cada persona, y cuanto pesan. */
+    /** Quien mas califica (2026-10-20): pares (180°), colaboradores (270°) y clientes internos (360°). */
     peerCount: 0,
-    pesoPares: 20,
-    /** Cuanto pesa el jefe en la nota final; la autoevaluacion, el resto. */
-    pesoJefe: 70,
+    directReportCount: 0,
+    clientMode: 'NONE' as 'NONE' | 'MANUAL' | 'NOMINATION',
+    clientMin: 3,
+    clientMax: 5,
+    anonymityMin: 3,
+    /** Peso de cada perspectiva. No tienen que sumar 100: se reparte entre las que participan. */
+    pesos: { SELF: 30, MANAGER: 70, PEER: 20, DIRECT_REPORT: 15, CLIENT: 15 } as Record<Perspectiva, number>,
   });
   const [guardando, setGuardando] = useState(false);
   const [buscaFormulario, setBuscaFormulario] = useState('');
@@ -869,12 +875,23 @@ function NuevoCiclo({
           ? `Hay ${generales.length} modelos sin cargos ni niveles, y solo puede haber uno general por campaña.`
           : null;
 
+  const pesoTotal =
+    form.pesos.MANAGER +
+    (form.selfEvaluation ? form.pesos.SELF : 0) +
+    (form.peerCount > 0 ? form.pesos.PEER : 0) +
+    (form.directReportCount > 0 ? form.pesos.DIRECT_REPORT : 0) +
+    (form.clientMode !== 'NONE' ? form.pesos.CLIENT : 0);
+
   const guardar = async () => {
     setGuardando(true);
     try {
-      const { pesoJefe, pesoPares, ...resto } = form;
-      const pesos: Record<string, number> = form.selfEvaluation ? { MANAGER: pesoJefe, SELF: 100 - pesoJefe } : { MANAGER: 100 };
-      if (form.peerCount > 0) pesos.PEER = pesoPares;
+      const { pesos: todos, ...resto } = form;
+      // Solo las perspectivas que participan: un peso de algo que no se genera confunde al leerlo despues.
+      const pesos: Partial<Record<Perspectiva, number>> = { MANAGER: todos.MANAGER };
+      if (form.selfEvaluation) pesos.SELF = todos.SELF;
+      if (form.peerCount > 0) pesos.PEER = todos.PEER;
+      if (form.directReportCount > 0) pesos.DIRECT_REPORT = todos.DIRECT_REPORT;
+      if (form.clientMode !== 'NONE') pesos.CLIENT = todos.CLIENT;
       await crearCiclo({
         ...resto,
         perspectiveWeights: pesos,
@@ -906,7 +923,7 @@ function NuevoCiclo({
           </Button>
           <Button
             loading={guardando}
-            disabled={form.name.trim().length < 3 || form.formIds.length === 0 || choque !== null}
+            disabled={form.name.trim().length < 3 || form.formIds.length === 0 || choque !== null || pesoTotal === 0 || form.clientMax < form.clientMin}
             onClick={guardar}
           >
             Crear
@@ -1028,120 +1045,217 @@ function NuevoCiclo({
           </Field>
         </div>
 
+        {/*
+          QUIEN EVALUA, EN UNA SOLA TABLA (2026-10-20). Antes eran casillas y desplegables sueltos y no
+          se entendia que era «180°» ni como se formaba la nota. Ahora una fila por perspectiva: quien la
+          forma, cuantos, su peso y el porcentaje que resulta en la nota final. Arriba, el alcance que va
+          quedando (90°, 180°, 270°, 360°), con la misma escala que la Visibilidad del modelo.
+        */}
+        {(() => {
+          const filas: { clave: Perspectiva; activa: boolean }[] = [
+            { clave: 'SELF', activa: form.selfEvaluation },
+            { clave: 'MANAGER', activa: true },
+            { clave: 'PEER', activa: form.peerCount > 0 },
+            { clave: 'DIRECT_REPORT', activa: form.directReportCount > 0 },
+            { clave: 'CLIENT', activa: form.clientMode !== 'NONE' },
+          ];
+          const total = filas.filter((fila) => fila.activa).reduce((suma, fila) => suma + (form.pesos[fila.clave] ?? 0), 0);
+          const alcance = form.clientMode !== 'NONE' ? '360°' : form.directReportCount > 0 ? '270°' : form.peerCount > 0 ? '180°' : '90°';
+          const pct = (clave: Perspectiva) => (total > 0 ? Math.round(((form.pesos[clave] ?? 0) / total) * 100) : 0);
+          const peso = (clave: Perspectiva, activa: boolean) =>
+            activa ? (
+              <span className="flex items-center justify-end gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  aria-label={`Peso de ${PERSPECTIVAS[clave].label}`}
+                  value={form.pesos[clave] ?? 0}
+                  onChange={(evento) => setForm({ ...form, pesos: { ...form.pesos, [clave]: Math.max(0, Math.min(100, Number(evento.target.value) || 0)) } })}
+                  className="focus-ring h-8 w-16 rounded-lg border border-line bg-surface px-2 text-right text-sm tabular-nums"
+                />
+                <span className="w-10 text-right text-sm font-semibold tabular-nums" style={{ color: 'var(--brand-primary)' }}>
+                  {pct(clave)} %
+                </span>
+              </span>
+            ) : (
+              <span className="block text-right text-xs text-ink-300">no participa</span>
+            );
+          return (
+            <div className="rounded-xl border border-line">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper px-4 py-3">
+                <p className="flex items-center gap-1.5 text-sm font-semibold text-ink-900">
+                  Quién evalúa y cuánto pesa en la nota final
+                  <Ayuda sobre="quién evalúa">
+                    <strong>90°</strong>: el jefe. <strong>180°</strong>: más sus pares. <strong>270°</strong>: más la gente a su cargo.{' '}
+                    <strong>360°</strong>: más sus clientes internos. La autoevaluación se suma aparte. El peso se reparte entre quienes
+                    de verdad respondieron: si a alguien le falta una perspectiva, su parte se reparte entre las demás. Cada perspectiva solo
+                    califica los grupos del modelo que la tengan marcada en Visibilidad.
+                  </Ayuda>
+                </p>
+                <span className="rounded-full px-3 py-1 text-xs font-bold" style={{ backgroundColor: 'var(--brand-primary)', color: '#ffffff' }}>
+                  Alcance {alcance}
+                  {form.selfEvaluation ? ' + autoevaluación' : ''}
+                </span>
+              </div>
+              <div className="divide-y divide-line">
+                {/* Autoevaluacion */}
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
+                  <label className="flex cursor-pointer items-start gap-3">
+                    <input
+                      type="checkbox"
+                      checked={form.selfEvaluation}
+                      onChange={(evento) => setForm({ ...form, selfEvaluation: evento.target.checked })}
+                      className="mt-0.5 h-4 w-4 rounded border-line-strong accent-[var(--brand-primary)]"
+                    />
+                    <span>
+                      <span className="block text-sm font-medium text-ink-900">Autoevaluación</span>
+                      <span className="block text-xs text-ink-500">La propia persona se califica.</span>
+                    </span>
+                  </label>
+                  {peso('SELF', form.selfEvaluation)}
+                </div>
+                {/* Jefe */}
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
+                  <span>
+                    <span className="block text-sm font-medium text-ink-900">Jefe inmediato · 90°</span>
+                    <span className="block text-xs text-ink-500">Siempre. El responsable de su sub-área, o su jefe inmediato si se puso en su ficha.</span>
+                  </span>
+                  {peso('MANAGER', true)}
+                </div>
+                {/* Pares */}
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
+                  <span className="flex flex-wrap items-center gap-3">
+                    <span>
+                      <span className="block text-sm font-medium text-ink-900">Pares · 180°</span>
+                      <span className="block text-xs text-ink-500">Compañeros de su mismo nivel y su misma sub-área (o área). Los elige el sistema.</span>
+                    </span>
+                    <Select aria-label="Cuántos pares" className="w-36" value={form.peerCount} onChange={(evento) => setForm({ ...form, peerCount: Number(evento.target.value) })}>
+                      <option value={0}>Ninguno</option>
+                      {[1, 2, 3, 4, 5].map((cuantos) => (
+                        <option key={cuantos} value={cuantos}>
+                          {cuantos} {cuantos === 1 ? 'par' : 'pares'}
+                        </option>
+                      ))}
+                    </Select>
+                  </span>
+                  {peso('PEER', form.peerCount > 0)}
+                </div>
+                {/* Colaboradores */}
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
+                  <span className="flex flex-wrap items-center gap-3">
+                    <span>
+                      <span className="block text-sm font-medium text-ink-900">Colaboradores · 270°</span>
+                      <span className="block text-xs text-ink-500">Quienes la tienen como jefe la califican a ella. Los elige el sistema.</span>
+                    </span>
+                    <Select
+                      aria-label="Cuántos colaboradores"
+                      className="w-40"
+                      value={form.directReportCount}
+                      onChange={(evento) => setForm({ ...form, directReportCount: Number(evento.target.value) })}
+                    >
+                      <option value={0}>Ninguno</option>
+                      {[1, 2, 3, 4, 5, 6, 8, 10].map((cuantos) => (
+                        <option key={cuantos} value={cuantos}>
+                          Hasta {cuantos}
+                        </option>
+                      ))}
+                      <option value={100}>Todos los que tenga</option>
+                    </Select>
+                  </span>
+                  {peso('DIRECT_REPORT', form.directReportCount > 0)}
+                </div>
+                {/* Clientes internos */}
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
+                  <span className="space-y-2">
+                    <span className="block">
+                      <span className="block text-sm font-medium text-ink-900">Clientes internos · 360°</span>
+                      <span className="block text-xs text-ink-500">Personas de otras áreas a las que atiende.</span>
+                    </span>
+                    <span className="flex flex-wrap items-center gap-2">
+                      <Select
+                        aria-label="Cómo se eligen los clientes internos"
+                        className="w-72"
+                        value={form.clientMode}
+                        onChange={(evento) => setForm({ ...form, clientMode: evento.target.value as typeof form.clientMode })}
+                      >
+                        <option value="NONE">Ninguno</option>
+                        <option value="NOMINATION">La persona los propone y su jefe aprueba</option>
+                        <option value="MANUAL">Los asigno yo a mano</option>
+                      </Select>
+                      {form.clientMode === 'NOMINATION' ? (
+                        <span className="flex items-center gap-1.5 text-xs text-ink-700">
+                          entre
+                          <input
+                            type="number"
+                            min={1}
+                            max={10}
+                            aria-label="Mínimo de clientes"
+                            value={form.clientMin}
+                            onChange={(evento) => setForm({ ...form, clientMin: Math.max(1, Math.min(10, Number(evento.target.value) || 1)) })}
+                            className="focus-ring h-8 w-14 rounded-lg border border-line bg-surface px-2 text-right text-sm"
+                          />
+                          y
+                          <input
+                            type="number"
+                            min={1}
+                            max={10}
+                            aria-label="Máximo de clientes"
+                            value={form.clientMax}
+                            onChange={(evento) => setForm({ ...form, clientMax: Math.max(1, Math.min(10, Number(evento.target.value) || 1)) })}
+                            className="focus-ring h-8 w-14 rounded-lg border border-line bg-surface px-2 text-right text-sm"
+                          />
+                          por persona
+                        </span>
+                      ) : null}
+                    </span>
+                  </span>
+                  {peso('CLIENT', form.clientMode !== 'NONE')}
+                </div>
+              </div>
+              {form.peerCount > 0 || form.directReportCount > 0 || form.clientMode !== 'NONE' ? (
+                <div className="flex flex-wrap items-center gap-2 border-t border-line bg-paper px-4 py-3 text-sm text-ink-700">
+                  La persona ve lo de pares, colaboradores y clientes solo si respondieron al menos
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    aria-label="Mínimo de respuestas para mostrar"
+                    value={form.anonymityMin}
+                    onChange={(evento) => setForm({ ...form, anonymityMin: Math.max(1, Math.min(10, Number(evento.target.value) || 1)) })}
+                    className="focus-ring h-8 w-14 rounded-lg border border-line bg-surface px-2 text-right text-sm"
+                  />
+                  <Ayuda sobre="el anonimato">
+                    Con una sola respuesta de un colaborador, la persona sabría quién fue aunque diga «anónimo». Por debajo de este número esa
+                    perspectiva no se le muestra por separado; sí cuenta en su nota final. Quien administra ve todo.
+                  </Ayuda>
+                </div>
+              ) : null}
+              {total === 0 ? <p className="border-t border-line px-4 py-2 text-xs text-warn">Alguna perspectiva tiene que pesar en la nota final.</p> : null}
+            </div>
+          );
+        })()}
+
         <div className="space-y-2 rounded-xl bg-paper p-4">
-          <Casilla
-            checked={form.selfEvaluation}
-            onChange={(valor) => setForm({ ...form, selfEvaluation: valor })}
-            label="La persona también se autoevalúa"
-            hint="Se generan dos evaluaciones por persona: la suya y la de su jefe. Es lo que sostiene la conversacion."
-          />
           <Casilla
             checked={form.visibleToEmployee}
             onChange={(valor) => setForm({ ...form, visibleToEmployee: valor })}
-            label="La persona ve el resultado de su jefe"
-            hint="Solo después de que el jefe la entregue."
+            label="La persona ve su resultado"
+            hint="Solo después de que se entregue cada evaluación."
           />
           <Casilla
             checked={form.requiresSignature}
             onChange={(valor) => setForm({ ...form, requiresSignature: valor })}
-            label="La persona firma que la conversacion ocurrio"
+            label="La persona firma que la conversación ocurrió"
             hint="Firmar no es estar de acuerdo: es lo que convierte la evaluación en evidencia."
           />
-        </div>
-
-        {form.selfEvaluation ? (
-          <div className="rounded-xl bg-paper p-4">
+          {form.selfEvaluation ? (
             <Casilla
               checked={form.managerSeesSelf}
               onChange={(valor) => setForm({ ...form, managerSeesSelf: valor })}
               label="El jefe ve la autoevaluación al calificar"
-              hint="Ayuda a preparar la conversación, pero puede arrastrar su nota hacia la de la persona. Solo la ve si la persona ya la entregó."
+              hint="Ayuda a preparar la conversación, pero puede arrastrar su nota hacia la de la persona. Solo la ve si ya se entregó."
             />
-          </div>
-        ) : null}
-
-        {/*
-          LA NOTA FINAL (2026-10-15): cuanto pesa cada perspectiva. Con 180° son dos —el jefe y la
-          propia— y un deslizador basta; si falta la autoevaluacion de alguien, cuenta solo la del jefe.
-        */}
-        {form.selfEvaluation ? (
-          <div className="rounded-xl bg-paper p-4">
-            <label htmlFor="c-peso" className="text-sm text-ink-900">
-              Cómo se forma la nota final
-            </label>
-            <input
-              id="c-peso"
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={form.pesoJefe}
-              onChange={(evento) => setForm({ ...form, pesoJefe: Number(evento.target.value) })}
-              className="mt-2 w-full accent-[var(--brand-primary)]"
-            />
-            <p className="mt-1 flex justify-between text-xs text-ink-700">
-              <span>
-                Jefe inmediato <strong className="tabular-nums">{form.pesoJefe} %</strong>
-              </span>
-              <span>
-                Autoevaluación <strong className="tabular-nums">{100 - form.pesoJefe} %</strong>
-              </span>
-            </p>
-            {form.pesoJefe === 0 ? (
-              <p className="mt-2 text-xs text-warn">Con 0 % la nota final sería solo lo que cada quien se puso.</p>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/*
-          PARES AUTOMATICOS (360°) (2026-10-19). Regla fija, sin opciones: mismo nivel de cargo y misma
-          sub-area —o area, si la persona no tiene sub-area—. Solo se elige cuantos.
-        */}
-        <div className="rounded-xl bg-paper p-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <label htmlFor="c-pares" className="text-sm text-ink-900">
-              Compañeros que califican a cada persona
-            </label>
-            <Select id="c-pares" className="w-40" value={form.peerCount} onChange={(evento) => setForm({ ...form, peerCount: Number(evento.target.value) })}>
-              <option value={0}>Ninguno (180°)</option>
-              {[1, 2, 3, 4, 5].map((cuantos) => (
-                <option key={cuantos} value={cuantos}>
-                  {cuantos} {cuantos === 1 ? 'par' : 'pares'}
-                </option>
-              ))}
-            </Select>
-            <Ayuda sobre="los pares">
-              Son pares quienes tienen el <strong>mismo nivel de cargo</strong> y la <strong>misma sub-área</strong> (o la misma área, si
-              la persona no tiene sub-área). Si el cargo no tiene nivel, el mismo cargo. Se reparten rotando, así que nadie califica a más
-              compañeros de los que se eligen aquí. Para la persona evaluada son anónimos, y solo califican los grupos que tengan «Par»
-              en Visibilidad.
-            </Ayuda>
-          </div>
-          {form.peerCount > 0 ? (
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <label htmlFor="c-peso-pares" className="text-sm text-ink-700">
-                Peso de los pares en la nota final
-              </label>
-              <Input
-                id="c-peso-pares"
-                type="number"
-                min={0}
-                max={100}
-                className="w-24"
-                value={form.pesoPares}
-                onChange={(evento) => setForm({ ...form, pesoPares: Math.max(0, Math.min(100, Number(evento.target.value) || 0)) })}
-              />
-              <span className="text-xs text-ink-500">
-                {(() => {
-                  const jefe = form.selfEvaluation ? form.pesoJefe : 100;
-                  const auto = form.selfEvaluation ? 100 - form.pesoJefe : 0;
-                  const total = jefe + auto + form.pesoPares;
-                  return total > 0
-                    ? `Jefe ${Math.round((jefe / total) * 100)} % · autoevaluación ${Math.round((auto / total) * 100)} % · pares ${Math.round((form.pesoPares / total) * 100)} %`
-                    : null;
-                })()}
-              </span>
-            </div>
           ) : null}
         </div>
 
@@ -1304,10 +1418,27 @@ function ResultadoApertura({
  */
 type PestanaDeResultados = 'resumen' | 'competencias' | 'personas' | 'seguimiento';
 
-function VerConsolidado({ datos, onCerrar }: { datos: Consolidado; onCerrar: () => void }) {
+function VerConsolidado({ datos: inicial, onCerrar }: { datos: Consolidado; onCerrar: () => void }) {
   const { showToast } = useToast();
   const [bajando, setBajando] = useState(false);
   const [pestana, setPestana] = useState<PestanaDeResultados>('resumen');
+  /*
+    POR AREA O SUB-AREA (2026-10-21). Una campaña por nivel junta gente de muchas areas; el recorte lo
+    hace el servidor, asi que las cuatro pestañas, las cifras de arriba y el Excel dicen lo mismo.
+  */
+  const [datos, setDatos] = useState(inicial);
+  const [areaId, setAreaId] = useState<string>('');
+  const [cargandoArea, setCargandoArea] = useState(false);
+  const areas = inicial.areas ?? [];
+  const grandes = areas.filter((area) => area.parentId === null);
+  const elegirArea = (nueva: string) => {
+    setAreaId(nueva);
+    setCargandoArea(true);
+    void getConsolidado(inicial.cycle.id, nueva || null)
+      .then(setDatos)
+      .catch((error) => showToast({ kind: 'danger', title: 'No se pudo filtrar', description: motivoDelError(error) }))
+      .finally(() => setCargandoArea(false));
+  };
 
   const haySubAreas = (datos.porSubArea?.length ?? 0) > datos.porArea.length;
   const personas = datos.personas ?? [];
@@ -1319,7 +1450,7 @@ function VerConsolidado({ datos, onCerrar }: { datos: Consolidado; onCerrar: () 
   const bajar = async () => {
     setBajando(true);
     try {
-      await descargarConsolidadoXlsx(datos.cycle.id, datos.cycle.name);
+      await descargarConsolidadoXlsx(datos.cycle.id, datos.cycle.name, areaId || null);
     } catch (error) {
       showToast({ kind: 'danger', title: 'No se pudo generar el Excel', description: motivoDelError(error) });
     } finally {
@@ -1372,11 +1503,34 @@ function VerConsolidado({ datos, onCerrar }: { datos: Consolidado; onCerrar: () 
               {datos.cycle.forms.map((cicloForm) => cicloForm.form.name).join(' + ')}
             </p>
           </div>
+          {areas.length > 1 ? (
+            <Select
+              aria-label="Ver un área o sub-área"
+              className="w-full sm:w-64"
+              value={areaId}
+              disabled={cargandoArea}
+              onChange={(evento) => elegirArea(evento.target.value)}
+            >
+              <option value="">Todas las áreas</option>
+              {grandes.map((area) => [
+                <option key={area.id} value={area.id}>
+                  {area.name} ({area.personas})
+                </option>,
+                ...areas
+                  .filter((sub) => sub.parentId === area.id)
+                  .map((sub) => (
+                    <option key={sub.id} value={sub.id}>
+                      {'   '}
+                      {sub.name} ({sub.personas})
+                    </option>
+                  )),
+              ])}
+            </Select>
+          ) : null}
           <Button variant="outline" loading={bajando} onClick={() => void bajar()}>
             <Download size={16} />
-            Excel completo
+            {areaId ? 'Excel del área' : 'Excel completo'}
           </Button>
-          
         </div>
         <nav className="mt-3 flex gap-1 overflow-x-auto" aria-label="Secciones de los resultados">
           {(
@@ -1622,8 +1776,36 @@ function BarraDeResultado({ nombre, promedio }: { nombre: string; promedio: numb
  * entregar, no a las doce personas. Las autoevaluaciones pendientes van aparte, en una cifra: cada
  * una la debe una persona distinta y no hay a quién perseguir en bloque.
  */
+type FiltroDeEstado = 'TODOS' | 'PENDIENTE' | 'ENTREGADA' | 'SIN_FIRMA' | 'FIRMADA';
+type FiltroDeNota = 'TODAS' | 'BAJA' | 'MEDIA' | 'ALTA';
+const ESTADOS_DE_EVALUACION: readonly { valor: FiltroDeEstado; rotulo: string }[] = [
+  { valor: 'TODOS', rotulo: 'Todas' },
+  { valor: 'PENDIENTE', rotulo: 'Pendientes' },
+  { valor: 'ENTREGADA', rotulo: 'Entregadas' },
+  { valor: 'SIN_FIRMA', rotulo: 'Entregadas sin firmar' },
+  { valor: 'FIRMADA', rotulo: 'Firmadas' },
+];
+const NOTAS_DE_EVALUACION: readonly { valor: FiltroDeNota; rotulo: string }[] = [
+  { valor: 'TODAS', rotulo: 'Todas' },
+  { valor: 'BAJA', rotulo: 'Por debajo de 60' },
+  { valor: 'MEDIA', rotulo: 'De 60 a 79' },
+  { valor: 'ALTA', rotulo: '80 o más' },
+];
+
 function SeguimientoDeCampana({ datos }: { datos: Consolidado }) {
   const [busca, setBusca] = useState('');
+  /*
+    FILTROS DE «EVALUACION POR EVALUACION» (2026-10-21). La busqueda encuentra a una persona, pero no
+    contesta «¿que falta?», «¿quien saco menos de 60?» ni «¿que dijeron los pares?». Van ocultos en
+    el boton «Filtros», como en Modelos y Campañas, y lo puesto se ve en etiquetas que se quitan.
+  */
+  const [estado, setEstado] = useState<FiltroDeEstado>('TODOS');
+  const [perspectiva, setPerspectiva] = useState<'TODAS' | Perspectiva>('TODAS');
+  const [nota, setNota] = useState<FiltroDeNota>('TODAS');
+  const perspectivasPresentes = (['MANAGER', 'SELF', 'PEER', 'DIRECT_REPORT', 'CLIENT'] as Perspectiva[]).filter((clave) =>
+    datos.items.some((fila) => fila.reviewerRole === clave),
+  );
+  const filtrosActivos = (estado !== 'TODOS' ? 1 : 0) + (perspectiva !== 'TODAS' ? 1 : 0) + (nota !== 'TODAS' ? 1 : 0);
   const porEvaluador = new Map<string, { nombre: string; total: number; entregadas: number }>();
   let autoPendientes = 0;
   for (const fila of datos.items) {
@@ -1640,9 +1822,23 @@ function SeguimientoDeCampana({ datos }: { datos: Consolidado }) {
   const conPendientes = evaluadores.filter((evaluador) => evaluador.entregadas < evaluador.total).length;
 
   const termino = busca.trim().toLowerCase();
-  const filas = termino
-    ? datos.items.filter((fila) => `${fila.subjectName ?? ''} ${fila.evaluatorName ?? ''} ${fila.subjectArea ?? ''}`.toLowerCase().includes(termino))
-    : datos.items;
+  const filas = datos.items.filter((fila) => {
+    if (termino && !`${fila.subjectName ?? ''} ${fila.evaluatorName ?? ''} ${fila.subjectArea ?? ''}`.toLowerCase().includes(termino)) return false;
+    const entregada = fila.status === 'SUBMITTED';
+    if (estado === 'PENDIENTE' && entregada) return false;
+    if (estado === 'ENTREGADA' && !entregada) return false;
+    if (estado === 'SIN_FIRMA' && (!entregada || fila.reviewerRole !== 'MANAGER' || fila.signedAt)) return false;
+    if (estado === 'FIRMADA' && !fila.signedAt) return false;
+    if (perspectiva !== 'TODAS' && fila.reviewerRole !== perspectiva) return false;
+    if (nota !== 'TODAS') {
+      if (fila.score === null) return false;
+      const valor = Number(fila.score);
+      if (nota === 'BAJA' && valor >= 60) return false;
+      if (nota === 'MEDIA' && (valor < 60 || valor >= 80)) return false;
+      if (nota === 'ALTA' && valor < 80) return false;
+    }
+    return true;
+  });
   const { visibles, paginador } = usePaginacion(filas);
 
   return (
@@ -1687,17 +1883,53 @@ function SeguimientoDeCampana({ datos }: { datos: Consolidado }) {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h3 className="font-display text-base font-semibold text-ink-900">Evaluación por evaluación</h3>
-            <p className="mt-0.5 text-xs text-ink-500">La evidencia: quién evaluó a quién, cuándo y si está firmada. El Excel la trae entera.</p>
+            <p className="mt-0.5 text-xs text-ink-500">
+              La evidencia: quién evaluó a quién, cuándo y si está firmada. El Excel la trae entera.
+              {filas.length !== datos.items.length ? ` Se ven ${filas.length} de ${datos.items.length}.` : ''}
+            </p>
           </div>
-          <Input
-            type="search"
-            aria-label="Buscar en las evaluaciones"
-            placeholder="Buscar por nombre o área"
-            className="w-full sm:w-64"
-            value={busca}
-            onChange={(evento) => setBusca(evento.target.value)}
-          />
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <BotonDeFiltros
+              activos={filtrosActivos}
+              onLimpiar={() => {
+                setEstado('TODOS');
+                setPerspectiva('TODAS');
+                setNota('TODAS');
+              }}
+            >
+              <OpcionesDeFiltro titulo="Estado" opciones={ESTADOS_DE_EVALUACION} valor={estado} onCambiar={setEstado} />
+              <OpcionesDeFiltro
+                titulo="Quién califica"
+                opciones={[
+                  { valor: 'TODAS' as const, rotulo: 'Todos' },
+                  ...perspectivasPresentes.map((clave) => ({ valor: clave, rotulo: PERSPECTIVAS[clave].label })),
+                ]}
+                valor={perspectiva}
+                onCambiar={setPerspectiva}
+              />
+              <OpcionesDeFiltro titulo="Nota" opciones={NOTAS_DE_EVALUACION} valor={nota} onCambiar={setNota} />
+            </BotonDeFiltros>
+            <Input
+              type="search"
+              aria-label="Buscar en las evaluaciones"
+              placeholder="Buscar por nombre o área"
+              className="min-w-0 flex-1 sm:w-64"
+              value={busca}
+              onChange={(evento) => setBusca(evento.target.value)}
+            />
+          </div>
         </div>
+        {filtrosActivos > 0 ? (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {estado !== 'TODOS' ? (
+              <EtiquetaDeFiltro texto={ESTADOS_DE_EVALUACION.find((fila) => fila.valor === estado)?.rotulo ?? ''} onQuitar={() => setEstado('TODOS')} />
+            ) : null}
+            {perspectiva !== 'TODAS' ? <EtiquetaDeFiltro texto={PERSPECTIVAS[perspectiva].label} onQuitar={() => setPerspectiva('TODAS')} /> : null}
+            {nota !== 'TODAS' ? (
+              <EtiquetaDeFiltro texto={NOTAS_DE_EVALUACION.find((fila) => fila.valor === nota)?.rotulo ?? ''} onQuitar={() => setNota('TODAS')} />
+            ) : null}
+          </div>
+        ) : null}
         <div className="mt-4 overflow-x-auto">
           <Table>
             <THead>

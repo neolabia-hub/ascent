@@ -90,7 +90,7 @@
     <h1>Evaluación de desempeño por competencias, paso a paso</h1>
     <p class="entradilla">
       Qué significa cada palabra y cada opción, en qué orden se hace todo, con un ejemplo completo de principio a
-      fin, y qué ve cada persona. Los ejemplos usan papeles genéricos —«la persona evaluada», «su jefa», «un
+      fin, y qué ve cada persona. Los ejemplos usan papeles genéricos —«la persona evaluada», «su jefe», «un
       compañero»— porque el procedimiento es el mismo sea quien sea.
     </p>
     <nav class="indice" aria-label="Contenido">
@@ -125,9 +125,10 @@
       capacitación, ni al revés. Lo que sí hace es señalar qué formación reforzaría cada competencia floja.
     </p>
     <div class="clave">
-      <p><strong>En esta etapa la evaluación es de 180°:</strong> cada persona se autoevalúa y la evalúa su jefe
-      inmediato. La plataforma ya admite 360° (compañeros, colaboradores y clientes internos), que por ahora se
-      asignan a mano.</p>
+      <p><strong>Cada campaña elige su alcance:</strong> solo el jefe (90°), con pares (180°), con colaboradores (270°)
+      o con clientes internos (360°), y la autoevaluación aparte. Pares y colaboradores los genera el sistema; los
+      clientes internos los asigna el administrador o los propone la persona y los aprueba su jefe. Ver el paso 2 de
+      «Crear y abrir una campaña».</p>
     </div>
   </section>
 
@@ -181,7 +182,9 @@
         <span class="donde">Desempeño → Modelos → «Clasificar cargos»</span>
         <h4>Darle su nivel a cada cargo, en lote</h4>
         <p>Pulsa <strong>«Sugerir por el nombre»</strong>: el sistema propone el nivel por la primera palabra del cargo.
-        «Analista de gestión humana» queda en «Analistas»; «Auxiliar de bodega», en «Auxiliares».</p>
+        «Analista de gestión humana» queda en «Analistas»; «Auxiliar de bodega», en «Auxiliares»; «Jefe de operaciones», en
+        «Jefaturas»; «Directora comercial», en «Directivos». Junto a cada sugerencia dice por qué palabra se propuso. Nunca toca un
+        cargo que ya tiene nivel, y lo que no reconoce se queda sin marcar para asignarlo a mano.</p>
         <p>Revisa la lista, desmarca lo que no corresponda y pulsa <strong>«Asignar»</strong>. A los que no encajen, márcalos
         y elige el nivel en el selector de abajo.</p>
         <p><strong>No hay que cargar a las personas otra vez:</strong> el nivel de cada persona sale de su cargo.</p>
@@ -281,8 +284,10 @@
     <h3>Encontrar un modelo</h3>
     <p>Arriba de la lista, a la izquierda, se elige cómo verlos: <strong>Tarjetas</strong>, <strong>Lista</strong> o
     <strong>Por nivel</strong> (una columna por línea de cargos; una columna vacía es una línea que se evaluaría con el
-    modelo general). A la derecha están la lupa (busca por nombre o por competencia), «Filtros» (a quién aplica, estado y
-    uso) y «Nuevo modelo». Si hay cargos sin nivel, una etiqueta lo dice y abre «Clasificar cargos».</p>
+    modelo general). A la derecha están la lupa (busca por nombre o por competencia), «Filtros» (a quién aplica, estado,
+    uso y <strong>año</strong>: el año en que se creó o en que se usó en una campaña) y «Nuevo modelo». En la vista Lista,
+    la columna «Campañas» dice también en qué años se usó cada modelo. Un modelo se reutiliza de un año a otro: el año es
+    de la campaña, y por eso Campañas también se filtra por año. Si hay cargos sin nivel, una etiqueta lo dice y abre «Clasificar cargos».</p>
     <h3>Qué dice la tarjeta de un modelo</h3>
     <ul>
       <li><strong>Su estado:</strong> Activo o Inactivo.</li>
@@ -343,37 +348,62 @@
             <tbody>
               <tr><td>Nombre y fechas</td><td>«Desempeño 2026», del día que abre al día que cierra.</td></tr>
               <tr><td>Modelos</td><td>Marca todos los que apliquen; cada persona responde el suyo. La ventana avisa si dos modelos se reparten el mismo nivel o cargo.</td></tr>
-              <tr><td>La persona también se autoevalúa</td><td>Genera dos evaluaciones por persona: la suya y la de su jefe (180°).</td></tr>
               <tr><td>El jefe ve la autoevaluación al calificar</td><td>Al calificar, el jefe ve lo que se puso la persona en cada competencia. Ayuda a preparar la conversación, pero puede arrastrar su nota. Viene apagada.</td></tr>
               <tr><td>La persona ve el resultado de su jefe</td><td>Cuando el jefe entrega, la persona la puede leer.</td></tr>
               <tr><td>La persona firma</td><td>Firmar es dejar constancia de que la leyó y de que hubo conversación. Convierte la evaluación en evidencia.</td></tr>
-              <tr><td>Cómo se forma la nota final</td><td>Deslizador: cuánto pesa el jefe y cuánto la autoevaluación. Por defecto 70 y 30.</td></tr>
-              <tr><td>Compañeros que califican a cada persona</td><td>Pares automáticos (360°), de ninguno a cinco. Son pares quienes tienen el mismo nivel de cargo y la misma sub-área (o la misma área, si la persona no tiene sub-área). Se reparten rotando: nadie califica a más compañeros de los elegidos. Son anónimos para la persona evaluada y solo califican los grupos con «Par» en Visibilidad. Al elegirlos aparece cuánto pesan en la nota final.</td></tr>
+              <tr><td>Quién evalúa y cuánto pesa</td><td>Una tabla con una fila por perspectiva, su peso y el porcentaje real que resulta en la nota final. Arriba se ve el alcance que va quedando (90°, 180°, 270° o 360°). Ver el detalle en el paso 2.</td></tr>
+              <tr><td>Mínimo de respuestas para mostrar</td><td>Solo aparece si hay pares, colaboradores o clientes. Por debajo de ese número de respuestas, la persona no ve esa perspectiva por separado (con una sola sabría quién fue). Sí cuenta en su nota final. Por defecto 3.</td></tr>
               <tr><td>Es una campaña de prueba</td><td>Ver la <a href="#prueba">sección 7</a>.</td></tr>
             </tbody>
           </table>
         </div>
       </div></li>
       <li class="paso"><span class="numero">2</span><div>
+        <h4>Quién evalúa: las cinco filas</h4>
+        <div class="tabla-envoltura">
+          <table>
+            <thead><tr><th>Fila</th><th>Quién califica</th><th>Opciones</th></tr></thead>
+            <tbody>
+              <tr><td>Autoevaluación</td><td>La propia persona.</td><td>Casilla: sí o no.</td></tr>
+              <tr><td>Jefe inmediato · 90°</td><td>El responsable de su sub-área (o su jefe inmediato si se puso en la ficha).</td><td>Siempre está.</td></tr>
+              <tr><td>Pares · 180°</td><td>Compañeros del mismo nivel de cargo y la misma sub-área (o área). Los elige el sistema, rotando: nadie califica a más compañeros de los elegidos.</td><td>Ninguno, o de 1 a 5 por persona.</td></tr>
+              <tr><td>Colaboradores · 270°</td><td>Las personas que la tienen como jefe la califican a ella. Los elige el sistema.</td><td>Ninguno, hasta 1 a 10, o todos los que tenga.</td></tr>
+              <tr><td>Clientes internos · 360°</td><td>Personas de otras áreas a las que atiende.</td><td>Ninguno; «Los asigno yo a mano»; o «La persona los propone y su jefe aprueba», entre un mínimo y un máximo.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Cada fila que participa lleva su peso. <strong>No tienen que sumar 100</strong>: al lado se ve el porcentaje que
+        resulta. Las que no participan dicen «no participa» y no cuentan.</p>
+        <div class="ejemplo">
+          <p>Ejemplo: una campaña 360° con autoevaluación</p>
+          <span class="cuenta">Pesos: jefe 50 · autoevaluación 20 · colaboradores 15 · clientes 15  (suman 100)
+Quien dirige un área tiene las cuatro     → 50 % · 20 % · 15 % · 15 %
+Un auxiliar no tiene gente a su cargo     → sus 15 de colaboradores se reparten:
+                                            jefe 59 % · autoevaluación 24 % · clientes 18 %</span>
+        </div>
+      </div></li>
+      <li class="paso"><span class="numero">3</span><div>
         <span class="donde">Campañas → «Abrir»</span>
         <h4>Revisar antes de abrir</h4>
         <p>Antes de abrir, el sistema muestra cuántas personas se evaluarán, cuántas evaluaciones se generarán por
         modelo, y <strong>con nombres</strong> quién se queda sin modelo (su cargo no tiene nivel) o sin quien lo
-        califique (su área no tiene responsable). Si algo no cuadra, se arregla en Configuración y se vuelve.</p>
+        califique (su área no tiene responsable). Si algo no cuadra, se arregla en Configuración y se vuelve. Si la
+        campaña pide pares o colaboradores, dice cuántas evaluaciones de ellos se generan y avisa del modelo que no tiene
+        ningún grupo marcado para ellos en Visibilidad.</p>
       </div></li>
-      <li class="paso"><span class="numero">3</span><div>
+      <li class="paso"><span class="numero">4</span><div>
         <h4>Abrir</h4>
         <p>Al abrir se congelan los modelos (lo que se pregunta ya no cambia en esta campaña), se generan las
         evaluaciones y se avisa a cada evaluador una sola vez. No se deshace.</p>
       </div></li>
-      <li class="paso"><span class="numero">4</span><div>
+      <li class="paso"><span class="numero">5</span><div>
         <span class="donde">Campaña abierta → «Asignar a mano»</span>
         <h4>Excepciones y 360°</h4>
         <p>Para quien entró después de abrir, para quien dirige un área que no cuelga de otra, o para pedir la
         opinión de un compañero (par), de un colaborador o de un cliente interno. Se elige a quién se evalúa, desde
         qué perspectiva, quién califica y, si se quiere, con qué modelo.</p>
       </div></li>
-      <li class="paso"><span class="numero">5</span><div>
+      <li class="paso"><span class="numero">6</span><div>
         <h4>Cerrar o eliminar</h4>
         <p><strong>Cerrar</strong> termina la campaña: lo no entregado queda como pendiente y los resultados siguen ahí.
         <strong>Eliminar</strong> borra la campaña con sus evaluaciones y firmas. La de prueba o en borrador se elimina
@@ -400,19 +430,50 @@
 
   <section id="personas">
     <h2>8. Qué ve cada persona</h2>
+    <p>En su menú → <strong>Desempeño</strong>, cada persona ve dos partes que no se mezclan: <strong>arriba, lo suyo</strong>
+    («Tu evaluación») y <strong>abajo, lo que hace por otros</strong> (aprobar clientes de su equipo y «Lo que te toca
+    calificar»).</p>
+    <h3>Tu evaluación (arriba)</h3>
+    <p>Un bloque por campaña. Arriba a la derecha, la <strong>nota final</strong> cuando la hay. Debajo, una fila por cada quien la
+    evalúa:</p>
+    <div class="tabla-envoltura">
+      <table>
+        <thead><tr><th>Fila</th><th>Qué dice</th></tr></thead>
+        <tbody>
+          <tr><td>Tu jefe</td><td>Su nombre. «Aún no te evalúa», o la nota cuando la entrega: se abre para leerla y firmarla («te falta firmarla» o «firmada»).</td></tr>
+          <tr><td>Tú</td><td>Tu autoevaluación: «Pendiente: la respondes abajo», o la nota cuando la entregaste.</td></tr>
+          <tr><td>Pares, colaboradores y clientes internos (anónimos)</td><td>Cuántos respondieron («1 de 2 respondieron»), nunca quiénes. Cuando llegan al mínimo de la campaña aparecen debajo como «Par 1», «Par 2», para leerlas. Si nunca llegarán al mínimo, lo dice: no se ven por separado, pero cuentan en la nota final.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Si la campaña pide que la persona proponga sus clientes internos, se proponen <strong>ahí mismo</strong>, en la fila de
+    clientes internos. Mientras falten, la cabecera del bloque lo avisa («Te faltan 2 clientes internos por proponer») y esa
+    fila se resalta, para que no se pase por alto.</p>
     <h3>Quien se autoevalúa</h3>
-    <p>En su menú → <strong>Desempeño</strong> ve su autoevaluación pendiente. Solo aparecen los grupos que le tocan
+    <p>Abajo, en «Lo que te toca calificar», ve su autoevaluación pendiente. Solo aparecen los grupos que le tocan
     (si los objetivos son solo del jefe, no los ve). Marca un grado por competencia, escribe lo que pida el grupo y
     entrega. Una vez entregada no se corrige.</p>
+    <h3>Lo que te toca calificar (abajo)</h3>
+    <p>Arriba, cuánto lleva y cuándo cierra. Las pendientes y las entregadas van en dos pestañas («Por responder» y
+    «Entregadas»), y la lista se agrupa por el papel en que califica: <strong>Tu autoevaluación</strong>, <strong>Tu equipo</strong>,
+    <strong>Tus compañeros (pares)</strong>, <strong>Tu jefe</strong> y <strong>Personas a las que atiendes (cliente interno)</strong>.
+    Si el equipo tiene más de 8 personas repartidas en varias sub-áreas, «Tu equipo» se parte también por sub-área. Con más
+    de 8 en la lista aparece el buscador.</p>
     <h3>El jefe</h3>
-    <p>En el mismo sitio, debajo, la lista de su gente con el avance. Cada evaluación se lee por grupos, con los grados
+    <p>En «Tu equipo», la lista de su gente con el avance. Cada evaluación se lee por grupos, con los grados
     en columnas. Si la campaña lo permite, junto a cada competencia ve en otro color lo que se puso la persona. El
     botón «Entregar» se llena a medida que avanza y no deja entregar si falta algo obligatorio.</p>
+    <h3>Clientes internos propuestos (si la campaña lo pide)</h3>
+    <ol class="pasos">
+      <li class="paso"><span class="numero">1</span><div><h4>La persona propone</h4><p>En «Tu evaluación», en la fila «Clientes internos», busca por nombre a las personas de otras áreas a las que atiende y pulsa «Proponer», entre el mínimo y el máximo de la campaña. Mientras su jefe no decida, puede quitar a cualquiera.</p></div></li>
+      <li class="paso"><span class="numero">2</span><div><h4>Su jefe aprueba o rechaza</h4><p>Le llega un aviso y en su Desempeño, en la parte de abajo (lo que hace por otros), ve «Clientes internos por aprobar», agrupados por persona. Aprueba a quien de verdad conoce el trabajo; si rechaza, la persona puede proponer a otro.</p></div></li>
+      <li class="paso"><span class="numero">3</span><div><h4>El cliente califica</h4><p>Solo al aprobarse se le pide la evaluación y se le avisa. Lo propuesto sin aprobar no le aparece a nadie ni cuenta en ninguna cifra.</p></div></li>
+    </ol>
     <h3>La persona evaluada</h3>
     <ul>
-      <li>Arriba, en <strong>«Lo tuyo»</strong>: su <strong>nota final</strong>, la evaluación de su jefe (con su nombre), las de compañeros o clientes (<strong>anónimas</strong>: sabe que es de un par, no de quién) y su autoevaluación.</li>
+      <li>Arriba, en <strong>«Tu evaluación»</strong>: su <strong>nota final</strong>, la evaluación de su jefe (con su nombre), las de compañeros, colaboradores o clientes (<strong>anónimas</strong>: sabe que es de un par, no de quién; y solo si respondieron al menos el mínimo que puso la campaña) y su autoevaluación.</li>
       <li>La evaluación del jefe se <strong>firma</strong>. Firmar no es estar de acuerdo: es dejar constancia de que la leyó y de que la conversación ocurrió.</li>
-      <li>En su <strong>Perfil → «Tus competencias»</strong>: su nota final y cómo cambió frente a la campaña anterior, sus fortalezas, lo que tiene que desarrollar (con la formación que lo refuerza) y cada competencia por grupo, con lo que dijo su jefe y lo que se puso ella.</li>
+      <li>En su <strong>Perfil → «Tus competencias»</strong>: su nota final y cómo cambió frente a la campaña anterior, sus fortalezas, lo que tiene que desarrollar (con la formación que lo refuerza) y cada competencia por grupo, con lo que dijo cada perspectiva. Si hay otras opiniones además de la suya, aparecen <strong>«Puntos ciegos»</strong> (se puso 15 puntos o más de lo que la ven los demás) y <strong>«Fortalezas ocultas»</strong> (la ven 15 puntos o más por encima de lo que se puso).</li>
     </ul>
   </section>
 
@@ -432,6 +493,14 @@
         </tbody>
       </table>
     </div>
+    <p><strong>Ver un área o sub-área.</strong> Arriba, junto al Excel, el selector «Todas las áreas» deja ver solo la gente de un
+    área (con sus sub-áreas) o de una sub-área. Cambia todo a la vez: las cifras de arriba, las cuatro pestañas, la comparación
+    con la campaña anterior (la de esa misma área) y el Excel, que pasa a llamarse «Excel del área». Sirve porque una campaña
+    por nivel junta gente de muchas áreas, y cada gerente quiere ver la suya.</p>
+    <p><strong>Evaluación por evaluación</strong> (en Seguimiento) tiene, además de la búsqueda, el botón <strong>«Filtros»</strong>:
+    estado (pendientes, entregadas, entregadas sin firmar, firmadas), quién califica (jefe, autoevaluación, par, colaborador,
+    cliente) y nota (por debajo de 60, de 60 a 79, 80 o más). Lo puesto se ve en etiquetas que se quitan con su «x», y arriba
+    dice cuántas se ven de cuántas.</p>
     <p>El botón <strong>«Excel completo»</strong> baja todo: por modelo, evaluación por evaluación, nota final por persona y por grupo.</p>
     <h3>Inicio: lo del día a día</h3>
     <p>Al entrar a Desempeño se abre <strong>Inicio</strong>. Lo primero son las <strong>campañas en curso</strong>, una
@@ -498,6 +567,8 @@ Sin la autoevaluación: (53,5 × 60 + 70 × 20) / 80 = 57,6</span>
           <tr><td>Eliminar una competencia que un modelo usa o que ya se respondió</td><td>Es evidencia de lo que se preguntó. Se desactiva y deja de ofrecerse.</td></tr>
           <tr><td>Abrir una campaña que no genera ninguna evaluación</td><td>Abrir es irreversible: una campaña vacía ya no se corrige. (La de prueba sí, porque se asigna a mano.)</td></tr>
           <tr><td>Que la persona vea quién de sus compañeros la calificó</td><td>Sin anonimato nadie es sincero con un compañero.</td></tr>
+          <tr><td>Que la persona vea aparte una perspectiva con menos respuestas que el mínimo</td><td>Con una sola respuesta de un colaborador sabría quién fue aunque diga anónimo. Cuenta igual en su nota final.</td></tr>
+          <tr><td>Que la persona apruebe sus propios clientes internos</td><td>Los aprueba su jefe: es quien sabe si de verdad conocen su trabajo.</td></tr>
         </tbody>
       </table>
     </div>
@@ -513,10 +584,25 @@ Sin la autoevaluación: (53,5 × 60 + 70 × 20) / 80 = 57,6</span>
     y se marca ese cargo: el cargo manda sobre el nivel.</p>
     <h3>¿Hace falta el «Jefe inmediato» si ya está el responsable del área?</h3>
     <p>Casi nunca. Vacío significa «el responsable de su área o sub-área». Solo se llena para quien califica sin ser responsable de un área. En la carga masiva de usuarios hay una columna opcional, <strong>documento_jefe</strong>, que casi siempre va vacía; solo se llena para esas excepciones, con el documento del jefe (puede venir en otra fila del mismo archivo). Vacía no le quita a nadie el jefe inmediato que ya tuviera.</p>
-    <h3>¿El 180° incluye a los compañeros?</h3>
-    <p>No. El 180° es autoevaluación más jefe. Que califiquen compañeros es 360°: se activa al crear la campaña con
-    «Compañeros que califican a cada persona», y el sistema elige a los pares por nivel y sub-área (o área). Los
-    colaboradores y clientes internos se asignan a mano.</p>
+    <h3>¿Qué es 90°, 180°, 270° y 360°?</h3>
+    <p>Cuántas miradas tiene la evaluación. <strong>90°</strong>: solo el jefe. <strong>180°</strong>: el jefe y los pares
+    (compañeros del mismo nivel). <strong>270°</strong>: además, la gente a su cargo. <strong>360°</strong>: además, los
+    clientes internos. La autoevaluación se suma aparte en cualquiera. Algunas empresas llaman «180°» a jefe más
+    autoevaluación; por eso la campaña muestra el alcance y, al lado, «+ autoevaluación».</p>
+    <h3>Marqué «Par» en la Visibilidad del modelo. ¿Ya hay pares?</h3>
+    <p>No. Son dos cosas distintas y hacen falta las dos. La <strong>Visibilidad del grupo</strong> (en el modelo) dice
+    <em>qué grupos responde</em> cada perspectiva. <strong>Quién evalúa</strong> (en la campaña) dice <em>qué
+    evaluaciones se generan</em>. Si el modelo tiene «Par» pero la campaña dice «Pares: ninguno», no se genera ningún par.
+    Si la campaña pide pares pero ningún grupo del modelo tiene «Par», tampoco: la revisión antes de abrir lo avisa. Así un
+    mismo modelo sirve para una campaña 90° este año y una 360° el siguiente.</p>
+    <h3>¿Para qué sirve el mínimo de respuestas?</h3>
+    <p>Protege el anonimato en grupos pequeños. Si un jefe tiene dos colaboradores y solo respondió uno, aunque diga «anónimo»
+    sabría quién fue, y entonces nadie califica con sinceridad a su jefe. Por debajo del mínimo esa perspectiva no se ve por
+    separado, pero <strong>sí cuenta en la nota final</strong>. Lo habitual es 3. La empresa que prefiera ver todo lo baja a 1,
+    sabiendo que pierde anonimato.</p>
+    <h3>¿Qué hace falta para que funcione un 180° con pares?</h3>
+    <p>Tres cosas: que cada cargo tenga su nivel, que las áreas tengan responsable (para el jefe), y que algún grupo del
+    modelo tenga «Par» en Visibilidad. Con eso, en la campaña se elige cuántos pares y su peso. Nada más.</p>
     <h3>¿Qué diferencia hay entre el peso del grupo y la importancia del indicador?</h3>
     <p>El peso del grupo reparte la nota entre grupos (valores 30 %, competencias 70 %). La importancia reparte dentro de un mismo grupo (dentro de valores, «Integridad» cuenta el doble que «Respeto»).</p>
     <h3>¿Puedo cambiar las competencias a mitad de campaña?</h3>

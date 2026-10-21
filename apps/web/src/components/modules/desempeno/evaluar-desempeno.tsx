@@ -97,7 +97,7 @@ export function EvaluarDesempeno() {
     seguidas saltando entre unos y otros obliga a releer las competencias cada vez. Con un solo
     formulario no se agrupa: seria un titulo repetido encima de la lista entera.
   */
-  const grupos = agruparPorFormulario(filtradas);
+  const grupos = agruparPorRelacion(filtradas);
 
   return (
     <div className="space-y-4">
@@ -138,7 +138,7 @@ export function EvaluarDesempeno() {
               type="search"
               value={busca}
               onChange={(evento) => setBusca(evento.target.value)}
-              placeholder="Buscar por nombre, cargo o area"
+              placeholder="Buscar por nombre, cargo o área"
               aria-label="Buscar en tus evaluaciones"
               className="focus-ring h-11 w-full rounded-xl border border-line bg-surface pl-9 pr-3 text-sm text-ink-900 placeholder:text-ink-300"
             />
@@ -157,7 +157,8 @@ export function EvaluarDesempeno() {
       ) : (
         grupos.map((grupo) => (
           <section key={grupo.nombre ?? 'unico'}>
-            {grupos.length > 1 ? (
+            {/* Siempre con titulo: aunque sea un solo grupo, dice en que papel calificas (tu equipo, tu jefe, cliente). */}
+            {grupos.length > 0 ? (
               <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">
                 {grupo.nombre} ({grupo.filas.length})
               </h3>
@@ -186,14 +187,32 @@ export function EvaluarDesempeno() {
   );
 }
 
-/** Las filas por formulario, en el orden en que vinieron. */
-function agruparPorFormulario(filas: Evaluacion[]): { nombre: string; filas: Evaluacion[] }[] {
-  const porNombre = new Map<string, Evaluacion[]>();
-  for (const fila of filas) {
-    const nombre = fila.cycleForm?.form.name ?? 'Sin formulario';
-    porNombre.set(nombre, [...(porNombre.get(nombre) ?? []), fila]);
-  }
-  return [...porNombre.entries()].map(([nombre, suyas]) => ({ nombre, filas: suyas }));
+/*
+  AGRUPADAS POR A QUIEN CALIFICAS (2026-10-21). En un 360° la misma persona califica a su equipo, a
+  sus compañeros, a su jefe y a quien atiende, y en una sola lista no se sabia en que papel iba cada
+  fila. Cada relacion responde su propio modelo, asi que agrupar asi tambien junta los formularios
+  iguales (lo que hacia la agrupacion anterior por formulario). Si el equipo es grande y esta
+  repartido en varias sub-areas, se parte tambien por sub-area: un gerente con cuarenta personas
+  busca primero la jefatura.
+*/
+const RELACIONES: { rol: Evaluacion['reviewerRole']; nombre: string }[] = [
+  { rol: 'SELF', nombre: 'Tu autoevaluación' },
+  { rol: 'MANAGER', nombre: 'Tu equipo' },
+  { rol: 'PEER', nombre: 'Tus compañeros (pares)' },
+  { rol: 'DIRECT_REPORT', nombre: 'Tu jefe' },
+  { rol: 'CLIENT', nombre: 'Personas a las que atiendes (cliente interno)' },
+];
+
+function agruparPorRelacion(filas: Evaluacion[]): { nombre: string; filas: Evaluacion[] }[] {
+  return RELACIONES.flatMap(({ rol, nombre }) => {
+    const suyas = filas.filter((fila) => fila.reviewerRole === rol);
+    if (suyas.length === 0) return [];
+    const areas = [...new Set(suyas.map((fila) => fila.subjectArea ?? 'Sin área'))];
+    if (rol === 'MANAGER' && suyas.length > 8 && areas.length > 1) {
+      return areas.map((area) => ({ nombre: `${nombre} · ${area}`, filas: suyas.filter((fila) => (fila.subjectArea ?? 'Sin área') === area) }));
+    }
+    return [{ nombre, filas: suyas }];
+  });
 }
 
 /**
@@ -309,7 +328,7 @@ function Pastilla({ activa, onClick, children }: { activa: boolean; onClick: () 
 function Fila({ fila, onAbrir }: { fila: Evaluacion; onAbrir: () => void }) {
   const propia = fila.reviewerRole === 'SELF';
   const entregada = fila.status === 'SUBMITTED';
-  const nombre = propia ? 'Tu autoevaluacion' : (fila.subjectName ?? 'Evaluacion');
+  const nombre = propia ? 'Tu autoevaluación' : (fila.subjectName ?? 'Evaluación');
 
   return (
     <button
@@ -494,8 +513,8 @@ function Formulario({
 
   const titulo =
     evaluacion.reviewerRole === 'SELF'
-      ? 'Tu autoevaluacion'
-      : (evaluacion.subjectName ?? 'Evaluacion');
+      ? 'Tu autoevaluación'
+      : (evaluacion.subjectName ?? 'Evaluación');
   const instrucciones = evaluacion.cycleForm?.formSnapshot?.instructions?.trim();
 
   /*

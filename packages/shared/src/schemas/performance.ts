@@ -180,6 +180,14 @@ export const cycleSchema = z
     managerSeesSelf: z.boolean().default(false),
     /** Pares automaticos: cuantos compañeros califican a cada persona. 0 = apagado. */
     peerCount: z.number().int().min(0).max(5).default(0),
+    /** Colaboradores (270°): 0 = ninguno, 1-10 = hasta ese numero, 100 = todos. */
+    directReportCount: z.number().int().refine((n) => (n >= 0 && n <= 10) || n === 100, 'Entre 0 y 10, o 100 para todos').default(0),
+    /** Clientes internos (360°): ninguno, a mano o por nominacion (la persona propone, su jefe aprueba). */
+    clientMode: z.enum(['NONE', 'MANUAL', 'NOMINATION']).default('NONE'),
+    clientMin: z.number().int().min(1).max(10).default(3),
+    clientMax: z.number().int().min(1).max(10).default(5),
+    /** Respuestas minimas de pares, colaboradores o clientes para mostrarselas a la persona evaluada. */
+    anonymityMin: z.number().int().min(1).max(10).default(3),
   })
   .refine((valor) => new Date(valor.endsAt) > new Date(valor.startsAt), {
     message: 'El cierre tiene que ser posterior a la apertura',
@@ -188,7 +196,16 @@ export const cycleSchema = z
   .refine((valor) => Object.values(valor.perspectiveWeights).some((peso) => peso > 0), {
     message: 'Alguna perspectiva tiene que pesar en la nota final',
     path: ['perspectiveWeights'],
+  })
+  .refine((valor) => valor.clientMax >= valor.clientMin, {
+    message: 'El maximo de clientes no puede ser menor que el minimo',
+    path: ['clientMax'],
   });
+
+/** La persona propone a sus clientes internos (2026-10-20). Su jefe aprueba cada uno. */
+export const nominacionSchema = z.object({
+  evaluatorUserIds: z.array(z.string().uuid()).min(1).max(10),
+});
 export type CycleInput = z.infer<typeof cycleSchema>;
 
 /**

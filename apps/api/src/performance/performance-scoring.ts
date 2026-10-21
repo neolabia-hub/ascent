@@ -498,6 +498,60 @@ export function planificarPares(
   return { evaluaciones, sinPares };
 }
 
+// ─────────────────────────  LOS COLABORADORES (270°), AUTOMATICOS  ─────────────────────────
+
+/**
+ * QUIEN CALIFICA A SU JEFE (2026-10-20). Los colaboradores de una persona son quienes la tienen como
+ * jefe —el mismo calculo que decide quien califica a quien (`jefeDe`)—, asi que no hace falta ningun
+ * dato nuevo.
+ *
+ * `cuantos`: 0 = ninguno, 1-10 = hasta ese numero, 100 = todos. Con un tope se eligen los primeros en
+ * un orden estable (por id): repetir la cuenta da siempre los mismos, y cada colaborador tiene un solo
+ * jefe, asi que nadie califica a mas de una persona por esta via.
+ *
+ * Solo entre quienes tienen el modelo de la persona evaluada: el colaborador responde el formulario
+ * de SU JEFE, no el suyo.
+ */
+export function planificarColaboradores(
+  personas: { userId: string; jefe: string | null; cycleFormId: string | null }[],
+  cuantos: number,
+): EvaluacionAGenerar[] {
+  if (cuantos <= 0) return [];
+  const formularioDe = new Map(personas.map((persona) => [persona.userId, persona.cycleFormId]));
+  const aCargoDe = new Map<string, string[]>();
+  for (const persona of personas) {
+    if (!persona.jefe || persona.jefe === persona.userId) continue;
+    aCargoDe.set(persona.jefe, [...(aCargoDe.get(persona.jefe) ?? []), persona.userId]);
+  }
+  const evaluaciones: EvaluacionAGenerar[] = [];
+  for (const [jefe, gente] of aCargoDe) {
+    const cycleFormId = formularioDe.get(jefe);
+    if (!cycleFormId) continue;
+    const elegidos = [...gente].sort((a, b) => a.localeCompare(b)).slice(0, cuantos >= 100 ? undefined : cuantos);
+    for (const colaborador of elegidos) {
+      evaluaciones.push({ subjectUserId: jefe, evaluatorUserId: colaborador, reviewerRole: 'DIRECT_REPORT', cycleFormId });
+    }
+  }
+  return evaluaciones;
+}
+
+/**
+ * LO QUE LA PERSONA EVALUADA PUEDE VER DE CADA PERSPECTIVA ANONIMA (2026-10-20).
+ *
+ * Con una sola respuesta de un colaborador, «colaborador: 40» dice quien fue aunque diga anonimo. Las
+ * perspectivas anonimas (pares, colaboradores, clientes) solo se le muestran si respondieron al menos
+ * `minimo`. Su jefe y su autoevaluacion se ven siempre. La NOTA FINAL las incluye igual: ocultar no es
+ * descontar.
+ */
+export function perspectivasVisibles(entregadasPorPerspectiva: Partial<Record<Perspectiva, number>>, minimo: number): Set<Perspectiva> {
+  const anonimas: Perspectiva[] = ['PEER', 'DIRECT_REPORT', 'CLIENT'];
+  const visibles = new Set<Perspectiva>(['SELF', 'MANAGER']);
+  for (const perspectiva of anonimas) {
+    if ((entregadasPorPerspectiva[perspectiva] ?? 0) >= Math.max(1, minimo)) visibles.add(perspectiva);
+  }
+  return visibles;
+}
+
 /** Una evaluacion vista desde la brecha: de quien es, quien la puso y que nota saco. */
 export interface EvaluacionComparable {
   subjectUserId: string;

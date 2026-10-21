@@ -14,7 +14,7 @@ import {
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
-import { misEvaluaciones, sobreMi } from '@/lib/performance-api';
+import { misEvaluaciones, misNominaciones, nominacionesPorAprobar, sobreMi } from '@/lib/performance-api';
 import { getMyProgress, type MyProgress } from '@/lib/learner-api';
 import { saludoDe } from '@/lib/greeting';
 import { cn } from '@/components/ui/cn';
@@ -88,10 +88,16 @@ export function LearnerShell({ children }: { children: ReactNode }) {
   */
   useEffect(() => {
     let cancelado = false;
-    void Promise.all([misEvaluaciones().catch(() => []), sobreMi().catch(() => [])])
-      .then(([porCalificar, mias]) => {
+    void Promise.all([
+      misEvaluaciones().catch(() => []),
+      sobreMi().catch(() => []),
+      // Proponer clientes internos o aprobar los de tu gente (360°) tambien es algo que hacer.
+      misNominaciones().catch(() => []),
+      nominacionesPorAprobar().catch(() => []),
+    ])
+      .then(([porCalificar, mias, aProponer, aAprobar]) => {
         if (!cancelado) {
-          setHayDesempeno(porCalificar.some((fila) => fila.status !== 'SUBMITTED') || mias.length > 0);
+          setHayDesempeno(porCalificar.some((fila) => fila.status !== 'SUBMITTED') || mias.length > 0 || aProponer.length > 0 || aAprobar.length > 0);
         }
       })
       .catch(() => undefined);

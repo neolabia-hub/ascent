@@ -376,6 +376,12 @@ function VistaEjecucion() {
   const [busqueda, setBusqueda] = useState('');
   /** El estado por el que se esta mirando. `null` = todas. */
   const [filtro, setFiltro] = useState<EstadoEjecucion | null>(null);
+  /*
+    POR TIPO DE FORMACION (2026-10-21). El analista sigue sobre todo el PLAN, y aqui salian mezcladas
+    con la induccion, las pildoras y las demas: no se sabia cuales eran del plan. Elegir un tipo deja
+    solo esas y el resumen de arriba se recalcula con ellas. Solo aparece si hay mas de un tipo.
+  */
+  const [tipo, setTipo] = useState('');
   const [bajando, setBajando] = useState(false);
 
   /*
@@ -437,6 +443,7 @@ function VistaEjecucion() {
         cuales estan. Pulsar el chip deja las que tienen al menos una, y dentro de cada una el mismo
         chip lleva a los nombres. Del numero a la persona en dos clics.
       */
+      if (tipo && (fila.typeName ?? 'Sin tipo') !== tipo) return false;
       if (filtro && conteoPorEstado(fila.resumen)[filtro] === 0) return false;
       if (!texto) return true;
       return (
@@ -445,7 +452,27 @@ function VistaEjecucion() {
         (fila.processName ?? '').toLowerCase().includes(texto)
       );
     });
-  }, [datos, busqueda, filtro]);
+  }, [datos, busqueda, filtro, tipo]);
+
+  const tipos = useMemo(
+    () => [...new Set((datos?.items ?? []).map((fila) => fila.typeName ?? 'Sin tipo'))].sort((a, b) => a.localeCompare(b, 'es')),
+    [datos],
+  );
+  /** El resumen de arriba: el de todo, o la suma de las formaciones del tipo elegido. */
+  const resumen = useMemo(() => {
+    if (!datos) return vacio();
+    if (!tipo) return datos.resumen;
+    const suma = vacio();
+    for (const fila of datos.items) {
+      if ((fila.typeName ?? 'Sin tipo') !== tipo) continue;
+      for (const clave of ['total', 'terminadas', 'enCurso', 'sinEmpezar', 'atrasadas', 'reprobadas', 'esperando', 'noRealizadas', 'eximidas'] as const) {
+        suma[clave] += fila.resumen[clave];
+      }
+    }
+    const base = suma.total - suma.eximidas;
+    suma.avancePct = base > 0 ? Math.round((suma.terminadas / base) * 100) : 0;
+    return suma;
+  }, [datos, tipo]);
 
   // El filtro VIAJA al detalle: quien pulso "atrasadas" y entra a una formacion viene a ver esas
   // mismas, no la lista entera. Tener que volver a filtrar dentro seria repetir el gesto.
@@ -486,12 +513,12 @@ function VistaEjecucion() {
               Obligaciones cumplidas
             </p>
             <p className="mt-1 font-display text-[32px] font-bold leading-none tabular-nums text-ink-900">
-              {datos.resumen.avancePct}%
+              {resumen.avancePct}%
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-4">
             <p className="text-sm text-ink-500">
-              {datos.resumen.terminadas} de {datos.resumen.total} en toda la formación viva
+              {resumen.terminadas} de {resumen.total} {tipo ? `en ${tipo}` : 'en toda la formación viva'}
             </p>
             {/*
               EL EXCEL ES LO QUE SE LLEVA EL AUDITOR: sigue arriba del todo, pero en la misma linea
@@ -506,7 +533,7 @@ function VistaEjecucion() {
           </div>
         </div>
         <div className="mt-4">
-          <BarraEjecucion resumen={datos.resumen} onFiltrar={setFiltro} activo={filtro} />
+          <BarraEjecucion resumen={resumen} onFiltrar={setFiltro} activo={filtro} />
         </div>
       </section>
 
@@ -515,6 +542,16 @@ function VistaEjecucion() {
           {filtro ? `Con ${ESTADOS[filtro].label.toLowerCase()}` : 'Por formación'}
           <span className="ml-2 text-sm font-normal text-ink-500">{filtradas.length}</span>
         </h2>
+        {tipos.length > 1 ? (
+          <Select aria-label="Tipo de formación" className="w-full sm:w-56" value={tipo} onChange={(evento) => setTipo(evento.target.value)}>
+            <option value="">Todos los tipos</option>
+            {tipos.map((nombre) => (
+              <option key={nombre} value={nombre}>
+                {nombre}
+              </option>
+            ))}
+          </Select>
+        ) : null}
         <div className="relative min-w-[240px] flex-1 sm:max-w-xs">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-300"

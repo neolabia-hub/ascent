@@ -19,6 +19,7 @@ export {
   grupoDeModeloSchema,
   asignacionManualSchema,
   importarBibliotecaSchema,
+  nominacionSchema,
 } from './schemas/performance.js';
 export type {
   PerformanceScaleCode,

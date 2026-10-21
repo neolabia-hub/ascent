@@ -4,6 +4,10 @@ import { CurrentUser, RequirePermissions } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { PerformanceService } from './performance.service.js';
 
+/** El filtro de area llega por la URL: lo que no es un id se ignora en vez de romper la consulta. */
+const areaValida = (area: string | undefined) =>
+  area && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(area) ? area : undefined;
+
 /**
  * EVALUACION DE DESEMPENO (Decision #134).
  *
@@ -166,8 +170,8 @@ export class PerformanceController {
 
   @Get('ciclos/:id/consolidado')
   @RequirePermissions('performance:read_all')
-  cycleSummary(@Param('id') id: string) {
-    return this.performance.cycleSummary(id);
+  cycleSummary(@Param('id') id: string, @Query('area') area?: string) {
+    return this.performance.cycleSummary(id, areaValida(area));
   }
 
   /**
@@ -180,8 +184,8 @@ export class PerformanceController {
   @Get('ciclos/:id/consolidado/xlsx')
   @RequirePermissions('performance:read_all')
   @Header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-  async cycleSummaryXlsx(@Param('id') id: string, @Res({ passthrough: true }) res: Response) {
-    const { archivo, nombre } = await this.performance.cycleSummaryXlsx(id);
+  async cycleSummaryXlsx(@Param('id') id: string, @Query('area') area: string | undefined, @Res({ passthrough: true }) res: Response) {
+    const { archivo, nombre } = await this.performance.cycleSummaryXlsx(id, areaValida(area));
     res.setHeader('Content-Disposition', `attachment; filename="${nombre}"`);
     return new StreamableFile(archivo);
   }
@@ -198,6 +202,54 @@ export class PerformanceController {
   @RequirePermissions('performance:read_own')
   aboutMe(@CurrentUser() user: AuthUser) {
     return this.performance.aboutMe(user);
+  }
+
+  /** Quien me evalua en cada campaña abierta: el jefe con nombre, las anonimas solo contadas. */
+  @Get('quien-me-evalua')
+  @RequirePermissions('performance:read_own')
+  quienMeEvalua(@CurrentUser() user: AuthUser) {
+    return this.performance.quienMeEvalua(user);
+  }
+
+  // ── Clientes internos por nominacion (360°): la persona propone, su jefe aprueba ──
+  // Sin permiso propio: se autoriza por IDENTIDAD (ser la persona evaluada, o su jefe en la campaña).
+
+  @Get('nominaciones/mias')
+  misNominaciones(@CurrentUser() user: AuthUser) {
+    return this.performance.misNominaciones(user);
+  }
+
+  @Get('nominaciones/personas')
+  personasParaNominar(@CurrentUser() user: AuthUser) {
+    return this.performance.personasParaNominar(user);
+  }
+
+  @Post('ciclos/:id/nominar')
+  @HttpCode(200)
+  nominar(@Param('id') id: string, @Body() body: unknown, @CurrentUser() user: AuthUser) {
+    return this.performance.nominar(id, body, user);
+  }
+
+  @Delete('nominaciones/:id')
+  quitarNominacion(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.performance.quitarNominacion(id, user);
+  }
+
+  @Get('nominaciones/por-aprobar')
+  nominacionesPorAprobar(@CurrentUser() user: AuthUser) {
+    return this.performance.nominacionesPorAprobar(user);
+  }
+
+  @Post('nominaciones/:id/aprobar')
+  @HttpCode(200)
+  aprobarNominacion(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.performance.decidirNominacion(id, true, user);
+  }
+
+  @Post('nominaciones/:id/rechazar')
+  @HttpCode(200)
+  rechazarNominacion(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.performance.decidirNominacion(id, false, user);
   }
 
   /** Mi perfil de competencias: en que soy fuerte, que desarrollar y como he ido. */

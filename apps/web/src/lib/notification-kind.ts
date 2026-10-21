@@ -38,6 +38,8 @@ const KIND_BY_EVENT: Record<string, NotificationKind> = {
   PERFORMANCE_CYCLE_OPENED: 'gestion',
   PERFORMANCE_CYCLE_REMINDER: 'gestion',
   PERFORMANCE_MANUAL_REMINDER: 'gestion',
+  // Alguien de tu equipo propuso sus clientes internos (360°): te toca aprobarlos.
+  PERFORMANCE_NOMINATION_PENDING: 'gestion',
   PERFORMANCE_REVIEW_SUBMITTED: 'formacion',
   ATTEMPTS_EXHAUSTED: 'gestion',
   // El instructor no se esta formando: le encargan dictar.
@@ -107,7 +109,8 @@ export function notificationHref(item: {
     eventType === 'PERFORMANCE_CYCLE_OPENED' ||
     eventType === 'PERFORMANCE_REVIEW_SUBMITTED' ||
     eventType === 'PERFORMANCE_CYCLE_REMINDER' ||
-    eventType === 'PERFORMANCE_MANUAL_REMINDER'
+    eventType === 'PERFORMANCE_MANUAL_REMINDER' ||
+    eventType === 'PERFORMANCE_NOMINATION_PENDING'
   )
     return '/mi-desempeno';
   if (eventType === 'OFFERING_PUBLISHED' && referenceType === 'offerings' && referenceId) {

@@ -130,6 +130,31 @@ export function RevisarAntesDeAbrir({
             </div>
           ) : null}
 
+          {vista.colaboradores && (vista.colaboradores.evaluaciones > 0 || vista.colaboradores.modelosSinGrupoDeColaborador.length > 0) ? (
+            <div className="rounded-xl bg-paper px-4 py-3 text-sm text-ink-700">
+              <p>
+                <strong className="tabular-nums">{vista.colaboradores.evaluaciones}</strong> evaluaciones de colaboradores a su jefe (incluidas arriba).
+              </p>
+              {vista.colaboradores.modelosSinGrupoDeColaborador.length > 0 ? (
+                <p className="mt-1 text-warn">
+                  Sin colaboradores en: {vista.colaboradores.modelosSinGrupoDeColaborador.join(', ')}. Ningún grupo de ese modelo tiene «Colaborador»
+                  en Visibilidad.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {ciclo.clientMode === 'NOMINATION' ? (
+            <p className="rounded-xl bg-paper px-4 py-3 text-sm leading-relaxed text-ink-700">
+              <strong>Clientes internos:</strong> al abrir, cada persona propone entre {ciclo.clientMin} y {ciclo.clientMax} en «Mi desempeño», y su
+              jefe los aprueba. Hasta que el jefe aprueba, a nadie se le pide nada.
+            </p>
+          ) : ciclo.clientMode === 'MANUAL' ? (
+            <p className="rounded-xl bg-paper px-4 py-3 text-sm leading-relaxed text-ink-700">
+              <strong>Clientes internos:</strong> después de abrir, los asignas tú con «Asignar a mano» eligiendo la perspectiva Cliente interno.
+            </p>
+          ) : null}
+
           {fuera === 0 ? (
             <p className="flex items-center gap-2 text-sm" style={{ color: 'var(--ok)' }}>
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />

@@ -24,6 +24,65 @@ abierto estaba repartido en siete documentos y saber que faltaba obligaba a leer
 
 ---
 
+## 2026-10-21 — DESEMPEÑO: «TU EVALUACIÓN» EN UN BLOQUE, RESULTADOS POR ÁREA, FILTROS Y AÑOS
+
+**NO desplegado, sin confirmar en git.** Sin migraciones ni permisos nuevos (un endpoint de lectura,
+`GET /desempeno/quien-me-evalua`, con `performance:read_own`). Detalle en `docs/modulos/desempeno.md` §12;
+guía actualizada.
+
+Pedido del usuario tras recorrer la prueba 360: que no se confunda quien lo use. Hecho:
+1. Aprendiz: «Quién te evalúa», «Lo tuyo» y «Tus clientes internos» quedan en **un solo bloque, «Tu
+   evaluación»**; abajo, lo que se hace por otros (aprobar clientes, calificar). La lista de calificar se
+   agrupa por relación (tu equipo, pares, tu jefe, clientes) y por sub-área si el equipo es grande.
+2. Arreglo: el buscador de clientes internos no mostraba los nombres (la tarjeta cortaba la lista).
+3. Resultados de campaña **por área o sub-área** (selector arriba; recorta en el servidor todo y el Excel).
+4. «Evaluación por evaluación» con **Filtros** (estado, quién califica, nota).
+5. Modelos con **filtro por año** (creado o usado) y años de uso en la lista.
+6. «Sugerir por el nombre» de niveles reconoce familias («Jefe» con «Jefaturas»), dice por qué palabra.
+7. **Plan anual:** con el plan aprobado, la cabecera (meta, objetivo, alcance) solo la corrige quien tiene
+   `plans:approve` (403 `PLAN_HEADER_NEEDS_APPROVER`); el botón «Editar» se esconde al analista. En borrador
+   la sigue editando.
+8. **Seguimiento → Ejecución:** selector de tipo de formación (para ver solo lo del plan); el resumen de
+   arriba se recalcula con el tipo elegido. El Excel sigue saliendo con el filtro de estado, sin el tipo.
+9. Guía nueva para el administrador: `docs/guias/guia-plan-y-seguimiento.html` (cada botón, vista, cifra y
+   estado del plan y del seguimiento, quién ve qué, un día del analista y las decisiones sobre Programas).
+
+**Dev limpiado con permiso del usuario:** se borraron las 36 campañas de desempeño y sus avisos, y se
+desactivaron 484 personas de prueba que habían dejado las pruebas automáticas (la lista de ids quedó en
+el scratchpad de la sesión). Hay un equipo de demostración (ver §12.8) con la campaña «Evaluación 360 de
+prueba». Ojo: la batería e2e y varios recorridos crean campañas que generan evaluaciones para TODOS los
+activos, y ensucian esa prueba.
+
+---
+
+## 2026-10-20 — DESEMPEÑO 360° COMPLETO, CON OPCIONES, Y LA NOTA 100 QUE NO CABIA
+
+**NO desplegado, sin confirmar en git.** Dos migraciones nuevas, solo de estructura y con valores por
+defecto que dejan las campañas existentes como estaban: `20261020120000_desempeno_360` y
+`20261020130000_desempeno_nota_cien`. Sin permisos nuevos. Detalle en `docs/modulos/desempeno.md` §11.
+
+Pedido del usuario: *«ejecuta todo lo que propongas para 360 completo; no depender de decisiones,
+porque los clientes pueden tener varias opciones»*.
+
+1. **Nueva campaña → «Quién evalúa y cuánto pesa en la nota final»**: una tabla con una fila por
+   perspectiva (autoevaluación, jefe 90°, pares 180°, colaboradores 270°, clientes internos 360°), su
+   peso y el porcentaje real que resulta, el alcance arriba y el mínimo de anonimato abajo.
+2. **Colaboradores (270°)** automáticos: quien tiene a la persona como jefe la califica. Ninguno, hasta
+   N o todos.
+3. **Clientes internos (360°)**: ninguno, a mano, o **la persona propone y su jefe aprueba** (estado
+   `PROPOSED`, invisible e incontable hasta aprobarse). Bloques en «Desempeño» y aviso al jefe.
+4. **Anonimato con mínimo** (de serie 3): por debajo, la persona no ve esa perspectiva aparte; su nota
+   final la incluye igual.
+5. **Informe 360° en el perfil**: puntos ciegos y fortalezas ocultas (15 puntos o más de diferencia).
+6. **Fallo de fondo, también en producción**: `performance_reviews.score` era `DECIMAL(4,2)`; una
+   evaluación con «Excelente» en todo (100) **no se podía entregar** (500). Ninguna prueba sacaba 100.
+   Lo destapó el recorrido nuevo. Arreglado con la segunda migración. **Conviene desplegarlo pronto.**
+
+Pruebas: recorrido nuevo `scripts/recorridos/desempeno-360.mjs`. Los de `desempeno-competencias` y
+`desempeno-demo` piden ahora `anonymityMin: 1` porque esperan ver un solo par por separado.
+
+---
+
 ## 2026-10-15 — DESEMPEÑO REESTRUCTURADO: COMPETENCIAS POR NIVEL, 180° HACIA 360°, PRUEBAS Y RESULTADOS
 
 **NO desplegado, sin confirmar en git.** UNA migracion, solo de estructura

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowDownRight, ArrowUpRight, Sparkles, Target } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, EyeOff, Gem, Sparkles, Target } from 'lucide-react';
 import { PERSPECTIVAS } from '@neo-pulse/shared';
 import type { Perspectiva, PerfilDeCompetencias as Perfil } from '@/lib/performance-api';
 import { cn } from '@/components/ui/cn';
@@ -63,10 +63,26 @@ export function PerfilDeCompetencias({ cargar, propio }: { cargar: () => Promise
         filas: suyas,
       };
     });
+    /*
+      COMO SE VE Y COMO LA VEN (informe 360°, 2026-10-20). Por competencia, lo que se puso la persona
+      frente al promedio de las demas perspectivas. Quince puntos o mas de diferencia es algo que hablar:
+      PUNTO CIEGO si se ve mejor de lo que la ven; FORTALEZA OCULTA si la ven mejor de lo que se ve.
+    */
+    const contraste = filas
+      .map((fila) => {
+        const propia = fila.ahora.porPerspectiva.SELF;
+        const otras = (Object.entries(fila.ahora.porPerspectiva) as [Perspectiva, number][]).filter(([rol]) => rol !== 'SELF').map(([, nota]) => nota);
+        if (propia === undefined || otras.length === 0) return null;
+        const demas = otras.reduce((suma, nota) => suma + nota, 0) / otras.length;
+        return { nombre: fila.name, propia: Math.round(propia), demas: Math.round(demas), diferencia: Math.round(propia - demas) };
+      })
+      .filter((fila): fila is NonNullable<typeof fila> => fila !== null);
     return {
       campana,
       anterior,
       grupos,
+      puntosCiegos: contraste.filter((fila) => fila.diferencia >= 15).sort((a, b) => b.diferencia - a.diferencia),
+      fortalezasOcultas: contraste.filter((fila) => fila.diferencia <= -15).sort((a, b) => a.diferencia - b.diferencia),
       fuertes: ordenadas.slice(0, 3),
       flojas: ordenadas.length > 3 ? ordenadas.slice(-3).reverse() : [],
     };
@@ -148,6 +164,31 @@ export function PerfilDeCompetencias({ cargar, propio }: { cargar: () => Promise
         ) : null}
       </div>
 
+      {vista.puntosCiegos.length > 0 || vista.fortalezasOcultas.length > 0 ? (
+        <div className="grid gap-3 md:grid-cols-2">
+          {vista.puntosCiegos.length > 0 ? (
+            <Contraste
+              titulo="Puntos ciegos"
+              explicacion={propio ? 'Te pusiste bastante más de lo que te ven los demás.' : 'Se puso bastante más de lo que la ven los demás.'}
+              icono={EyeOff}
+              color="var(--warn)"
+              filas={vista.puntosCiegos}
+              propio={propio}
+            />
+          ) : null}
+          {vista.fortalezasOcultas.length > 0 ? (
+            <Contraste
+              titulo="Fortalezas ocultas"
+              explicacion={propio ? 'Los demás te ven bastante mejor de lo que tú te ves.' : 'Los demás la ven bastante mejor de lo que se ve a sí misma.'}
+              icono={Gem}
+              color="var(--ok)"
+              filas={vista.fortalezasOcultas}
+              propio={propio}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
       {/* POR GRUPO, y dentro cada competencia con lo que dijo cada perspectiva. */}
       <div className="space-y-4">
         {vista.grupos.map((grupo) => (
@@ -199,6 +240,43 @@ export function PerfilDeCompetencias({ cargar, propio }: { cargar: () => Promise
           </section>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** Competencias donde la propia nota y la de los demas se separan 15 puntos o mas. */
+function Contraste({
+  titulo,
+  explicacion,
+  icono: Icono,
+  color,
+  filas,
+  propio,
+}: {
+  titulo: string;
+  explicacion: string;
+  icono: typeof Sparkles;
+  color: string;
+  filas: { nombre: string; propia: number; demas: number }[];
+  propio: boolean;
+}) {
+  return (
+    <div className="rounded-xl border border-line p-4">
+      <p className="flex items-center gap-2 text-sm font-semibold text-ink-900">
+        <Icono className="h-4 w-4" style={{ color }} aria-hidden="true" />
+        {titulo}
+      </p>
+      <p className="mt-0.5 text-xs text-ink-500">{explicacion}</p>
+      <ul className="mt-2 space-y-1.5">
+        {filas.slice(0, 5).map((fila) => (
+          <li key={fila.nombre} className="flex items-baseline justify-between gap-3 text-sm">
+            <span className="min-w-0 truncate text-ink-700">{fila.nombre}</span>
+            <span className="shrink-0 text-xs tabular-nums text-ink-500">
+              {propio ? 'tú' : 'propia'} <strong className="text-ink-900">{fila.propia}</strong> · los demás <strong className="text-ink-900">{fila.demas}</strong>
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

@@ -88,6 +88,21 @@ export interface Formulario {
   base: { id: string; name: string; items: ItemHeredado[]; groups: GrupoDelModelo[] } | null;
   /** Usos en campañas, y cuantos formularios cuelgan de este como base. */
   _count: { cycleForms: number; derivados: number };
+  /** Las campañas en que se uso, con su fecha de inicio: para filtrar por año. */
+  cycleForms?: { cycle: { startsAt: string } }[];
+  createdAt?: string;
+}
+
+/** Los años de un modelo: el de creacion y los de las campañas en que se uso. */
+export function aniosDelModelo(formulario: Formulario): number[] {
+  const anios = new Set((formulario.cycleForms ?? []).map((fila) => new Date(fila.cycle.startsAt).getFullYear()));
+  if (formulario.createdAt) anios.add(new Date(formulario.createdAt).getFullYear());
+  return [...anios].sort((a, b) => b - a);
+}
+
+/** Solo los años en que se uso en una campaña. */
+export function aniosDeUso(formulario: Formulario): number[] {
+  return [...new Set((formulario.cycleForms ?? []).map((fila) => new Date(fila.cycle.startsAt).getFullYear()))].sort((a, b) => b - a);
 }
 
 export type EstadoCiclo = 'DRAFT' | 'OPEN' | 'CLOSED';
@@ -121,8 +136,16 @@ export interface Ciclo {
   isTest: boolean;
   /** El jefe ve la autoevaluacion entregada al calificar. */
   managerSeesSelf?: boolean;
-  /** Pares automaticos: cuantos compañeros califican a cada persona. 0 = apagado. */
+  /** Pares automaticos (180°): cuantos compañeros califican a cada persona. 0 = apagado. */
   peerCount?: number;
+  /** Colaboradores (270°): 0 ninguno, 1-10 hasta ese numero, 100 todos los que tenga. */
+  directReportCount?: number;
+  /** Clientes internos (360°): ninguno, asignados a mano, o propuestos por la persona y aprobados por su jefe. */
+  clientMode?: 'NONE' | 'MANUAL' | 'NOMINATION';
+  clientMin?: number;
+  clientMax?: number;
+  /** Respuestas minimas de una perspectiva anonima para que la persona la vea por separado. */
+  anonymityMin?: number;
   _count: { reviews: number };
   /**
    * LAS CIFRAS DE LA CAMPAÑA, en la propia lista (2026-09-09). Las mismas que el consolidado y el
@@ -262,6 +285,31 @@ export interface VistaPrevia {
   sinFormulario: (AperturaDeCiclo['sinFormulario'][number] & { nombre: string | null })[];
   /** Los pares que se generarian, quien se queda sin pares y que modelos no tienen grupos para ellos. */
   pares?: { evaluaciones: number; sinPares: number; modelosSinGrupoDePar: string[] };
+  /** Los colaboradores (270°) que se generarian y que modelos no tienen grupos para ellos. */
+  colaboradores?: { evaluaciones: number; modelosSinGrupoDeColaborador: string[] };
+}
+
+/** Mis clientes internos propuestos en una campaña abierta que pide nominacion. */
+export interface MisNominaciones {
+  ciclo: { id: string; name: string; endsAt: string; clientMin: number; clientMax: number; isTest: boolean };
+  propuestas: { id: string; evaluatorUserId: string; nombre: string | null; aprobada: boolean }[];
+}
+
+/** Quien me evalua en una campaña abierta: el jefe con nombre; pares, colaboradores y clientes solo contados. */
+export interface QuienMeEvalua {
+  ciclo: { id: string; name: string; endsAt: string; anonymityMin: number; clientMode: 'NONE' | 'MANUAL' | 'NOMINATION' };
+  jefes: { nombre: string | null; entregada: boolean }[];
+  autoevaluacion: { entregada: boolean } | null;
+  anonimas: { rol: 'PEER' | 'DIRECT_REPORT' | 'CLIENT'; asignadas: number; respondidas: number }[];
+}
+
+/** Una propuesta de alguien de mi equipo, por aprobar. */
+export interface NominacionPorAprobar {
+  id: string;
+  cycleId: string;
+  campana: string;
+  persona: string | null;
+  cliente: string | null;
 }
 
 export const MOTIVOS_SIN_EVALUADOR: Record<AperturaDeCiclo['sinEvaluador'][number]['motivo'], string> = {
@@ -356,6 +404,10 @@ export interface Consolidado extends CifrasDeCiclo {
   promedioFinal?: number | null;
   pesos?: Partial<Record<Perspectiva, number>>;
   items: Evaluacion[];
+  /** Las areas y sub-areas de la gente de la campaña (entera), para filtrar. `parentId` null = area grande. */
+  areas?: { id: string; name: string; parentId: string | null; personas: number }[];
+  /** El area por la que viene filtrado, o null si es la campaña entera. */
+  areaId?: string | null;
 }
 
 export interface ResultadoDePersona {
@@ -432,6 +484,36 @@ export function competenciasDe(userId: string): Promise<PerfilDeCompetencias> {
   return apiFetch(`/desempeno/personas/${userId}/competencias`, { method: 'GET' });
 }
 
+export function misNominaciones(): Promise<MisNominaciones[]> {
+  return apiFetch('/desempeno/nominaciones/mias', { method: 'GET' });
+}
+
+export function personasParaNominar(): Promise<
+  { id: string; fullName: string; documentNumber: string; jobTitle: { id: string; name: string } | null; area: { id: string; name: string } | null }[]
+> {
+  return apiFetch('/desempeno/nominaciones/personas', { method: 'GET' });
+}
+
+export function quienMeEvalua(): Promise<QuienMeEvalua[]> {
+  return apiFetch('/desempeno/quien-me-evalua', { method: 'GET' });
+}
+
+export function nominar(cycleId: string, evaluatorUserIds: string[]): Promise<MisNominaciones[]> {
+  return apiFetch(`/desempeno/ciclos/${cycleId}/nominar`, { method: 'POST', body: { evaluatorUserIds } });
+}
+
+export function quitarNominacion(id: string): Promise<{ ok: true }> {
+  return apiFetch(`/desempeno/nominaciones/${id}`, { method: 'DELETE' });
+}
+
+export function nominacionesPorAprobar(): Promise<NominacionPorAprobar[]> {
+  return apiFetch('/desempeno/nominaciones/por-aprobar', { method: 'GET' });
+}
+
+export function decidirNominacion(id: string, aprobar: boolean): Promise<{ ok: true }> {
+  return apiFetch(`/desempeno/nominaciones/${id}/${aprobar ? 'aprobar' : 'rechazar'}`, { method: 'POST' });
+}
+
 export function personasParaElegir(): Promise<
   { id: string; fullName: string; documentNumber: string; jobTitle: { id: string; name: string } | null; area: { id: string; name: string } | null }[]
 > {
@@ -480,8 +562,8 @@ export function cerrarCiclo(id: string): Promise<Ciclo> {
   return apiFetch(`/desempeno/ciclos/${id}/cerrar`, { method: 'POST' });
 }
 
-export function getConsolidado(id: string): Promise<Consolidado> {
-  return apiFetch(`/desempeno/ciclos/${id}/consolidado`, { method: 'GET' });
+export function getConsolidado(id: string, areaId?: string | null): Promise<Consolidado> {
+  return apiFetch(`/desempeno/ciclos/${id}/consolidado${areaId ? `?area=${areaId}` : ''}`, { method: 'GET' });
 }
 
 /**
@@ -490,10 +572,10 @@ export function getConsolidado(id: string): Promise<Consolidado> {
  * El nombre lo decide el servidor —lleva ciclo y fecha— y llega en la cabecera del archivo, asi que
  * aqui no se inventa uno: dos sitios nombrando el mismo fichero acaban discrepando.
  */
-export function descargarConsolidadoXlsx(id: string, nombreCiclo: string): Promise<void> {
+export function descargarConsolidadoXlsx(id: string, nombreCiclo: string, areaId?: string | null): Promise<void> {
   const limpio = nombreCiclo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 60) || 'ciclo';
   const hoy = new Date().toISOString().slice(0, 10);
-  return descargarArchivo(`/desempeno/ciclos/${id}/consolidado/xlsx`, `desempeno-${limpio}-${hoy}.xlsx`);
+  return descargarArchivo(`/desempeno/ciclos/${id}/consolidado/xlsx${areaId ? `?area=${areaId}` : ''}`, `desempeno-${limpio}-${hoy}.xlsx`);
 }
 
 // ── Evaluar y leer lo propio ──────────────────────────────────────────────

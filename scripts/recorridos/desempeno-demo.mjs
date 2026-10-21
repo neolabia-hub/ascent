@@ -108,6 +108,8 @@ const ciclo = exigir(
     endsAt: new Date(hoy.getTime() + 30 * 864e5).toISOString(),
     perspectiveWeights: { MANAGER: 70, SELF: 30, PEER: 0 },
     isTest: true,
+    // La demo lleva un solo par: con el minimo de serie (3) no se veria por separado.
+    anonymityMin: 1,
   }),
   'campaña',
 );

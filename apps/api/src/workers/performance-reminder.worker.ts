@@ -83,7 +83,8 @@ export class PerformanceReminderWorker {
 
       // Quien tiene algo SIN entregar en este ciclo.
       const pendientes = await db.performanceReview.findMany({
-        where: { cycleId: ciclo.id, status: { not: 'SUBMITTED' } },
+        // Ni lo entregado ni lo propuesto sin aprobar: a quien todavia no se le ha pedido nada no se le recuerda.
+        where: { cycleId: ciclo.id, status: { in: ['PENDING', 'IN_PROGRESS'] } },
         select: { evaluatorUserId: true },
       });
       if (pendientes.length === 0) continue;

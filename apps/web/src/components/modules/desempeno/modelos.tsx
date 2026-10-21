@@ -38,6 +38,8 @@ import {
   type CompetenciaDeBiblioteca,
 } from '@neo-pulse/shared';
 import {
+  aniosDeUso,
+  aniosDelModelo,
   borrarFormulario,
   crearCompetencia,
   guardarFormulario,
@@ -224,9 +226,11 @@ export function Modelos({ onFoco }: { onFoco?: (enFoco: boolean) => void } = {})
   const [filtroNivel, setFiltroNivel] = useState('');
   const [filtroEstado, setFiltroEstado] = useState<'ACTIVOS' | 'INACTIVOS' | 'TODOS'>('ACTIVOS');
   const [filtroUso, setFiltroUso] = useState<'TODOS' | 'EN_USO' | 'SIN_USAR'>('TODOS');
+  // POR AÑO (2026-10-21): el año en que se creo o en que se uso en una campaña.
+  const [filtroAnio, setFiltroAnio] = useState('');
   const { vista, setVista, fijada, alternarCandado } = useVista('desempeno.modelos', VISTAS_DE_MODELOS);
   const herramientas = useHerramientas('desempeno.modelos');
-  const filtrosDeModelos = (filtroNivel ? 1 : 0) + (filtroEstado !== 'ACTIVOS' ? 1 : 0) + (filtroUso !== 'TODOS' ? 1 : 0) + (busca.trim() ? 1 : 0);
+  const filtrosDeModelos = (filtroNivel ? 1 : 0) + (filtroEstado !== 'ACTIVOS' ? 1 : 0) + (filtroUso !== 'TODOS' ? 1 : 0) + (filtroAnio ? 1 : 0) + (busca.trim() ? 1 : 0);
   useEffect(() => onFoco?.(abierto !== null), [abierto, onFoco]);
 
   const cargar = () => {
@@ -249,6 +253,7 @@ export function Modelos({ onFoco }: { onFoco?: (enFoco: boolean) => void } = {})
 
   if (!formularios) return <Skeleton className="h-64 w-full rounded-xl" />;
 
+  const aniosDeModelos = [...new Set(formularios.flatMap(aniosDelModelo))].sort((a, b) => b - a);
   const termino = busca.trim().toLowerCase();
   const filtrados = formularios.filter((formulario) => {
     if (filtroEstado === 'ACTIVOS' && !formulario.active) return false;
@@ -257,6 +262,7 @@ export function Modelos({ onFoco }: { onFoco?: (enFoco: boolean) => void } = {})
     if (filtroUso === 'SIN_USAR' && formulario._count.cycleForms > 0) return false;
     if (filtroNivel === 'GENERAL' && (formulario.jobLevels.length > 0 || formulario.jobTitles.length > 0)) return false;
     if (filtroNivel && filtroNivel !== 'GENERAL' && !formulario.jobLevels.some((fila) => fila.jobLevelId === filtroNivel)) return false;
+    if (filtroAnio && !aniosDelModelo(formulario).includes(Number(filtroAnio))) return false;
     if (!termino) return true;
     const competencias = (formulario.groups.length ? formulario.groups.flatMap((grupo) => grupo.items) : formulario.items)
       .map((item) => item.competency.name)
@@ -363,6 +369,7 @@ export function Modelos({ onFoco }: { onFoco?: (enFoco: boolean) => void } = {})
                         setFiltroNivel('');
                         setFiltroEstado('ACTIVOS');
                         setFiltroUso('TODOS');
+                        setFiltroAnio('');
                       }}
                     >
                       <OpcionesDeFiltro
@@ -391,6 +398,14 @@ export function Modelos({ onFoco }: { onFoco?: (enFoco: boolean) => void } = {})
                           { valor: 'SIN_USAR', rotulo: 'Sin usar' },
                         ]}
                       />
+                      {aniosDeModelos.length > 0 ? (
+                        <OpcionesDeFiltro
+                          titulo="Año (creado o usado)"
+                          valor={filtroAnio}
+                          onCambiar={setFiltroAnio}
+                          opciones={[{ valor: '', rotulo: 'Todos' }, ...aniosDeModelos.map((anio) => ({ valor: String(anio), rotulo: String(anio) }))]}
+                        />
+                      ) : null}
                     </BotonDeFiltros>
                   </>
                 ) : null}
@@ -401,7 +416,7 @@ export function Modelos({ onFoco }: { onFoco?: (enFoco: boolean) => void } = {})
                 </Button>
               </div>
             </div>
-            {filtroNivel || filtroEstado !== 'ACTIVOS' || filtroUso !== 'TODOS' ? (
+            {filtroNivel || filtroEstado !== 'ACTIVOS' || filtroUso !== 'TODOS' || filtroAnio ? (
               <div className="flex flex-wrap items-center gap-2">
                 {filtroNivel ? (
                   <EtiquetaDeFiltro
@@ -415,6 +430,7 @@ export function Modelos({ onFoco }: { onFoco?: (enFoco: boolean) => void } = {})
                 {filtroUso !== 'TODOS' ? (
                   <EtiquetaDeFiltro texto={filtroUso === 'EN_USO' ? 'Usados en campañas' : 'Sin usar'} onQuitar={() => setFiltroUso('TODOS')} />
                 ) : null}
+                {filtroAnio ? <EtiquetaDeFiltro texto={`Año ${filtroAnio}`} onQuitar={() => setFiltroAnio('')} /> : null}
               </div>
             ) : null}
           </div>
@@ -444,7 +460,10 @@ export function Modelos({ onFoco }: { onFoco?: (enFoco: boolean) => void } = {})
                       <Td className="text-sm text-ink-700">{aQuienAplica(formulario)}</Td>
                       <Td className="text-right tabular-nums text-ink-700">{formulario.groups.length || '—'}</Td>
                       <Td className="text-right tabular-nums text-ink-700">{totalDeCompetencias(formulario)}</Td>
-                      <Td className="text-right tabular-nums text-ink-700">{formulario._count.cycleForms}</Td>
+                      <Td className="text-right tabular-nums text-ink-700">
+                        {formulario._count.cycleForms}
+                        {aniosDeUso(formulario).length > 0 ? <span className="block text-xs text-ink-500">{aniosDeUso(formulario).join(', ')}</span> : null}
+                      </Td>
                       <Td className="text-right">
                         <AccionesDeModelo
                           formulario={formulario}
@@ -587,6 +606,8 @@ function ClasificarCargos({
   const [hechos, setHechos] = useState<Map<string, string>>(new Map());
   /** El nivel que se propone para cada cargo por su nombre. Se revisa antes de aplicar. */
   const [sugerencias, setSugerencias] = useState<Map<string, string>>(new Map());
+  /** La palabra del cargo por la que se sugirio su nivel: se enseña para revisarla. */
+  const [porQue, setPorQue] = useState<Map<string, string>>(new Map());
 
   const nivelDe = (cargo: CatalogRow) => hechos.get(cargo.id) ?? cargo.jobLevelId ?? null;
   const termino = busca.trim().toLowerCase();
@@ -609,6 +630,15 @@ function ClasificarCargos({
     «analista», «Auxiliares» → «auxiliar», «Directores» → «director»—. Es una propuesta: queda
     marcada y a la vista para revisarla, y lo que no encaja se queda sin marcar.
   */
+  /*
+    Y LAS FAMILIAS DE PALABRAS (2026-10-21, pedido del cliente: \u00abhay un cargo que se llama Jefe y el
+    nivel Jefaturas, y no lo sugiere\u00bb). Ademas de la raiz, dos palabras encajan si comparten las
+    primeras CINCO letras (\u00abDirectora\u00bb y \u00abDirectivos\u00bb, \u00abGerente\u00bb y \u00abGerencial\u00bb, \u00abOperario\u00bb y
+    \u00abOperativo\u00bb) o si son de la misma familia conocida, aunque sea corta (\u00abJefe\u00bb y \u00abJefatura\u00bb). Con
+    menos de cinco letras en comun y sin familia no se sugiere nada: \u00abProfesional\u00bb y \u00abProgramador\u00bb
+    comparten tres y no son lo mismo. Sigue siendo una propuesta que se revisa, nunca toca un cargo que
+    ya tiene nivel, y dice por que palabra se sugirio.
+  */
   const sugerir = () => {
     const normal = (texto: string) =>
       texto
@@ -617,14 +647,33 @@ function ClasificarCargos({
         .toLowerCase()
         .trim();
     const raiz = (palabra: string) => (palabra.endsWith('es') && palabra.length > 5 ? palabra.slice(0, -2) : palabra.endsWith('s') ? palabra.slice(0, -1) : palabra);
+    const FAMILIAS = ['jef', 'lider', 'supervis', 'coordin', 'geren', 'direct', 'auxiliar', 'asistent', 'operari', 'operativ', 'analist', 'tecnic', 'profesional', 'especialist', 'conductor', 'practicant', 'aprendiz'];
+    const familia = (palabra: string) => FAMILIAS.find((inicio) => palabra.startsWith(inicio)) ?? null;
+    const comun = (a: string, b: string) => {
+      let i = 0;
+      while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+      return i;
+    };
+    const encajan = (cargo: string, nivel: string) =>
+      cargo.length >= 3 &&
+      nivel.length >= 3 &&
+      (cargo.startsWith(nivel) || nivel.startsWith(cargo) || comun(cargo, nivel) >= 5 || (familia(cargo) !== null && familia(cargo) === familia(nivel))) &&
+      // Sin familia, una palabra de 3 letras sola no basta para sugerir.
+      (familia(cargo) !== null || Math.min(cargo.length, nivel.length) >= 4);
     const raices = niveles.flatMap((fila) => normal(fila.name).split(/\s+/).map((palabra) => ({ id: fila.id, raiz: raiz(palabra) })));
     const nuevas = new Map<string, string>();
+    const motivos = new Map<string, string>();
     for (const cargo of cargos) {
       if (nivelDe(cargo)) continue;
-      const primera = raiz(normal(cargo.name).split(/\s+/)[0] ?? '');
-      const encaja = raices.find((candidata) => candidata.raiz.length >= 4 && (primera.startsWith(candidata.raiz) || candidata.raiz.startsWith(primera)));
-      if (encaja && primera.length >= 4) nuevas.set(cargo.id, encaja.id);
+      const original = normal(cargo.name).split(/\s+/)[0] ?? '';
+      const primera = raiz(original);
+      const encaja = raices.find((candidata) => encajan(primera, candidata.raiz));
+      if (encaja) {
+        nuevas.set(cargo.id, encaja.id);
+        motivos.set(cargo.id, cargo.name.trim().split(/\s+/)[0] ?? original);
+      }
     }
+    setPorQue(motivos);
     setSugerencias(nuevas);
     setMarcados(new Set(nuevas.keys()));
     setSoloSinNivel(true);
@@ -770,6 +819,7 @@ function ClasificarCargos({
                         style={{ backgroundColor: 'var(--brand-primary-soft)', color: 'var(--brand-primary)' }}
                       >
                         sugerido: {niveles.find((fila) => fila.id === sugerencias.get(cargo.id))?.name}
+                        {porQue.get(cargo.id) ? <span className="font-normal opacity-80"> · por «{porQue.get(cargo.id)}»</span> : null}
                       </span>
                     ) : (
                       <span className="shrink-0 text-xs text-ink-500">

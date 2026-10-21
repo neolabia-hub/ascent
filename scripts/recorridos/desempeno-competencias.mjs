@@ -140,6 +140,8 @@ try {
     isTest: true,
     managerSeesSelf: true,
     peerCount: 2,
+    // Con un solo par, la persona solo lo ve por separado si el minimo de anonimato es 1 (el de serie es 3).
+    anonymityMin: 1,
   });
   comprobar(ciclo.ok && ciclo.cuerpo?.isTest === true, 'se crea marcada como prueba', `${ciclo.estado} ${JSON.stringify(ciclo.cuerpo).slice(0, 200)}`);
   creado.cicloId = ciclo.cuerpo?.id ?? null;

@@ -2328,6 +2328,9 @@ enum PerformanceReviewStatus {
   PENDING
   IN_PROGRESS
   SUBMITTED
+  /// Propuesta por la persona evaluada (clientes internos por nominacion) y sin aprobar por su jefe.
+  /// No la ve el evaluador y no cuenta en nada hasta que pasa a PENDING.
+  PROPOSED
 }
 
 /// QUE se evalua. Catalogo del tenant, editable desde la interfaz: es lo que hace el modulo
@@ -2516,6 +2519,17 @@ model PerformanceCycle {
   /// PARES AUTOMATICOS (2026-10-19): cuantos compañeros califican a cada persona —mismo nivel y misma
   /// sub-area, o area si no tiene—. 0 = apagado.
   peerCount Int @default(0) @map("peer_count")
+  /// COLABORADORES (270°, 2026-10-20): quienes tienen a la persona como jefe la califican.
+  /// 0 = ninguno, 1-10 = hasta ese numero, 100 = todos.
+  directReportCount Int @default(0) @map("direct_report_count")
+  /// CLIENTES INTERNOS (360°): NONE, MANUAL (los asigna quien administra) o NOMINATION (la persona
+  /// propone entre `clientMin` y `clientMax` y su jefe aprueba).
+  clientMode String @default("NONE") @map("client_mode")
+  clientMin  Int    @default(3) @map("client_min")
+  clientMax  Int    @default(5) @map("client_max")
+  /// Respuestas minimas de pares, colaboradores o clientes para que la persona evaluada las vea: con
+  /// una sola sabria quien fue. 1 = sin minimo (las campañas de antes).
+  anonymityMin Int @default(1) @map("anonymity_min")
 
   /// LOS FORMULARIOS DE LA CAMPANA (Decision #139). Varios, no uno: el de conductores y el de
   /// analistas son la MISMA campana, y obligar a abrir un ciclo por cada uno partia el consolidado
@@ -2585,8 +2599,9 @@ model PerformanceReview {
   status          PerformanceReviewStatus @default(PENDING)
 
   /// Promedio ponderado de las respuestas con escala. `null` mientras no se haya entregado o si el
-  /// formulario era solo texto.
-  score       Decimal?  @db.Decimal(4, 2)
+  /// formulario era solo texto. (5, 2) y no (4, 2): con grados la nota va de 0 a 100, y «Excelente»
+  /// en todo da 100, que en (4, 2) desbordaba y la entrega fallaba (2026-10-20).
+  score       Decimal?  @db.Decimal(5, 2)
   comment     String?
   submittedAt DateTime? @map("submitted_at")
 

@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type PlanItemStatus } from '@prisma/client';
 import type {
   AddPlanItemInput,
@@ -235,6 +235,17 @@ export class PlansService {
       });
     }
     if (plan.status !== 'DRAFT') {
+      /*
+        LA CABECERA APROBADA ES DE QUIEN APRUEBA (2026-10-21). La meta, el objetivo y el alcance son lo
+        que se aprobo: si quien gestiona el dia a dia (el analista, con `plans:manage`) pudiera cambiarlos
+        despues, la aprobacion no valdria nada. En borrador si los edita: es quien arma el plan.
+      */
+      if (!actor.hasPermission('plans:approve')) {
+        throw new ForbiddenException({
+          code: 'PLAN_HEADER_NEEDS_APPROVER',
+          message: 'El plan ya esta aprobado: su meta, objetivo y alcance solo los corrige quien puede aprobar planes.',
+        });
+      }
       if (!input.justification) {
         throw new ConflictException({
           code: 'PLAN_JUSTIFICATION_REQUIRED',
