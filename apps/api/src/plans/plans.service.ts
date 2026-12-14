@@ -118,6 +118,7 @@ export class PlansService {
               select: {
                 id: true,
                 code: true,
+                name: true,
                 kind: true,
                 status: true,
                 scheduledDate: true,

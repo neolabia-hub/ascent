@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   Search,
+  SlidersHorizontal,
   ShieldCheck,
   Upload,
   UserCheck,
@@ -52,6 +53,7 @@ import { Select } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Popover } from '@/components/ui/popover';
 import { StatusPill } from '@/components/ui/status-pill';
+import { formatDate } from '@/lib/format';
 import { Table, TablePagination, TBody, Td, Th, THead, Tr } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
 
@@ -87,6 +89,29 @@ export default function UsuariosPage() {
   // Filtros y datos
   const [q, setQ] = useState('');
   const [areaFilter, setAreaFilter] = useState('');
+  /** Cargo, regional e inicio de sesion (2026-12-14): con mil personas, el area sola no basta. */
+  const [cargoFilter, setCargoFilter] = useState('');
+  const [regionalFilter, setRegionalFilter] = useState('');
+  const [sesionFilter, setSesionFilter] = useState<'' | 'NUNCA' | 'SI' | 'HACE_30'>('');
+  /** Los de «Más filtros», juntos: se cuentan y se limpian de una vez. */
+  const MAS_VACIO = {
+    servicio: '',
+    tipoCargo: '',
+    vinculacion: '',
+    rol: '',
+    jefe: '',
+    estado: '' as '' | 'true' | 'false',
+    correo: '' as '' | 'SIN' | 'CON',
+    desde: '',
+    hasta: '',
+  };
+  const [mas, setMas] = useState(MAS_VACIO);
+  const ponerMas = (parcial: Partial<typeof MAS_VACIO>) => {
+    setMas((previo) => ({ ...previo, ...parcial }));
+    setPage(1);
+  };
+  const [tiposDeCargo, setTiposDeCargo] = useState<CatalogRow[]>([]);
+  const [roles, setRoles] = useState<Array<{ code: string; name: string }>>([]);
   /*
     SOLO QUIEN NO TIENE FECHA DE INGRESO (2026-10-06). La reinduccion automatica cuenta desde esa
     fecha, y el aviso de Quiénes trae aqui con `?sinIngreso=1` para completarla. Se lee de la
@@ -97,6 +122,21 @@ export default function UsuariosPage() {
     if (new URLSearchParams(window.location.search).get('sinIngreso') === '1') setSinIngreso(true);
   }, []);
   const [page, setPage] = useState(1);
+  /** Cuantos filtros estan puestos DENTRO de «Más filtros» (el servicio va a la vista). */
+  const cuantosMas =
+    [cargoFilter, regionalFilter, mas.servicio, mas.tipoCargo, mas.vinculacion, mas.rol, mas.jefe, mas.estado, mas.correo, mas.desde, mas.hasta].filter(Boolean).length +
+    (sinIngreso ? 1 : 0);
+  const hayFiltros = Boolean(q || areaFilter || sesionFilter) || cuantosMas > 0;
+  const limpiarFiltros = () => {
+    setQ('');
+    setAreaFilter('');
+    setCargoFilter('');
+    setRegionalFilter('');
+    setSesionFilter('');
+    setSinIngreso(false);
+    setMas(MAS_VACIO);
+    setPage(1);
+  };
   const [data, setData] = useState<UsersPage | null>(null);
   const [areas, setAreas] = useState<CatalogRow[]>([]);
   const [jobTitles, setJobTitles] = useState<CatalogRow[]>([]);
@@ -168,9 +208,21 @@ export default function UsuariosPage() {
       const result = await listUsers({
         q: q || undefined,
         areaId: areaFilter || undefined,
+        jobTitleId: cargoFilter || undefined,
+        regionalId: regionalFilter || undefined,
+        sesion: sesionFilter || undefined,
+        serviceId: mas.servicio || undefined,
+        jobTitleTypeId: mas.tipoCargo || undefined,
+        employmentType: (mas.vinculacion || undefined) as 'DIRECTO' | 'CONTRATISTA' | 'TEMPORAL' | 'EN_MISION' | undefined,
+        managerUserId: mas.jefe || undefined,
+        roleCode: mas.rol || undefined,
+        correo: mas.correo || undefined,
+        ingresoDesde: mas.desde || undefined,
+        ingresoHasta: mas.hasta || undefined,
         sinFechaDeIngreso: sinIngreso ? 'true' : undefined,
         // Solo activos: es la cifra que da el aviso, y a un inactivo no le nace ninguna obligacion.
-        active: sinIngreso ? 'true' : undefined,
+        // Estado elegido a mano; si no, solo activas cuando se busca a quien le falta algo.
+        active: mas.estado || (sinIngreso || sesionFilter ? 'true' : undefined),
         page,
         pageSize: PAGE_SIZE,
       });
@@ -179,7 +231,7 @@ export default function UsuariosPage() {
     } catch (error) {
       showToast({ kind: 'danger', title: 'No se pudo cargar el listado de personas', description: motivoDelError(error) });
     }
-  }, [q, areaFilter, sinIngreso, page, showToast]);
+  }, [q, areaFilter, cargoFilter, regionalFilter, sesionFilter, mas, sinIngreso, page, showToast]);
 
   useEffect(() => {
     void load();
@@ -191,12 +243,16 @@ export default function UsuariosPage() {
     void listCatalog('regionals').then((r) => setRegionals(r.filter((a) => a.active)));
     void listCatalog('processes').then((r) => setProcesses(r.filter((a) => a.active)));
     void listCatalog('services').then((r) => setServices(r.filter((a) => a.active)));
+    void listCatalog('job-title-types').then((r) => setTiposDeCargo(r.filter((a) => a.active))).catch(() => undefined);
     // Para el jefe inmediato. Si quien edita no puede listar personas, el campo se queda sin opciones.
     void listPickableUsers()
       .then(setPersonas)
       .catch(() => undefined);
     void listRoles()
-      .then((rows) => setRolePermissions(Object.fromEntries(rows.map((row) => [row.code, row.permissionCodes]))))
+      .then((rows) => {
+        setRolePermissions(Object.fromEntries(rows.map((row) => [row.code, row.permissionCodes])));
+        setRoles(rows.filter((row) => row.active).map((row) => ({ code: row.code, name: row.name })));
+      })
       .catch(() => undefined);
   }, []);
 
@@ -466,7 +522,12 @@ export default function UsuariosPage() {
         </div>
       </div>
 
-      <div className="mb-4 flex flex-wrap gap-2">
+      {/*
+        LOS FILTROS DE PERSONAS (2026-12-14): uno por cada dato de la ficha, pedido por el cliente.
+        A la vista los que mas se usan; el resto en «Más filtros», con el numero de los que estan
+        puestos para que un filtro escondido no deje la lista corta sin que nadie sepa por que.
+      */}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-300" />
           <Input
@@ -476,39 +537,170 @@ export default function UsuariosPage() {
             className="w-72 pl-9"
           />
         </div>
-        <Select value={areaFilter} onChange={(e) => { setAreaFilter(e.target.value); setPage(1); }} className="w-56">
-          <option value="">Todas las areas</option>
+        <Select aria-label="Área" value={areaFilter} onChange={(e) => { setAreaFilter(e.target.value); setPage(1); }} className="w-52">
+          <option value="">Todas las áreas</option>
           {/* Con su rama: desde que hay sub-áreas, «Nómina» a secas no dice de dónde cuelga. */}
           {areas.map((a) => (
             <option key={a.id} value={a.id}>{nombreConRama(a, areas)}</option>
           ))}
         </Select>
+        {/*
+          INICIO DE SESION: a quien hay que llamar para que entre. Distinto de la fecha de ingreso a la
+          empresa, que esta en «Más filtros».
+        */}
         <Select
-          aria-label="Fecha de ingreso"
-          value={sinIngreso ? 'SIN' : ''}
-          onChange={(e) => { setSinIngreso(e.target.value === 'SIN'); setPage(1); }}
+          aria-label="Inicio de sesión"
+          value={sesionFilter}
+          onChange={(e) => { setSesionFilter(e.target.value as typeof sesionFilter); setPage(1); }}
           className="w-56"
         >
-          <option value="">Con o sin fecha de ingreso</option>
-          <option value="SIN">Activos sin fecha de ingreso</option>
+          <option value="">Con o sin inicio de sesión</option>
+          <option value="NUNCA">Activos que nunca han entrado</option>
+          <option value="SI">Activos que ya entraron</option>
+          <option value="HACE_30">Activos sin entrar hace más de 30 días</option>
         </Select>
+        <Popover
+          etiqueta={cuantosMas > 0 ? `Filtros (${cuantosMas})` : 'Filtros'}
+          ancho="w-[min(92vw,560px)]"
+          className="p-4"
+          botonClassName={cn(
+            'focus-ring flex h-10 items-center gap-1.5 rounded-[10px] border px-3 text-sm transition-colors duration-150',
+            cuantosMas > 0 ? 'border-transparent bg-[var(--brand-primary)] text-white' : 'border-line-strong bg-surface text-ink-700 hover:bg-paper',
+          )}
+          boton={() => (
+            <>
+              <SlidersHorizontal size={15} aria-hidden="true" />
+              Filtros{cuantosMas > 0 ? ` (${cuantosMas})` : ''}
+            </>
+          )}
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field htmlFor="f-cargo" label="Cargo">
+              <Select id="f-cargo" value={cargoFilter} onChange={(e) => { setCargoFilter(e.target.value); setPage(1); }}>
+                <option value="">Todos</option>
+                {jobTitles.map((cargo) => (
+                  <option key={cargo.id} value={cargo.id}>{cargo.name}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field htmlFor="f-regional" label="Regional">
+              <Select id="f-regional" value={regionalFilter} onChange={(e) => { setRegionalFilter(e.target.value); setPage(1); }}>
+                <option value="">Todas</option>
+                {regionals.map((regional) => (
+                  <option key={regional.id} value={regional.id}>{regional.name}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field htmlFor="f-servicio" label="Servicio">
+              <Select id="f-servicio" value={mas.servicio} onChange={(e) => ponerMas({ servicio: e.target.value })}>
+                <option value="">Todos</option>
+                {services.map((servicio) => (
+                  <option key={servicio.id} value={servicio.id}>{servicio.name}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field htmlFor="f-tipo" label="Tipo de cargo">
+              <Select id="f-tipo" value={mas.tipoCargo} onChange={(e) => ponerMas({ tipoCargo: e.target.value })}>
+                <option value="">Todos</option>
+                {tiposDeCargo.map((tipo) => (
+                  <option key={tipo.id} value={tipo.id}>{tipo.name}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field htmlFor="f-vinc" label="Vinculación">
+              <Select id="f-vinc" value={mas.vinculacion} onChange={(e) => ponerMas({ vinculacion: e.target.value })}>
+                <option value="">Todas</option>
+                <option value="DIRECTO">Directo</option>
+                <option value="CONTRATISTA">Contratista</option>
+                <option value="TEMPORAL">Temporal</option>
+                <option value="EN_MISION">En misión</option>
+              </Select>
+            </Field>
+            <Field htmlFor="f-rol" label="Rol en la plataforma">
+              <Select id="f-rol" value={mas.rol} onChange={(e) => ponerMas({ rol: e.target.value })}>
+                <option value="">Todos</option>
+                {roles.map((rol) => (
+                  <option key={rol.code} value={rol.code}>{rol.name}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field htmlFor="f-estado" label="Estado">
+              <Select id="f-estado" value={mas.estado} onChange={(e) => ponerMas({ estado: e.target.value as '' | 'true' | 'false' })}>
+                <option value="">Activas e inactivas</option>
+                <option value="true">Activas</option>
+                <option value="false">Inactivas</option>
+              </Select>
+            </Field>
+            <Field htmlFor="f-jefe" label="Jefe inmediato" className="sm:col-span-2">
+              <PersonPicker
+                id="f-jefe"
+                people={personas}
+                value={mas.jefe || null}
+                onChange={(personId) => ponerMas({ jefe: personId ?? '' })}
+                placeholder="Cualquiera"
+              />
+            </Field>
+            <Field htmlFor="f-correo" label="Correo">
+              <Select id="f-correo" value={mas.correo} onChange={(e) => ponerMas({ correo: e.target.value as '' | 'SIN' | 'CON' })}>
+                <option value="">Con o sin correo</option>
+                <option value="SIN">Sin correo: no les llegan avisos</option>
+                <option value="CON">Con correo</option>
+              </Select>
+            </Field>
+            <Field htmlFor="f-sin-ingreso" label="Fecha de ingreso">
+              <Select
+                id="f-sin-ingreso"
+                value={sinIngreso ? 'SIN' : ''}
+                onChange={(e) => { setSinIngreso(e.target.value === 'SIN'); setPage(1); }}
+              >
+                <option value="">Con o sin fecha de ingreso</option>
+                <option value="SIN">Activos sin fecha de ingreso</option>
+              </Select>
+            </Field>
+            <Field htmlFor="f-desde" label="Ingresaron desde">
+              <Input id="f-desde" type="date" value={mas.desde} onChange={(e) => ponerMas({ desde: e.target.value })} />
+            </Field>
+            <Field htmlFor="f-hasta" label="Ingresaron hasta">
+              <Input id="f-hasta" type="date" value={mas.hasta} onChange={(e) => ponerMas({ hasta: e.target.value })} />
+            </Field>
+          </div>
+        </Popover>
+        {hayFiltros ? (
+          <Button variant="ghost" size="sm" onClick={limpiarFiltros}>
+            Limpiar filtros
+          </Button>
+        ) : null}
       </div>
 
       {!data ? (
         <Skeleton className="h-96 w-full" />
       ) : data.total === 0 ? (
         <div className="card">
-          <EmptyState
-            icon={UserRound}
-            title="Sin personas todavía"
-            description="Crea la primera persona o carga el archivo masivo con la plantilla."
-            action={
-              <Button onClick={openCreate}>
-                <Plus size={16} />
-                Nueva persona
-              </Button>
-            }
-          />
+          {/* Con filtros puestos, cero no es «no hay personas»: es que nadie coincide. */}
+          {hayFiltros ? (
+            <EmptyState
+              icon={UserRound}
+              title="Nadie coincide con los filtros"
+              description="Quita alguno para ver más personas."
+              action={
+                <Button variant="outline" onClick={limpiarFiltros}>
+                  Limpiar filtros
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={UserRound}
+              title="Sin personas todavía"
+              description="Crea la primera persona o carga el archivo masivo con la plantilla."
+              action={
+                <Button onClick={openCreate}>
+                  <Plus size={16} />
+                  Nueva persona
+                </Button>
+              }
+            />
+          )}
         </div>
       ) : (
         <div className="card overflow-hidden">
@@ -544,6 +736,10 @@ export default function UsuariosPage() {
                     <Td className="text-ink-500">{user.role.name}</Td>
                     <Td>
                       <StatusPill kind={user.active ? 'ok' : 'neutral'} label={user.active ? 'ACTIVA' : 'INACTIVA'} />
+                      {/* Cuando entro por ultima vez: lo que responde el filtro de inicio de sesion. */}
+                      <div className="mt-1 text-xs text-ink-500">
+                        {user.lastLogin ? `Entró el ${formatDate(user.lastLogin)}` : 'Nunca ha entrado'}
+                      </div>
                     </Td>
                     <Td>
                       <AccionesDeFila

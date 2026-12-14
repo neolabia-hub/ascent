@@ -41,6 +41,8 @@ node scripts/recorridos/programa.mjs                # un PROGRAMA entero: modulo
 node scripts/recorridos/desempeno.mjs               # evaluacion por JEFATURAS de sub-area: calificar, firmar, consolidado
 node scripts/recorridos/exigencia-y-lista.mjs       # que se exige x si se toma lista: las 4 formas, de punta a punta
 node scripts/recorridos/sin-correo.mjs              # gente sin correo, y la RECARGA del archivo (crea/actualiza/no toca)
+node scripts/recorridos/antiguos-y-otra-persona.mjs # antiguos cargados tarde, convocar a quien no la debe, y quien no asistio
+node scripts/recorridos/convocatoria-reprogramar.mjs # duplicar, eliminar borrador, reprogramar publicada y QR fijo/rotativo
 node scripts/recorridos/estandar.mjs                # TODOS los tipos contra su propia configuracion
 node scripts/recorridos/estandar.mjs REINDUCCION    # ... o uno solo
 ```

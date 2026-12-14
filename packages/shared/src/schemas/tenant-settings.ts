@@ -56,6 +56,16 @@ export const tenantSettingsSchema = z
         message: 'Cada escalon debe tardar mas dias que el anterior',
       }),
 
+    /**
+     * EL CODIGO QR DE ASISTENCIA, POR DEFECTO (2026-12-14): `ROTATIVO` cambia cada 90 segundos
+     * —se proyecta y nadie lo puede mandar fotografiado a quien esta en su casa—; `FIJO` vale todo el
+     * dia de la jornada o hasta cerrar la sesion —se imprime en la puerta o se comparte el enlace—.
+     *
+     * Es el punto de partida: quien abre la sesion puede elegir el otro en ese momento, porque lo
+     * que decide no es la formacion sino la SALA (¿hay proyector?). Por defecto el de siempre.
+     */
+    asistenciaQrPorDefecto: z.enum(['ROTATIVO', 'FIJO']).default('ROTATIVO'),
+
     // Eficacia diferida (Kirkpatrick nivel 3).
     efficacyDaysDefault: z.number().int().min(1).max(180).default(30),
 

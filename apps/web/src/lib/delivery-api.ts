@@ -63,6 +63,8 @@ export interface OfferingListItem {
   executedBy?: string;
   executedByOther?: string | null;
   id: string;
+  /** Nombre opcional de la jornada (Decision #187). `null` = se ve por su codigo. */
+  name: string | null;
   code: string;
   kind: OfferingKind;
   modality: Modality;
@@ -136,6 +138,7 @@ export interface OfferingDetail extends Omit<OfferingListItem, '_count'> {
 
 export interface OfferingBody {
   activityVersionId?: string;
+  name?: string | null;
   kind: OfferingKind;
   modality: Modality;
   /** Que se exige para darla por cumplida. `null` = lo que diga su modalidad, el caso normal. */
@@ -319,15 +322,45 @@ export function getRoster(id: string): Promise<{ total: number; items: RosterRow
   return apiFetch(`/offerings/${id}/roster`, { method: 'GET' });
 }
 
+/** Reprogramar una convocatoria publicada: solo la logistica, con motivo. Avisa a los citados. */
+export function reprogramOffering(
+  id: string,
+  body: {
+    name?: string | null;
+    scheduledDate?: string | null;
+    startTime?: string | null;
+    endTime?: string | null;
+    windowStart?: string | null;
+    windowEnd?: string | null;
+    location?: string | null;
+    capacity?: number | null;
+    reason: string;
+  },
+): Promise<GatedResult<OfferingDetail & { avisados?: number }>> {
+  return apiFetch(`/offerings/${id}/reprogramar`, { method: 'POST', body });
+}
+
+/** La misma jornada en borrador, sin el acotamiento. */
+export function duplicateOffering(id: string): Promise<{ id: string; code: string }> {
+  return apiFetch(`/offerings/${id}/duplicar`, { method: 'POST', body: {} });
+}
+
+/** Solo en borrador: una publicada se cancela. */
+export function deleteOffering(id: string): Promise<{ ok: true }> {
+  return apiFetch(`/offerings/${id}`, { method: 'DELETE' });
+}
+
 export function enrollOffering(
   id: string,
-  body: { allAssigned?: boolean; userIds?: string[] },
+  body: { allAssigned?: boolean; userIds?: string[]; exigirSiFalta?: boolean },
 ): Promise<{
   enrolled: number;
   skipped: number;
   /** Obligados que NO cupieron. Es lo que permite decir "faltan 17, programa otra jornada". */
   sinCupo: number;
   capacity: number | null;
+  /** Con `exigirSiFalta`: a cuantas de las inscritas se les exigio en el acto. */
+  exigidas?: number;
 }> {
   return apiFetch(`/offerings/${id}/enroll`, { method: 'POST', body: { allAssigned: false, userIds: [], ...body } });
 }
@@ -712,6 +745,8 @@ export interface PlanItemRow {
     status: OfferingStatus;
     scheduledDate: string | null;
     projectedCount: number | null;
+    /** Nombre opcional de la jornada (2026-12-14). */
+    name?: string | null;
     regional: { id: string; name: string } | null;
     activityVersion: {
       id: string;
@@ -907,13 +942,48 @@ export interface PendingInvites {
   enEstaJornada: number;
   /** Personas con la obligacion abierta: las que se quedan sin puerta si se cierra (2026-10-01). */
   laDeben: number;
-  faltan: Array<{
-    id: string;
-    fullName: string;
-    documentNumber: string;
-    jobTitle: { name: string };
-    area: { name: string };
-  }>;
+  /** La deben y nunca se les cito. */
+  faltan: PersonaPorConvocar[];
+  /**
+   * La deben y ya tuvieron su oportunidad: no asistieron, justificaron, la jornada se cerro sin
+   * marcarlas, reprobaron o se la cancelaron (2026-12-14). Las vencidas primero.
+   */
+  noLaCumplieron: Array<
+    PersonaPorConvocar & {
+      motivo: MotivoNoLaCumplio;
+      jornada: { id: string; code: string; scheduledDate: string | null } | null;
+    }
+  >;
+  /** Citadas en otra jornada que todavia va a pasar, contadas por jornada. No se ofrecen aqui. */
+  enOtraJornada: Array<{ id: string; code: string; scheduledDate: string | null; cuantas: number }>;
+  /** Ya inscritas en esta jornada. */
+  citadasAqui: PersonaBase[];
+  /** Citadas a otra jornada de la misma formacion que todavia va a pasar, con cual. */
+  citadasEnOtra: Array<PersonaBase & { jornada: { id: string; code: string; scheduledDate: string | null } | null }>;
+  /** Atendidas que ya no la deben: cumplida (y cuando) o eximida (y por que). */
+  yaLaCumplieron: Array<PersonaBase & { estado: 'CUMPLIDA' | 'EXIMIDA'; fecha: string | null; motivo: string | null }>;
+}
+
+export interface PersonaBase {
+  id: string;
+  fullName: string;
+  documentNumber: string;
+  jobTitle: { name: string };
+  area: { name: string };
+}
+
+export type MotivoNoLaCumplio = 'AUSENTE' | 'JUSTIFICADA' | 'SIN_MARCAR' | 'ASISTIO_SIN_TERMINAR' | 'REPROBO' | 'CANCELADA';
+
+export interface PersonaPorConvocar {
+  id: string;
+  fullName: string;
+  documentNumber: string;
+  jobTitle: { name: string };
+  area: { name: string };
+  /** Su obligacion abierta con esta formacion, para eximirla sin salir de aqui. */
+  assignmentId: string | null;
+  dueAt: string | null;
+  vencida: boolean;
 }
 
 export function getPendingInvites(offeringId: string): Promise<PendingInvites> {
@@ -966,8 +1036,14 @@ export async function subirEvidencia(file: File): Promise<EvidenciaSubida> {
 // ─────────────────────── La sala: QR de sesion, firma y acta (2.4) ───────────────────────
 
 /** El codigo que se proyecta, con su QR ya dibujado y los segundos que le quedan. */
+/** ROTATIVO cambia cada 90 s (para proyectar); FIJO vale todo el dia (para imprimir o compartir). */
+export type ModoDelCodigo = 'ROTATIVO' | 'FIJO';
+
 export interface SesionAbierta {
   codigo: string;
+  modo: ModoDelCodigo;
+  /** La direccion que abre el QR: con el codigo fijo, el enlace que se copia y se comparte. */
+  enlace: string;
   expiraEn: string;
   segundos: number;
   /** PNG en `data:` — la pantalla no tiene que saber dibujar codigos de barras. */
@@ -980,8 +1056,13 @@ export interface SesionAbierta {
  * Si el que hay sigue vigente devuelve el mismo: recargar la pantalla no puede invalidar el codigo
  * que la gente esta escaneando en ese momento.
  */
-export function abrirSesion(offeringId: string): Promise<SesionAbierta> {
-  return apiFetch(`/offerings/${offeringId}/sesion`, { method: 'POST' });
+export function abrirSesion(offeringId: string, modo?: ModoDelCodigo): Promise<SesionAbierta> {
+  return apiFetch(`/offerings/${offeringId}/sesion`, { method: 'POST', body: modo ? { modo } : {} });
+}
+
+/** El modo de la sesion sin abrirla: el del codigo vivo o el de la empresa. */
+export function estadoDeSesion(offeringId: string): Promise<{ abierta: boolean; modo: ModoDelCodigo }> {
+  return apiFetch(`/offerings/${offeringId}/sesion`, { method: 'GET' });
 }
 
 /** Cuantos se han marcado ya, para la cuenta en vivo mientras se proyecta. */

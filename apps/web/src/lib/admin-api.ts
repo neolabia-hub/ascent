@@ -249,6 +249,16 @@ export function listUsers(params: {
   roleCode?: string;
   active?: 'true' | 'false';
   sinFechaDeIngreso?: 'true';
+  jobTitleId?: string;
+  regionalId?: string;
+  sesion?: 'NUNCA' | 'SI' | 'HACE_30';
+  serviceId?: string;
+  jobTitleTypeId?: string;
+  employmentType?: 'DIRECTO' | 'CONTRATISTA' | 'TEMPORAL' | 'EN_MISION';
+  managerUserId?: string;
+  correo?: 'SIN' | 'CON';
+  ingresoDesde?: string;
+  ingresoHasta?: string;
   page?: number;
   pageSize?: number;
 }): Promise<UsersPage> {
@@ -421,6 +431,8 @@ export interface TenantSettings {
   reviewDigestMinDue: number;
   /** Escalones de repaso en dias (Leitner): fallar vuelve al primero, acertar sube uno. Creciente, 2 a 8 pasos. */
   reviewIntervalsDays: number[];
+  /** Con que codigo QR se abre la sesion de asistencia si quien la abre no elige otro. */
+  asistenciaQrPorDefecto: 'ROTATIVO' | 'FIJO';
   labels: Record<string, string>;
   features: Record<string, boolean>;
   /** A quien acude quien no puede entrar. Se publica SIN sesion (Decision #97). */

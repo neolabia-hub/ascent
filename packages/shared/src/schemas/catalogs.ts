@@ -88,6 +88,22 @@ export const activityTypeConfigSchema = z
      * `null` = lo de siempre: 8 al ingresar, 30 a la plantilla.
      */
     defaultDueDays: z.number().int().min(1).max(365).nullable().default(null),
+    /**
+     * «SE LE EXIGE», POR DEFECTO (2026-12-14): con que empieza marcada la pestaña Quienes en los
+     * tipos donde lo decide una persona (por cargo o a mano). `ON_HIRE` = al ingresar a la empresa,
+     * con el plazo contado desde la fecha de ingreso de cada quien; `ON_JOIN` = desde que se exige.
+     * Cada formacion puede cambiarlo en su Quienes: esto es el punto de partida, no un candado.
+     *
+     * `null` = lo de siempre: al ingresar si el tipo es de ingreso, desde ahora si no. Va aparte de
+     * `requiresBeforeHire` a proposito: ese dato tambien decide desde cuando cuenta la reinduccion
+     * por aniversario, y cambiar el valor inicial de una pantalla no puede mover eso.
+     */
+    defaultTrigger: z.enum(['ON_HIRE', 'ON_JOIN']).nullable().default(null),
+    /**
+     * ¿PUEDE FORMAR PARTE DE UN PROGRAMA? (2026-12-14). `null` = lo de siempre: si, salvo los tipos
+     * del plan. Ver `admitePrograma`.
+     */
+    allowsPrograms: z.boolean().nullable().default(null),
     defaultRecurrenceMonths: z.number().int().min(1).max(120).nullable().default(null),
     /**
      * "Cada año antes del 31 de marzo" (MM-DD). Es la CAMPANA anual, y es como funciona de verdad
@@ -225,3 +241,14 @@ export type ProcessInput = z.infer<typeof processSchema>;
 export type JobTitleInput = z.infer<typeof jobTitleSchema>;
 export type NormInput = z.infer<typeof normSchema>;
 export type ActivityTypeInput = z.infer<typeof activityTypeSchema>;
+
+/**
+ * SI UNA FORMACION DE ESTE TIPO PUEDE IR DENTRO DE UN PROGRAMA (2026-12-14). Una capacitacion del
+ * plan NUNCA: cuelga del plan anual, que es quien la programa y la mide, y dentro de un programa
+ * contaria en dos sitios con dos maneras de cumplirla. El resto, lo que diga el tipo, y por defecto
+ * si. Un solo criterio para la ficha, el armado del programa y el servidor.
+ */
+export function admitePrograma(config: { allowsPrograms?: boolean | null; participatesInPlan?: boolean } | null | undefined): boolean {
+  if (config?.participatesInPlan === true) return false;
+  return config?.allowsPrograms ?? true;
+}

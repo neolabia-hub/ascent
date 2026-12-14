@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import {
   adjustProjectedSchema,
   cancelOfferingSchema,
@@ -9,6 +9,7 @@ import {
   migrateOfferingVersionSchema,
   previewProjectedSchema,
   publishOfferingSchema,
+  reprogramOfferingSchema,
   updateOfferingSchema,
 } from '@neo-pulse/shared';
 import { ApprovalsService } from '../approvals/approvals.service.js';
@@ -88,6 +89,43 @@ export class OfferingsController {
   @RequirePermissions('offerings:manage')
   update(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.offerings.update(actor, id, updateOfferingSchema.parse(body));
+  }
+
+  /**
+   * REPROGRAMAR UNA PUBLICADA (2026-12-14): cambia la logistica sin desconvocar a nadie. Mueve algo
+   * ya publicado, asi que pasa por la misma compuerta que cancelar: quien no tiene
+   * `offerings:publish` lo PROPONE con su motivo.
+   */
+  @Post(':id/reprogramar')
+  @RequirePermissions('offerings:manage')
+  reprogram(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const input = reprogramOfferingSchema.parse(body);
+    return this.approvals.requestOrExecute(
+      actor,
+      'offerings:publish',
+      {
+        entityType: APPROVAL_ENTITY_OFFERING,
+        entityId: id,
+        action: 'EDIT_PUBLISHED',
+        payload: { intent: 'REPROGRAM', ...input },
+        justification: input.reason,
+      },
+      () => this.offerings.reprogram(actor, id, input),
+    );
+  }
+
+  /** Duplicar: la misma jornada en borrador, sin el acotamiento. */
+  @Post(':id/duplicar')
+  @RequirePermissions('offerings:manage')
+  duplicate(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.offerings.duplicate(actor, id);
+  }
+
+  /** Eliminar: solo un borrador. Una publicada se cancela. */
+  @Delete(':id')
+  @RequirePermissions('offerings:manage')
+  remove(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.offerings.remove(actor, id);
   }
 
   @Post(':id/publish')

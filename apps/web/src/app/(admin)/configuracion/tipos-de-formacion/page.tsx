@@ -91,6 +91,10 @@ interface TipoConfig {
   defaultAssignmentMode?: 'ON_HIRE' | 'BY_JOB_TITLE' | 'MANUAL';
   /** Con ON_HIRE: si alcanza solo a quien ingresa (8 dias desde el ingreso) o a toda la plantilla. */
   requiresBeforeHire?: boolean;
+  /** Con que empieza «Se le exige» en Quienes, en los tipos por cargo o a mano. `null` = lo de siempre. */
+  defaultTrigger?: 'ON_HIRE' | 'ON_JOIN' | null;
+  /** Si puede ir dentro de un programa. `null` = si, salvo los del plan. */
+  allowsPrograms?: boolean | null;
   [clave: string]: unknown;
 }
 
@@ -810,7 +814,7 @@ function Tarjeta({
             label="Por defecto"
             hint={
               porAniversario && (tipo.config.defaultOfferingKind ?? 'PERMANENT') !== 'PERMANENT'
-                ? 'Con la vuelta automática conviene «Disponible siempre»: cada persona la hace cuando le aparece, sin esperar a que alguien abra una sesión.'
+                ? 'Con la vuelta automática conviene «Cada quien cuando pueda»: cada persona la hace cuando le aparece, sin esperar a que alguien abra una sesión.'
                 : (tipo.config.defaultOfferingKind ?? 'PERMANENT') !== 'EVENT'
                 ? 'Al publicar se abre sola una convocatoria permanente, y se vuelve a abrir si la cierran. La gente entra cuando pueda.'
                 : 'La convocatoria la crea una persona: fecha, hora, lugar, quién la dicta y cupo.'
@@ -825,9 +829,9 @@ function Tarjeta({
                 })
               }
             >
-              <option value="PERMANENT">Disponible siempre: se abre sola al publicar</option>
-              <option value="EVENT">Sesión con fecha: la crea una persona</option>
-              <option value="HYBRID">Sesión + disponible: la crea una persona</option>
+              <option value="PERMANENT">Cada quien cuando pueda: se abre sola al publicar</option>
+              <option value="EVENT">Jornada con fecha: la crea una persona</option>
+              <option value="HYBRID">Jornada con fecha y abierta: la crea una persona</option>
             </Select>
           </Field>
         </div>
@@ -929,6 +933,80 @@ function Tarjeta({
                 }}
               />
             </Field>
+          ) : null}
+          {/*
+            ¿PUEDE IR DENTRO DE UN PROGRAMA? (2026-12-14). Lo decide el tipo; los del plan nunca, y
+            ahi no se ofrece la casilla: se dice por que. Sin ella, la ficha no pregunta «¿es parte de
+            un programa?» y el programa no la ofrece. Ver `admitePrograma`.
+          */}
+          {tipo.config.participatesInPlan ? (
+            <p className="rounded-lg bg-paper px-3 py-2 text-sm text-ink-500">
+              No va dentro de un programa: una capacitación del plan cuelga del plan anual, que es quien la programa y la mide.
+            </p>
+          ) : (
+            <label className="flex items-start gap-2.5 text-sm text-ink-900">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 rounded border-line-strong accent-[var(--brand-primary)]"
+                checked={tipo.config.allowsPrograms ?? true}
+                onChange={(e) => onGuardar({ config: { ...tipo.config, allowsPrograms: e.target.checked } })}
+              />
+              <span>
+                Puede formar parte de un programa
+                <span className="block text-xs text-ink-500">
+                  Si no, su ficha no pregunta si es parte de un programa y no se ofrece al armar uno.
+                </span>
+              </span>
+            </label>
+          )}
+          {/*
+            «SE LE EXIGE», POR DEFECTO (2026-12-14). En los tipos donde lo decide una persona —por
+            cargo o a mano— la pestaña Quienes pregunta si se exige al ingresar o desde ahora, y cada
+            formacion lo puede cambiar alli. Esto es con que empieza marcada. No sale en la
+            capacitacion del plan: ahi la fecha la pone el mes del plan.
+          */}
+          {(tipo.config.defaultAssignmentMode ?? 'MANUAL') !== 'ON_HIRE' && !tipo.config.participatesInPlan ? (
+            <>
+              <Field
+                htmlFor={`t-exige-${tipo.id}`}
+                label="Se le exige, por defecto"
+                hint="Cada formación lo puede cambiar en su pestaña Quiénes."
+                ayuda="Al ingresar a la empresa: el plazo se cuenta desde la fecha de ingreso de cada persona, así que a quien lleva años se le dan los días de gracia. Desde que se exige: el plazo se cuenta desde el día en que se le exige a cada quien. Es solo con qué empieza marcada la pestaña Quiénes; lo que ya está exigido no cambia."
+              >
+                <Select
+                  id={`t-exige-${tipo.id}`}
+                  value={tipo.config.defaultTrigger ?? (tipo.config.requiresBeforeHire ? 'ON_HIRE' : 'ON_JOIN')}
+                  onChange={(e) =>
+                    onGuardar({ config: { ...tipo.config, defaultTrigger: e.target.value === 'ON_HIRE' ? 'ON_HIRE' : 'ON_JOIN' } })
+                  }
+                >
+                  <option value="ON_HIRE">Al ingresar a la empresa</option>
+                  <option value="ON_JOIN">Desde que se exige</option>
+                </Select>
+              </Field>
+              <Field
+                htmlFor={`t-plazo-m-${tipo.id}`}
+                label="Días de plazo, por defecto"
+                hint="Mínimo 1. Cada formación lo puede cambiar."
+              >
+                <Input
+                  id={`t-plazo-m-${tipo.id}`}
+                  type="number"
+                  min={1}
+                  max={365}
+                  defaultValue={tipo.config.defaultDueDays ?? ''}
+                  placeholder={(tipo.config.defaultTrigger ?? (tipo.config.requiresBeforeHire ? 'ON_HIRE' : 'ON_JOIN')) === 'ON_HIRE' ? '8' : '30'}
+                  key={`${tipo.id}-m-${tipo.config.defaultDueDays ?? 'x'}`}
+                  onBlur={(e) => {
+                    const crudo = e.target.value.trim();
+                    const dias = crudo === '' ? null : Math.round(Number(crudo));
+                    if (dias !== null && (!Number.isFinite(dias) || dias < 1 || dias > 365)) return;
+                    if (dias === (tipo.config.defaultDueDays ?? null)) return;
+                    onGuardar({ config: { ...tipo.config, defaultDueDays: dias } });
+                  }}
+                />
+              </Field>
+            </>
           ) : null}
         </div>
       </div>

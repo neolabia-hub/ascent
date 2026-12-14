@@ -423,7 +423,12 @@ test.describe('Exigencia de la inducción', () => {
       await expect(page.getByText(/personas? activas? sin fecha de ingreso/)).toBeVisible({ timeout: 20_000 });
       await page.getByRole('link', { name: 'Ver en Usuarios' }).click();
       await page.waitForURL('**/usuarios?sinIngreso=1', { timeout: 20_000 });
-      await expect(page.getByLabel('Fecha de ingreso', { exact: true })).toHaveValue('SIN', { timeout: 20_000 });
+      // Desde el 2026-12-14 el filtro vive en «Filtros»: el boton cuenta que hay uno puesto, y
+      // al abrirlo se ve cual es. Llega aplicado desde el enlace, que es lo que esta prueba protege.
+      await expect(page.getByRole('button', { name: 'Filtros (1)' })).toBeVisible({ timeout: 20_000 });
+      await page.getByRole('button', { name: 'Filtros (1)' }).click();
+      await expect(page.locator('#f-sin-ingreso')).toHaveValue('SIN', { timeout: 20_000 });
+      await page.keyboard.press('Escape');
       await page.getByPlaceholder('Buscar por nombre, documento o correo').fill(`69${suffix}`);
       await expect(page.getByText(`Sin fecha de ingreso E2E${suffix}`).first()).toBeVisible({ timeout: 20_000 });
       // Limpieza de la ficha: en borrador y sin uso, se puede borrar; el tipo queda libre.

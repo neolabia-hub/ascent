@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { ColorField } from '@/components/ui/color-field';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/components/ui/toast';
 import {
@@ -158,6 +159,23 @@ export default function PreferenciasPage() {
                 value={settings.retryWaitHours}
                 onChange={(e) => setSettings({ ...settings, retryWaitHours: num(e.target.value, 0, 720, 0) })}
               />
+            </Field>
+            <Field
+              htmlFor="pref-qr"
+              label="Código QR de asistencia"
+              hint="Quien abre la sesión puede elegir el otro."
+              ayuda="Cambia cada 90 segundos: para proyectarlo en la sala; una foto enviada a quien no está deja de servir enseguida. Fijo el día de la jornada: para imprimirlo en la puerta o compartir el enlace, incluso desde antes; marca solo ese día, hasta las 11:59 p. m., o hasta cerrar la sesión o la convocatoria. En los dos casos solo pueden marcarse las personas citadas a esa jornada, y queda la hora exacta de cada marca."
+            >
+              <Select
+                id="pref-qr"
+                value={settings.asistenciaQrPorDefecto ?? 'ROTATIVO'}
+                onChange={(e) =>
+                  setSettings({ ...settings, asistenciaQrPorDefecto: e.target.value === 'FIJO' ? 'FIJO' : 'ROTATIVO' })
+                }
+              >
+                <option value="ROTATIVO">Cambia cada 90 segundos</option>
+                <option value="FIJO">Fijo el día de la jornada</option>
+              </Select>
             </Field>
             <Field
               htmlFor="pref-efficacy"

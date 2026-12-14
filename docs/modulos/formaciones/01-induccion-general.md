@@ -70,6 +70,12 @@ Es la palanca del cliente, y no hay ninguna casilla que la controle:
 
 Conviene decirlo en voz alta antes de la carga: después no se deshace sin tocar la base.
 
+**Y quien se carga TARDE se mide por su fecha de ingreso** (Decisión #175, 2026-12-14). El corte
+compara con cuándo entró la persona al grupo en el sistema, así que a un antiguo que no entró en la
+carga inicial y se sube después le nacían todas las inducciones de ingreso. Ahora, en una regla de
+ingreso con corte, quien ingresó a la empresa antes del día del corte no la debe aunque se cargue
+hoy; sin fecha de ingreso, se exige. A quien siendo antiguo sí deba hacerla, se le asigna a mano.
+
 ## 6. Cuándo vence
 
 Ancla en la **fecha de ingreso de cada persona**, no en una fecha común: es individual por

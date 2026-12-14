@@ -33,7 +33,7 @@ import { me, motivoDelError } from '@/lib/api';
 import { Drawer } from '@/components/ui/drawer';
 import { Field } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
-import { formatDate } from '@/lib/format';
+import { formatCalendarDate, formatDate } from '@/lib/format';
 import { PapelesDePersona } from '@/components/modules/admin/papeles-de-persona';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -399,7 +399,7 @@ export default function PerfilDePersonaPage() {
                   </span>
                   {persona.hiredAt ? (
                     <span className="inline-flex items-center gap-1">
-                      <CalendarDays size={12} aria-hidden /> Ingresó el {formatDate(persona.hiredAt)}
+                      <CalendarDays size={12} aria-hidden /> Ingresó el {formatCalendarDate(persona.hiredAt)}
                     </span>
                   ) : null}
                   {persona.email ? (

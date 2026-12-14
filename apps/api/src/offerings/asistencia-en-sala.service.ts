@@ -5,7 +5,18 @@ import { AuditService } from '../common/audit.service.js';
 import type { AuthUser } from '../common/types.js';
 import { CompletionService } from '../learning/completion.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { caducaEn, generarCodigo, normalizar, segundosRestantes, vigente } from './codigo-de-sesion.js';
+import {
+  caducaEn,
+  antesDeLaJornada,
+  caducaElFijo,
+  generarCodigo,
+  modoDelCodigo,
+  normalizar,
+  segundosRestantes,
+  vigente,
+  type ModoDelCodigo,
+} from './codigo-de-sesion.js';
+import { tenantSettingsSchema } from '@neo-pulse/shared';
 import { queSeExige, seTomaLista } from './cierre-de-la-jornada.js';
 
 /**
@@ -66,15 +77,23 @@ export class AsistenciaEnSalaService {
    * veces la pantalla —o que el instructor recargue— no puede invalidar el que la gente esta
    * escaneando en ese momento.
    */
-  async abrirSesion(actor: AuthUser, offeringId: string, ahora = new Date()) {
+  async abrirSesion(actor: AuthUser, offeringId: string, ahora = new Date(), modoPedido?: ModoDelCodigo) {
     const offering = await this.exigirJornadaQueTomaLista(offeringId);
 
     let codigo = offering.sessionCode;
     let caduca = offering.sessionCodeExpiresAt;
 
-    if (!codigo || !vigente(caduca, ahora)) {
+    /*
+      FIJO O ROTATIVO (2026-12-14). Sin pedir modo, se sigue con el del codigo vivo; si no hay
+      codigo vivo, el que diga la empresa por defecto. Cambiar de modo emite un codigo nuevo: el
+      anterior deja de servir, que es lo que se espera al pasar de fijo a rotativo.
+    */
+    const modoVivo = codigo && vigente(caduca, ahora) ? modoDelCodigo(caduca as Date) : null;
+    const modo: ModoDelCodigo = modoPedido ?? modoVivo ?? (await this.modoPorDefecto());
+
+    if (!codigo || !vigente(caduca, ahora) || modoVivo !== modo) {
       codigo = generarCodigo();
-      caduca = caducaEn(ahora);
+      caduca = modo === 'FIJO' ? caducaElFijo(ahora, offering.scheduledDate) : caducaEn(ahora);
       await this.prisma.scoped.offering.update({
         where: { id: offeringId },
         data: { sessionCode: codigo, sessionCodeExpiresAt: caduca },
@@ -85,12 +104,16 @@ export class AsistenciaEnSalaService {
         action: 'OFFERING_SESSION_CODE_OPENED',
         resourceType: 'offerings',
         resourceId: offeringId,
-        newValues: { expiresAt: caduca.toISOString() },
+        newValues: { expiresAt: caduca.toISOString(), modo },
       });
     }
 
+    const enlace = `${process.env.FRONTEND_URL ?? 'http://localhost:3200'}/asistencia/${codigo}`;
     return {
       codigo,
+      modo,
+      /** La direccion que abre el QR. Con el codigo FIJO es el enlace que se copia y se comparte. */
+      enlace,
       expiraEn: caduca,
       segundos: segundosRestantes(caduca, ahora),
       /*
@@ -98,7 +121,7 @@ export class AsistenciaEnSalaService {
         tiene que ABRIR la pantalla, no enseñar seis letras que despues hay que teclear en algun
         sitio. Quien no pueda escanear las teclea, que para eso el codigo se puede dictar.
       */
-      qr: await toDataURL(`${process.env.FRONTEND_URL ?? 'http://localhost:3200'}/asistencia/${codigo}`, {
+      qr: await toDataURL(enlace, {
         margin: 1,
         width: 512,
       }),
@@ -125,6 +148,28 @@ export class AsistenciaEnSalaService {
     return { inscritos, presentes };
   }
 
+
+  /**
+   * EN QUE MODO ESTA LA SESION, sin abrirla: el del codigo vivo o, si no hay, el de la empresa. Es
+   * lo que la tarjeta enseña marcado antes de proyectar nada.
+   */
+  async estado(offeringId: string, ahora = new Date()) {
+    const offering = await this.exigirJornadaQueTomaLista(offeringId);
+    const vivo = offering.sessionCode && vigente(offering.sessionCodeExpiresAt, ahora);
+    return {
+      abierta: Boolean(vivo),
+      modo: vivo ? modoDelCodigo(offering.sessionCodeExpiresAt as Date) : await this.modoPorDefecto(),
+    };
+  }
+
+  /** El modo que la empresa eligio en Configuracion, o el rotativo de siempre. */
+  private async modoPorDefecto(): Promise<ModoDelCodigo> {
+    const tenant = await this.prisma.scoped.tenant.findUniqueOrThrow({
+      where: { id: this.prisma.currentTenantId },
+      select: { settings: true },
+    });
+    return tenantSettingsSchema.parse(tenant.settings ?? {}).asistenciaQrPorDefecto;
+  }
 
   /** Cerrar la sesion a mano: el codigo deja de servir aunque no haya caducado. */
   async cerrarSesion(actor: AuthUser, offeringId: string) {
@@ -334,10 +379,32 @@ export class AsistenciaEnSalaService {
         message: 'Ese código no es de ninguna jornada abierta. Revisa que lo hayas escrito bien.',
       });
     }
+    /*
+      UNA CONVOCATORIA CERRADA O CANCELADA NO ADMITE MARCAS (2026-12-14), aunque su codigo no haya
+      caducado. Con el rotativo daba igual —caduca en 90 segundos—, pero un codigo fijo vive hasta
+      el final del dia, y cerrar la convocatoria tiene que apagarlo en el acto.
+    */
+    if (offering.status !== 'PUBLISHED' && offering.status !== 'IN_PROGRESS') {
+      throw new ConflictException({
+        code: 'SESSION_CLOSED',
+        message: 'Esta jornada ya se cerró: ya no se puede marcar asistencia con este código.',
+      });
+    }
     if (!vigente(offering.sessionCodeExpiresAt, ahora)) {
+      const eraFijo = offering.sessionCodeExpiresAt ? modoDelCodigo(offering.sessionCodeExpiresAt) === 'FIJO' : false;
       throw new ConflictException({
         code: 'SESSION_CODE_EXPIRED',
-        message: 'Ese código ya caducó. El de la pantalla cambia cada minuto y medio: mira el nuevo.',
+        message: eraFijo
+          ? 'Ese código ya venció: valía hasta el final del día de la jornada.'
+          : 'Ese código ya caducó. El de la pantalla cambia cada minuto y medio: mira el nuevo.',
+      });
+    }
+    // El enlace FIJO se puede repartir antes, pero la asistencia es del dia de la jornada.
+    if (modoDelCodigo(offering.sessionCodeExpiresAt as Date) === 'FIJO' && antesDeLaJornada(ahora, offering.scheduledDate)) {
+      const dia = (offering.scheduledDate as Date).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+      throw new ConflictException({
+        code: 'SESSION_NOT_YET',
+        message: `La jornada es el ${dia}: ese día podrás marcar tu asistencia con este mismo enlace.`,
       });
     }
     return offering;
@@ -354,6 +421,7 @@ export class AsistenciaEnSalaService {
         modality: true,
         completionRequirement: true,
         takesAttendance: true,
+        scheduledDate: true,
         sessionCode: true,
         sessionCodeExpiresAt: true,
       },

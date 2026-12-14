@@ -1,19 +1,22 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FileText, QrCode, X } from 'lucide-react';
+import { Copy, FileText, QrCode, X } from 'lucide-react';
 import { motivoDelError } from '@/lib/api';
 import {
   abrirSesion,
   actasDe,
   cerrarSesion,
+  estadoDeSesion,
   generarActa,
   marcadosDeSesion,
   type ActaDeSesion,
+  type ModoDelCodigo,
   type SesionAbierta,
 } from '@/lib/delivery-api';
 import { formatDate } from '@/lib/format';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/components/ui/cn';
 import { useToast } from '@/components/ui/toast';
 
 /**
@@ -110,7 +113,7 @@ export function SesionEnSala({
             marca puesta después.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" onClick={() => setProyectando(true)}>
             <QrCode className="h-4 w-4" aria-hidden /> Proyectar el código
           </Button>
@@ -185,22 +188,53 @@ export function SesionEnSala({
  * apagar el código— y mezclarlas dejaría fuera a quien esté escaneando en ese momento.
  */
 function Proyeccion({ offeringId, onSalir }: { offeringId: string; onSalir: () => void }) {
+  const { showToast } = useToast();
   const [sesion, setSesion] = useState<SesionAbierta | null>(null);
+  /**
+   * FIJO O ROTATIVO (2026-12-14), elegido AQUI y no en la tarjeta: es el momento en que se decide
+   * como se va a mostrar el codigo. Arranca en el del codigo vivo o en el de la empresa
+   * (Configuracion). Lo que decide es la SALA —¿hay proyector, o va impreso en la puerta?—, no la
+   * formacion. `null` mientras se pregunta cual es.
+   */
+  const [modo, setModo] = useState<ModoDelCodigo | null>(null);
+
+  useEffect(() => {
+    void estadoDeSesion(offeringId)
+      .then((estado) => setModo(estado.modo))
+      .catch(() => setModo('ROTATIVO'));
+  }, [offeringId]);
+
+  /** El enlace fijo, para pegarlo en el grupo de la jornada o imprimirlo. */
+  async function copiarEnlace() {
+    if (!sesion) return;
+    try {
+      await navigator.clipboard.writeText(sesion.enlace);
+      showToast({
+        kind: 'success',
+        title: 'Enlace de asistencia copiado',
+        description:
+          'Abre la misma pantalla que el QR: marcar asistencia, y firmar si la jornada lo pide. Se puede compartir desde ya, pero solo marca el día de la jornada, hasta las 11:59 p. m. o hasta que cierres la sesión o la convocatoria. Solo pueden marcarse las personas citadas.',
+      });
+    } catch {
+      showToast({ kind: 'danger', title: 'No se pudo copiar', description: sesion.enlace });
+    }
+  }
   const [restan, setRestan] = useState(0);
   const [fallo, setFallo] = useState<string | null>(null);
   const [conteo, setConteo] = useState<{ inscritos: number; presentes: number } | null>(null);
   const caja = useRef<HTMLDivElement>(null);
 
   const abrir = useCallback(async () => {
+    if (!modo) return;
     try {
-      const abierta = await abrirSesion(offeringId);
+      const abierta = await abrirSesion(offeringId, modo);
       setSesion(abierta);
       setRestan(abierta.segundos);
       setFallo(null);
     } catch (error) {
       setFallo(motivoDelError(error) ?? 'No se pudo abrir la sesión.');
     }
-  }, [offeringId]);
+  }, [offeringId, modo]);
 
   useEffect(() => {
     void abrir();
@@ -255,7 +289,8 @@ function Proyeccion({ offeringId, onSalir }: { offeringId: string; onSalir: () =
     alguien pudiera estar mirando en otra pantalla.
   */
   useEffect(() => {
-    if (!sesion) return undefined;
+    // El codigo FIJO no rota: no hay nada que pedir cada minuto y medio.
+    if (!sesion || sesion.modo === 'FIJO') return undefined;
     const tic = setInterval(() => {
       setRestan((previo) => {
         if (previo <= 1) {
@@ -268,6 +303,49 @@ function Proyeccion({ offeringId, onSalir }: { offeringId: string; onSalir: () =
     return () => clearInterval(tic);
   }, [sesion, abrir]);
 
+  /*
+    LA PANTALLA SE ADAPTA AL ALTO (2026-12-14). Los tamaños eran fijos —el QR siempre el 42% del alto
+    y el codigo el 12%— y en un portatil de 625 px el QR tocaba el borde de arriba y los controles el
+    de abajo. Ahora son tres franjas: arriba la salida, en medio el QR, que ocupa SOLO lo que queda
+    libre y se encoge si hace falta, y abajo el codigo, la vigencia, la cuenta y los controles, con
+    tamaños que siguen al alto de la pantalla. Nada se corta, en ningun tamaño.
+  */
+  const controles = modo ? (
+    <div className="flex flex-wrap items-center justify-center gap-2">
+      <div role="radiogroup" aria-label="Tipo de código" className="flex rounded-full bg-white/10 p-1">
+        {(
+          [
+            { valor: 'ROTATIVO', texto: 'Cambia cada 90 s' },
+            { valor: 'FIJO', texto: 'Fijo' },
+          ] as const
+        ).map((opcion) => (
+          <button
+            key={opcion.valor}
+            type="button"
+            role="radio"
+            aria-checked={modo === opcion.valor}
+            onClick={() => setModo(opcion.valor)}
+            className={cn(
+              'focus-ring rounded-full px-3 py-1 text-xs transition-colors duration-150',
+              modo === opcion.valor ? 'bg-white text-[#0e1114]' : 'text-white/70 hover:text-white',
+            )}
+          >
+            {opcion.texto}
+          </button>
+        ))}
+      </div>
+      {sesion?.modo === 'FIJO' ? (
+        <button
+          type="button"
+          onClick={() => void copiarEnlace()}
+          className="focus-ring flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs text-white/80 transition-colors duration-150 hover:bg-white/20 hover:text-white"
+        >
+          <Copy className="h-3.5 w-3.5" aria-hidden /> Copiar enlace
+        </button>
+      ) : null}
+    </div>
+  ) : null;
+
   return (
     <div
       ref={caja}
@@ -275,64 +353,85 @@ function Proyeccion({ offeringId, onSalir }: { offeringId: string; onSalir: () =
       aria-modal="true"
       aria-label="Código de la sesión"
       tabIndex={-1}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-[#0e1114] px-6 py-10 text-white outline-none"
+      className="fixed inset-0 z-50 flex flex-col bg-[#0e1114] px-6 pb-4 pt-4 text-white outline-none"
     >
-      <button
-        type="button"
-        onClick={onSalir}
-        className="focus-ring absolute right-5 top-5 flex items-center gap-1.5 rounded-full bg-white/10 px-4 py-2 text-sm text-white/80 transition-colors duration-150 hover:bg-white/20 hover:text-white"
-      >
-        <X className="h-4 w-4" aria-hidden /> Salir
-      </button>
+      <div className="flex shrink-0 justify-end">
+        <button
+          type="button"
+          onClick={onSalir}
+          className="focus-ring flex items-center gap-1.5 rounded-full bg-white/10 px-4 py-2 text-sm text-white/80 transition-colors duration-150 hover:bg-white/20 hover:text-white"
+        >
+          <X className="h-4 w-4" aria-hidden /> Salir
+        </button>
+      </div>
 
       {fallo ? (
-        <p className="max-w-md text-center text-xl text-white/80">{fallo}</p>
+        <div className="flex flex-1 items-center justify-center">
+          <p className="max-w-md text-center text-xl text-white/80">{fallo}</p>
+        </div>
       ) : sesion ? (
         <>
-          {/* eslint-disable-next-line @next/next/no-img-element -- data: URL generado en el servidor */}
-          <img
-            src={sesion.qr}
-            alt="Código QR de la sesión"
-            className="h-[42vh] w-[42vh] rounded-2xl bg-white p-5"
-          />
-
-          <div className="text-center">
-            <p className="text-sm uppercase tracking-[0.3em] text-white/50">O escribe este código</p>
-            <p className="mt-2 font-display text-[12vh] font-bold leading-none tracking-[0.12em]">
-              {sesion.codigo}
-            </p>
+          {/* El QR ocupa lo que quede libre: crece en una pantalla grande y se encoge en una baja. */}
+          <div className="flex min-h-0 flex-1 items-center justify-center py-2">
+            {/* eslint-disable-next-line @next/next/no-img-element -- data: URL generado en el servidor */}
+            <img
+              src={sesion.qr}
+              alt="Código QR de la sesión"
+              className="aspect-square h-full max-h-[58vh] min-h-[160px] w-auto max-w-full rounded-2xl bg-white p-[clamp(8px,1.6vh,20px)]"
+            />
           </div>
 
-          <p className="text-2xl text-white/60">
-            Cambia en <span className="font-semibold tabular-nums text-white">{restan}s</span>
-          </p>
+          <div className="flex shrink-0 flex-col items-center gap-[clamp(6px,1.4vh,16px)] text-center">
+            <div>
+              <p className="text-[clamp(10px,1.4vh,14px)] uppercase tracking-[0.3em] text-white/50">O escribe este código</p>
+              <p className="mt-1 font-display text-[clamp(2.25rem,9vh,7rem)] font-bold leading-none tracking-[0.12em]">
+                {sesion.codigo}
+              </p>
+            </div>
 
-          {/*
-            LA CUENTA DE QUIEN YA SE MARCO, a la vista de la sala.
-
-            Sirve para las dos cosas a la vez: quien dicta sabe si puede cerrar, y quien todavia no
-            ha escaneado ve que los demas ya estan y que falta el. Cuando no falta nadie lo dice con
-            palabras —«ya se marcaron los N»— porque «40 de 40» obliga a comparar dos numeros.
-          */}
-          {conteo ? (
-            <p className="text-xl text-white/70">
-              {conteo.presentes >= conteo.inscritos && conteo.inscritos > 0 ? (
-                <span className="font-semibold text-white">Ya se marcaron los {conteo.inscritos}</span>
+            <p className="text-[clamp(1rem,2.6vh,1.5rem)] text-white/60">
+              {sesion.modo === 'FIJO' ? (
+                <>
+                  Vale hasta las 11:59 p. m. del{' '}
+                  {new Date(sesion.expiraEn).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', timeZone: 'America/Bogota' })}
+                </>
               ) : (
                 <>
-                  Van <span className="font-semibold tabular-nums text-white">{conteo.presentes}</span> de{' '}
-                  <span className="tabular-nums">{conteo.inscritos}</span>
+                  Cambia en <span className="font-semibold tabular-nums text-white">{restan}s</span>
                 </>
               )}
             </p>
-          ) : null}
-          <p className="max-w-xl text-center text-base text-white/40">
-            Escanea con la cámara del teléfono. Si no puedes, entra a la plataforma y escribe el
-            código. Para salir, Escape.
-          </p>
+
+            {/*
+              LA CUENTA DE QUIEN YA SE MARCO, a la vista de la sala: quien dicta sabe si puede cerrar,
+              y quien no ha escaneado ve que los demas ya estan. Sin faltar nadie lo dice con palabras.
+            */}
+            {conteo ? (
+              <p className="text-[clamp(0.95rem,2.2vh,1.25rem)] text-white/70">
+                {conteo.presentes >= conteo.inscritos && conteo.inscritos > 0 ? (
+                  <span className="font-semibold text-white">Ya se marcaron los {conteo.inscritos}</span>
+                ) : (
+                  <>
+                    Van <span className="font-semibold tabular-nums text-white">{conteo.presentes}</span> de{' '}
+                    <span className="tabular-nums">{conteo.inscritos}</span>
+                  </>
+                )}
+              </p>
+            ) : null}
+
+            {/* En una pantalla baja la instruccion sobra: el QR y el codigo ya lo dicen. */}
+            <p className="max-w-xl text-sm text-white/40 [@media(max-height:640px)]:hidden">
+              Escanea con la cámara del teléfono. Si no puedes, entra a la plataforma y escribe el código. Para salir,
+              Escape.
+            </p>
+
+            {controles}
+          </div>
         </>
       ) : (
-        <p className="text-xl text-white/60">Abriendo la sesión…</p>
+        <div className="flex flex-1 items-center justify-center">
+          <p className="text-xl text-white/60">Abriendo la sesión…</p>
+        </div>
       )}
     </div>
   );

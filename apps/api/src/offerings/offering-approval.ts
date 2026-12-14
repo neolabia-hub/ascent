@@ -4,6 +4,7 @@ import {
   cancelOfferingSchema,
   migrateOfferingVersionSchema,
   publishOfferingSchema,
+  reprogramOfferingSchema,
 } from '@neo-pulse/shared';
 import { ApprovalsService } from '../approvals/approvals.service.js';
 import { OfferingsService } from './offerings.service.js';
@@ -30,6 +31,10 @@ export class OfferingApprovalRegistrar implements OnModuleInit {
       const intent = (payload as { intent?: unknown }).intent;
       if (intent === 'CANCEL') {
         await this.offerings.cancel(approver, entityId, cancelOfferingSchema.parse(payload));
+        return;
+      }
+      if (intent === 'REPROGRAM') {
+        await this.offerings.reprogram(approver, entityId, reprogramOfferingSchema.parse(payload));
         return;
       }
       if (intent === 'ADJUST_PROJECTED') {

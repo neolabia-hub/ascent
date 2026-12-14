@@ -1,3 +1,4 @@
+import { endOfDay, formatCalendarDate, toBogotaDate } from '../assignments/due-date.js';
 import { randomInt } from 'node:crypto';
 
 /**
@@ -69,4 +70,47 @@ export function normalizar(codigo: string): string {
 export function segundosRestantes(caducaAt: Date | null | undefined, ahora: Date): number {
   if (!caducaAt) return 0;
   return Math.max(0, Math.ceil((caducaAt.getTime() - ahora.getTime()) / 1000));
+}
+
+/**
+ * EL CODIGO FIJO (2026-12-14). Rotar cada 90 segundos protege una sala con proyector; en una sala
+ * sin el —el codigo impreso en la puerta, o el enlace enviado al grupo de la jornada— lo que hace
+ * falta es que no cambie. Vale hasta el final del DIA en hora de Colombia, o hasta que se cierre
+ * la sesion. Sigue protegido por lo que no depende del modo: solo puede marcarse quien esta
+ * inscrito en esa jornada, y queda la hora exacta de cada marca.
+ */
+export type ModoDelCodigo = 'ROTATIVO' | 'FIJO';
+
+/** Cuando caduca un codigo FIJO emitido ahora: a las 23:59:59 de hoy en Colombia. */
+export function finDelDia(ahora: Date): Date {
+  return endOfDay(toBogotaDate(ahora));
+}
+
+/**
+ * De que modo es un codigo vivo, leido de su caducidad: los fijos caducan exactamente al final de
+ * su dia. Asi no hace falta guardar el modo en otra columna que pueda contradecir a esta.
+ */
+export function modoDelCodigo(caduca: Date): ModoDelCodigo {
+  return caduca.getTime() === finDelDia(new Date(caduca.getTime() - 1000)).getTime() ? 'FIJO' : 'ROTATIVO';
+}
+
+/**
+ * HASTA CUANDO VALE UN CODIGO FIJO (2026-12-14): hasta el final del DIA DE LA JORNADA, no de hoy.
+ * Abrirlo la vispera para mandar el enlace con tiempo no puede dejarlo caducado antes de la
+ * jornada. Si la fecha ya paso o no la hay, hasta el final de hoy. No vale «toda la convocatoria»:
+ * una convocatoria que alguien olvida cerrar dejaria marcar asistencia semanas despues, y la
+ * asistencia es de un dia concreto.
+ */
+export function caducaElFijo(ahora: Date, fechaDeLaJornada: Date | null): Date {
+  const hoy = formatCalendarDate(toBogotaDate(ahora));
+  const dia = fechaDeLaJornada ? fechaDeLaJornada.toISOString().slice(0, 10) : null;
+  if (!dia || dia <= hoy) return finDelDia(ahora);
+  const [y, m, d] = dia.split('-').map(Number) as [number, number, number];
+  return endOfDay({ year: y, month: m, day: d });
+}
+
+/** Si todavia no es el dia de la jornada: el enlace se puede repartir antes, pero no marca antes. */
+export function antesDeLaJornada(ahora: Date, fechaDeLaJornada: Date | null): boolean {
+  if (!fechaDeLaJornada) return false;
+  return formatCalendarDate(toBogotaDate(ahora)) < fechaDeLaJornada.toISOString().slice(0, 10);
 }

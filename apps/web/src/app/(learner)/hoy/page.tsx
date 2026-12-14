@@ -845,8 +845,8 @@ function Tarjeta({ item, indice }: { item: PendingItem; indice: number }) {
           ) : (
             // Ni boton apagado ni boton que miente: una linea que dice de quien se espera. Un
             // boton gris invita a pulsarlo y despues no hace nada, que es peor que no tenerlo.
-            <p className="flex h-10 items-center justify-center rounded-xl bg-paper text-center text-xs leading-tight text-ink-500">
-              Te avisamos cuando la abran
+            <p className="flex min-h-10 items-center justify-center rounded-xl bg-paper px-2 text-center text-xs leading-tight text-ink-500">
+              {item.aviso ?? 'Te avisamos cuando la abran'}
             </p>
           )}
         </div>

@@ -27,6 +27,11 @@ const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Hora HH:mm');
 
 const offeringBaseSchema = z.object({
   activityVersionId: z.string().uuid(),
+  /**
+   * NOMBRE OPCIONAL (2026-12-14, Decision #187): «Regional Antioquia, turno mañana». Distingue varias
+   * jornadas de la misma formacion, que con el codigo solo no se distinguen. Vacio = se ve el codigo.
+   */
+  name: z.string().trim().max(80).nullable().optional(),
   kind: offeringKindSchema,
   modality: modalitySchema,
 
@@ -129,6 +134,34 @@ export type CreateOfferingInput = z.infer<typeof createOfferingSchema>;
 export const updateOfferingSchema = offeringBaseSchema.omit({ activityVersionId: true }).superRefine(checkOffering);
 export type UpdateOfferingInput = z.infer<typeof updateOfferingSchema>;
 
+/**
+ * REPROGRAMAR UNA CONVOCATORIA YA PUBLICADA (2026-12-14).
+ *
+ * Antes una publicada no se editaba: «cancelala y programa otra». Eso desconvocaba a toda la gente
+ * citada y la obligaba a citarla de nuevo para mover una sala o ampliar una ventana que se quedo
+ * corta. Lo que hacen los LMS de referencia (sesiones presenciales de Docebo, Cornerstone, el
+ * Seminario de Moodle) es REPROGRAMAR la misma sesion y avisar a los inscritos.
+ *
+ * Solo la LOGISTICA: cuando, donde, con quien y cuantos. Lo que cambia QUE es o A QUIEN atiende
+ * —formacion, version, forma, modalidad, que exige, acotamiento— no se reprograma: eso ya es otra
+ * convocatoria. Con motivo obligatorio, que es lo que lee quien audita.
+ */
+export const reprogramOfferingSchema = z.object({
+  /** El nombre tambien se corrige publicada: no cambia a quien atiende, solo como se la llama. */
+  name: z.string().trim().max(80).nullable().optional(),
+  scheduledDate: dateOnly.nullable().optional(),
+  startTime: timeOfDay.nullable().optional(),
+  endTime: timeOfDay.nullable().optional(),
+  windowStart: dateOnly.nullable().optional(),
+  windowEnd: dateOnly.nullable().optional(),
+  location: z.string().max(200).nullable().optional(),
+  instructorUserId: z.string().uuid().nullable().optional(),
+  instructorExternalName: z.string().min(3).max(160).nullable().optional(),
+  capacity: z.number().int().min(1).max(10000).nullable().optional(),
+  reason: z.string().trim().min(10, 'Escribe por qué se reprograma (mínimo 10 caracteres).').max(500),
+});
+export type ReprogramOfferingInput = z.infer<typeof reprogramOfferingSchema>;
+
 export const listOfferingsQuerySchema = z.object({
   q: z.string().max(200).optional(),
   status: offeringStatusSchema.optional(),
@@ -198,6 +231,14 @@ export const enrollOfferingSchema = z
     /** true = inscribe a todos los que tienen la obligacion pendiente de esta actividad. */
     allAssigned: z.boolean().default(false),
     userIds: z.array(z.string().uuid()).max(2000).default([]),
+    /**
+     * CONVOCAR A ALGUIEN QUE NO LA DEBE (2026-12-14): el ingreso de la semana pasada a una jornada
+     * del plan, o quien no entra en la tajada de esta. `true` = a quien no tenga la formacion
+     * exigida se le exige en el mismo acto (origen MANUAL, vence el dia de la jornada), para que
+     * conste en Quienes y, si no viene, la siga debiendo. No toca el plan: su cumplimiento solo
+     * cuenta lo que el plan marco al aprobarse (Decision #73).
+     */
+    exigirSiFalta: z.boolean().default(false),
   })
   .superRefine((value, ctx) => {
     if (!value.allAssigned && value.userIds.length === 0) {

@@ -84,6 +84,28 @@ export const listUsersQuerySchema = z.object({
   active: z.enum(['true', 'false']).optional(),
   /** Solo quien NO tiene fecha de ingreso: lo que hay que completar para la reinduccion automatica. */
   sinFechaDeIngreso: z.enum(['true', 'false']).optional(),
+  /** Por cargo y por regional (2026-12-14): con mil personas, el area sola no basta para encontrarlas. */
+  jobTitleId: z.string().uuid().optional(),
+  regionalId: z.string().uuid().optional(),
+  /**
+   * POR INICIO DE SESION (2026-12-14): NUNCA = no ha entrado nunca a la plataforma; SI = ya entro;
+   * HACE_30 = entro alguna vez pero no en los ultimos 30 dias. Es la pregunta del dia a dia: a quien
+   * hay que llamar para que entre.
+   */
+  sesion: z.enum(['NUNCA', 'SI', 'HACE_30']).optional(),
+  /*
+    UN FILTRO POR CADA DATO DE LA FICHA (2026-12-14, pedido del cliente): servicio, tipo de cargo,
+    vinculacion, jefe directo, correo y el rango de fecha de ingreso, ademas de los de arriba.
+  */
+  serviceId: z.string().uuid().optional(),
+  jobTitleTypeId: z.string().uuid().optional(),
+  employmentType: z.enum(['DIRECTO', 'CONTRATISTA', 'TEMPORAL', 'EN_MISION']).optional(),
+  managerUserId: z.string().uuid().optional(),
+  /** SIN = sin correo (no les llegan avisos); CON = con correo. */
+  correo: z.enum(['SIN', 'CON']).optional(),
+  /** Ingresaron a la empresa entre estas fechas (AAAA-MM-DD), ambas incluidas. */
+  ingresoDesde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  ingresoHasta: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });

@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
+  admitePrograma,
   activityTypeConfigSchema,
   type AssignProgramInput,
   type AssignProgramToPeopleInput,
@@ -590,8 +591,18 @@ export class ProgramsService {
   ) {
     await this.existeOFalla(programId);
 
-    const actividad = await this.prisma.scoped.activity.findUnique({ where: { id: data.activityId }, select: { id: true } });
+    const actividad = await this.prisma.scoped.activity.findUnique({
+      where: { id: data.activityId },
+      select: { id: true, activityType: { select: { name: true, config: true } } },
+    });
     if (!actividad) throw new NotFoundException({ code: 'ACTIVITY_NOT_FOUND' });
+    // Lo que el tipo no admite no entra, tampoco por la API: una capacitacion del plan es del plan.
+    if (!admitePrograma(actividad.activityType.config as { allowsPrograms?: boolean | null; participatesInPlan?: boolean } | null)) {
+      throw new ConflictException({
+        code: 'ACTIVITY_NOT_PROGRAMMABLE',
+        message: `Las formaciones de tipo «${actividad.activityType.name}» no van dentro de un programa.`,
+      });
+    }
 
     const yaEsta = await this.prisma.scoped.pathItem.findFirst({
       where: { pathId: programId, itemType: 'ACTIVITY', itemId: data.activityId },

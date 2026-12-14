@@ -129,7 +129,15 @@ test.describe('Sprint 3 — convocatorias, asignaciones y plan', () => {
     await page.locator('#u-email').fill(`s3${suffix}@transprensa.test`);
     await page.locator('#u-job').selectOption({ index: 1 });
     await page.locator('#u-area').selectOption({ index: 1 });
-    await page.locator('#u-hired').fill('2026-12-01');
+    /*
+      INGRESO DENTRO DE 20 DIAS, calculado y no escrito (2026-12-14). Ponia 2026-12-01 fijo: cuando
+      esa fecha quedo en el pasado, el vencimiento (ingreso + 8) tambien, y la regla de que ninguna
+      obligacion nace vencida le dio 30 dias desde hoy. La prueba fallaba sin que nada estuviera mal.
+    */
+    const hoy = new Date();
+    const ingreso = new Date(Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth(), hoy.getUTCDate() + 20));
+    const vence = new Date(ingreso.getTime() + 8 * 24 * 60 * 60 * 1000);
+    await page.locator('#u-hired').fill(ingreso.toISOString().slice(0, 10));
     await page.getByRole('button', { name: 'Crear persona' }).click();
     await expect(page.getByRole('button', { name: 'Entendido' })).toBeVisible({ timeout: 20_000 });
     await page.getByRole('button', { name: 'Entendido' }).click();
@@ -156,9 +164,11 @@ test.describe('Sprint 3 — convocatorias, asignaciones y plan', () => {
       .filter({ hasText: 'PENDIENTE' })
       .last();
     await expect(obligacion).toBeVisible({ timeout: 20_000 });
-    // Ingreso el 1 de diciembre, 8 dias despues: vence el 9 de diciembre (2026-10-01; con el -1 de
-    // antes era el 30 de noviembre y a quien se creaba la vispera le nacia vencida).
-    await expect(obligacion).toContainText('09 de dic');
+    // 8 dias despues del ingreso (2026-10-01; con el -1 de antes a quien se creaba la vispera le nacia
+    // vencida). Se compara con el mismo formato que pinta la pantalla.
+    await expect(obligacion).toContainText(
+      vence.toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }),
+    );
 
     // 5. SE RETIRA EL REQUISITO. No es limpieza cosmetica: la audiencia es "toda la empresa", asi
     //    que mientras siga vigente obliga a CADA persona que se cree despues, tambien a las de
@@ -201,7 +211,7 @@ test.describe('Sprint 3 — convocatorias, asignaciones y plan', () => {
     await page.goto('/convocatorias');
     await page.getByRole('button', { name: 'Nueva convocatoria' }).click();
     await elegirEnCombo(page, 'o-version', activityName);
-    await page.locator('#o-kind').selectOption('EVENT');
+    await page.getByRole('radio', { name: /^Jornada con fecha Se cita/ }).click();
     await page.locator('#o-modality').selectOption('PRESENCIAL');
     await page.locator('#o-date').fill(`${ANO_PLAN_DOD}-03-10`);
     await page.locator('#o-location').fill('Auditorio principal');
@@ -275,7 +285,7 @@ test.describe('Sprint 3 — convocatorias, asignaciones y plan', () => {
     await page.locator('#o-month').selectOption('9');
     // El formulario nace con lo que propone el TIPO —una induccion queda disponible, no se cita a
     // una sesion—, asi que aqui se cambia a proposito: esta jornada si tiene fecha y sede.
-    await page.locator('#o-kind').selectOption('EVENT');
+    await page.getByRole('radio', { name: /^Jornada con fecha Se cita/ }).click();
     // Y a presencial: la modalidad ahora se HEREDA de la ficha (esta formacion es virtual), asi
     // que el lugar solo se pide cuando de verdad hay donde presentarse.
     await page.locator('#o-modality').selectOption('PRESENCIAL');

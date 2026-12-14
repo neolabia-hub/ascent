@@ -1,3 +1,5 @@
+import { PLAZO_INDUCCION_DE_INGRESO } from '@neo-pulse/shared';
+
 /**
  * LO QUE EL TIPO DE FORMACION DECIDE.
  *
@@ -34,6 +36,10 @@ export interface ActivityTypeConfig {
   defaultRecurrenceAnchor: 'COMPLETED' | 'HIRE' | 'INDUCTION';
   participatesInPlan: boolean;
   isMicro: boolean;
+  /** «Se le exige» con que empieza Quienes. `null` = al ingresar si es de ingreso, desde ahora si no. */
+  defaultTrigger: 'ON_HIRE' | 'ON_JOIN' | null;
+  /** Plazo por defecto en dias. `null` = el de siempre. */
+  defaultDueDays: number | null;
 }
 
 const DEFAULTS: ActivityTypeConfig = {
@@ -49,6 +55,8 @@ const DEFAULTS: ActivityTypeConfig = {
   defaultRecurrenceAnchor: 'COMPLETED',
   participatesInPlan: false,
   isMicro: false,
+  defaultTrigger: null,
+  defaultDueDays: null,
 };
 
 /**
@@ -84,7 +92,18 @@ export function readTypeConfig(raw: Record<string, unknown> | null | undefined):
         : 'COMPLETED',
     participatesInPlan: bool('participatesInPlan', DEFAULTS.participatesInPlan),
     isMicro: bool('isMicro', DEFAULTS.isMicro),
+    defaultTrigger: raw.defaultTrigger === 'ON_HIRE' || raw.defaultTrigger === 'ON_JOIN' ? raw.defaultTrigger : null,
+    defaultDueDays: typeof raw.defaultDueDays === 'number' && raw.defaultDueDays > 0 ? raw.defaultDueDays : null,
   };
+}
+
+/**
+ * CON QUE EMPIEZA «SE LE EXIGE» EN QUIENES (2026-12-14): lo que diga el tipo y, si no dice nada, lo
+ * de siempre. Una sola funcion para todo lo que lo pregunta, para que no discrepen.
+ */
+export function exigenciaInicial(config: ActivityTypeConfig): { trigger: 'ON_HIRE' | 'ON_JOIN'; dias: number } {
+  const trigger = config.defaultTrigger ?? (config.requiresBeforeHire ? 'ON_HIRE' : 'ON_JOIN');
+  return { trigger, dias: config.defaultDueDays ?? (trigger === 'ON_HIRE' ? PLAZO_INDUCCION_DE_INGRESO : 30) };
 }
 
 /**

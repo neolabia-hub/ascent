@@ -92,7 +92,8 @@ export function ActivityCard({ item, index = 0 }: { item: PendingItem; index?: n
           {blocked ? (
             <p className="mt-3 inline-flex items-start gap-1.5 text-xs text-ink-500">
               <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              Todavia no esta abierta
+              {/* Si su jornada ya paso, lo que paso y que la sigue debiendo; si no, que no esta abierta. */}
+              {item.aviso ? `${item.stateLabel}. ${item.aviso}` : 'Todavia no esta abierta'}
             </p>
           ) : (
             <p className="mt-3 text-sm font-medium" style={{ color: 'var(--brand-primary)' }}>

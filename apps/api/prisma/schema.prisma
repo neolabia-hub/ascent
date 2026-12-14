@@ -1124,6 +1124,8 @@ model Offering {
   activityVersionId String          @map("activity_version_id") @db.Uuid
   activityVersion   ActivityVersion @relation(fields: [activityVersionId], references: [id])
   code              String
+  /// Nombre opcional para distinguirla de otras jornadas de la misma formacion (Decision #187).
+  name              String?
   kind              OfferingKind
   modality          Modality
 

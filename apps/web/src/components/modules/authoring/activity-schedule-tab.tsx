@@ -1,12 +1,14 @@
 'use client';
 
-import { CalendarDays, CalendarPlus, Info, Pencil } from 'lucide-react';
+import { CalendarDays, CalendarPlus, Info, MoreVertical } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, motivoDelError } from '@/lib/api';
 import { listCatalog, listPickableUsers, type PickableUser } from '@/lib/admin-api';
 import {
   createOffering,
+  duplicateOffering,
   getOffering,
   isOutdatedVersion,
   listOfferings,
@@ -18,9 +20,10 @@ import {
   type OfferingKind,
   type OfferingListItem,
 } from '@/lib/delivery-api';
+import { NOMBRE_DE_LA_FORMA } from '@/lib/offering-kind';
 import type { Modality } from '@/lib/catalog-api';
 import type { ActivityTypeConfig } from '@/lib/activity-type';
-import { formatDate } from '@/lib/format';
+import { formatCalendarDate, monthName } from '@/lib/format';
 import {
   convocatoriaExistente,
   cuerpoDeConvocatoria,
@@ -32,6 +35,8 @@ import {
   type OfferingFormValue,
 } from '@/components/modules/delivery/offering-form';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/components/ui/cn';
+import { Popover } from '@/components/ui/popover';
 import { Field } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -110,9 +115,9 @@ export function ActivityScheduleTab({
     Decision #55, y el renglon entra por la misma via.
   */
   const [planDelAno, setPlanDelAno] = useState<{ id: string; year: number; status: string } | null>(null);
+  /** Todos los planes abiertos: el de cada jornada sale del año de SU fecha. */
+  const [planesAbiertos, setPlanesAbiertos] = useState<Array<{ id: string; year: number; status: string }>>([]);
   const [motivoDelPlan, setMotivoDelPlan] = useState('');
-  /** VIVO = ya aprobado. Es el unico caso en que el renglon no entra solo y hay que dar un motivo. */
-  const planVivo = planDelAno && planDelAno.status !== 'DRAFT' ? planDelAno : null;
 
   useEffect(() => {
     if (!typeConfig.participatesInPlan) return;
@@ -120,6 +125,8 @@ export function ActivityScheduleTab({
       .then((filas) => {
         const enCurso = new Date().getFullYear();
         const abiertos = filas.filter((row) => row.status !== 'CLOSED');
+        setPlanesAbiertos(abiertos.map((row) => ({ id: row.id, year: row.year, status: row.status })));
+        // Para los avisos de la ficha («falta aprobar el plan de…»): el del año en curso, o el proximo.
         const elegido =
           abiertos.find((row) => row.year === enCurso) ??
           abiertos.filter((row) => row.year > enCurso).sort((a, b) => a.year - b.year)[0] ??
@@ -129,6 +136,19 @@ export function ActivityScheduleTab({
       .catch(() => setPlanDelAno(null));
   }, [typeConfig.participatesInPlan]);
 
+  /*
+    EL PLAN DE ESTA JORNADA SALE DEL AÑO DE SU FECHA (2026-12-14). Hay un solo plan por año (#71),
+    asi que la fecha ya dice a cual entra y no hay nada que elegir. Antes se usaba el plan del año EN
+    CURSO: con 2026 en ejecucion, una jornada de marzo de 2027 pedia motivo y entraba al plan 2026,
+    mientras el servidor la metia ademas en el 2027 si estaba en borrador.
+  */
+  const anoDeLaJornada = Number((form.scheduledDate || form.windowStart || String(new Date().getFullYear())).slice(0, 4));
+  const planDeLaJornada = typeConfig.participatesInPlan
+    ? (planesAbiertos.find((plan) => plan.year === anoDeLaJornada) ?? null)
+    : null;
+  /** VIVO = ya aprobado. Es el unico caso en que el renglon no entra solo y hay que dar un motivo. */
+  const planVivo = planDeLaJornada && planDeLaJornada.status !== 'DRAFT' ? planDeLaJornada : null;
+
   const load = useCallback(async () => {
     try {
       const page = await listOfferings({ activityId, pageSize: 50 });
@@ -137,6 +157,27 @@ export function ActivityScheduleTab({
       setRows([]);
     }
   }, [activityId]);
+
+  const router = useRouter();
+  /** Duplicar en el sitio: la copia queda en borrador en esta misma lista, lista para corregir. */
+  const duplicar = async (offeringId: string) => {
+    setBusy(true);
+    try {
+      const copia = await duplicateOffering(offeringId);
+      showToast({
+        kind: 'success',
+        title: `Copia creada: ${copia.code}`,
+        description: 'Está en borrador y sin acotamiento: ajusta la fecha y a quién atiende antes de publicarla.',
+      });
+      await load();
+      // Se abre lista para corregir: una copia se hace para cambiarle algo, casi siempre la fecha.
+      await corregir(copia.id);
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo duplicar', description: motivoDelError(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     void load();
@@ -186,6 +227,25 @@ export function ActivityScheduleTab({
       setBusy(false);
     }
   };
+
+  /*
+    LLEGAR PARA CORREGIR (2026-12-14): la pantalla de una convocatoria en borrador —o la copia recien
+    duplicada desde ella— manda aqui con `?corregir=<id>`, porque este es el unico formulario de
+    edicion. Se abre una vez y el parametro se quita de la direccion para que recargar no lo reabra.
+  */
+  const searchParams = useSearchParams();
+  const corregirPedido = useRef(searchParams.get('corregir'));
+  useEffect(() => {
+    const id = corregirPedido.current;
+    if (!id) return;
+    corregirPedido.current = null;
+    void corregir(id);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('corregir');
+    window.history.replaceState(null, '', url.toString());
+    // Solo al montar: es la llegada desde otra pantalla.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const submit = async () => {
     if (!versionId) return;
@@ -509,6 +569,28 @@ export function ActivityScheduleTab({
             </div>
           ) : null}
 
+          {/*
+            A QUE PLAN ENTRA, dicho antes de guardar (2026-12-14). Sin esto, que la jornada no
+            entrara a ningun plan —no habia plan de ese año, o estaba cerrado— solo se descubria
+            despues, mirando el plan vacio.
+          */}
+          {typeConfig.participatesInPlan && !editing ? (
+            planDeLaJornada ? (
+              planDeLaJornada.status === 'DRAFT' ? (
+                <p className="mt-4 rounded-md bg-ok-soft px-3 py-2 text-sm text-ok">
+                  Entra al plan {planDeLaJornada.year}, que está en borrador
+                  {form.scheduledDate ? `, en ${monthName(Number(form.scheduledDate.slice(5, 7))).toLowerCase()}` : ''}. Las
+                  obligaciones nacen al aprobar el plan.
+                </p>
+              ) : null
+            ) : (
+              <p className="mt-4 rounded-md bg-warn-soft px-3 py-2 text-sm text-warn">
+                No hay un plan de {anoDeLaJornada} abierto: esta jornada no entrará a ningún plan ni contará para su
+                cumplimiento. Crea el plan de {anoDeLaJornada} en «Plan anual» antes de programarla, o cambia la fecha.
+              </p>
+            )
+          ) : null}
+
           <p className="mt-4 rounded-md bg-info-soft px-3 py-2 text-sm text-info">
             Los proyectados NO se escriben a mano: se derivan de a quienes atiende y se congelan al publicar.
             {planVivo && !editing ? ` Al crearla entra en el plan ${planVivo.year}.` : ''}
@@ -552,10 +634,11 @@ export function ActivityScheduleTab({
               <Link href={`/convocatorias/${offering.id}?desde=formacion`} className="focus-ring card card-hover flex flex-1 items-center gap-4 p-4">
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium text-ink-900">
+                    {offering.name ? `${offering.name} · ` : ''}
                     {offering.code} · {kindLabel(offering.kind)}
                   </p>
                   <p className="mt-0.5 truncate text-sm text-ink-500">
-                    {offering.scheduledDate ? formatDate(offering.scheduledDate) : 'Sin fecha, disponible en su ventana'}
+                    {offering.scheduledDate ? formatCalendarDate(offering.scheduledDate) : 'Sin fecha, disponible en su ventana'}
                     {offering.regional ? ` · ${offering.regional.name}` : ''}
                     {offering.location ? ` · ${offering.location}` : ''}
                     {` · ${offering._count.enrollments} inscritos`}
@@ -584,18 +667,74 @@ export function ActivityScheduleTab({
                 servidor y en el cliente web, sin un solo uso. Equivocarse de instructor obligaba
                 a CANCELAR la jornada y crear otra —y eso deja el renglon del plan cancelado—.
               */}
-              {offering.status === 'DRAFT' ? (
-                <Button
-                  variant="outline"
-                  className="shrink-0"
-                  onClick={() => void corregir(offering.id)}
-                  disabled={busy}
-                  aria-label={`Corregir ${offering.code}`}
-                >
-                  <Pencil size={15} />
-                  Corregir
-                </Button>
-              ) : null}
+              {/*
+                LAS MISMAS ACCIONES QUE EN LA CONVOCATORIA (2026-12-14): desde aqui tambien se
+                gestionan las jornadas de esta formacion. Duplicar se hace en el sitio; reprogramar,
+                cancelar y eliminar abren la convocatoria con su cajon ya abierto, para que haya un
+                solo cajon de cada cosa y no dos que acaben pidiendo cosas distintas.
+              */}
+              <Popover
+                etiqueta={`Más acciones de ${offering.code}`}
+                ancho="w-64"
+                className="p-1.5"
+                botonClassName="focus-ring card flex w-11 shrink-0 items-center justify-center text-ink-500 transition-colors duration-150 hover:text-ink-900"
+                boton={() => <MoreVertical size={18} strokeWidth={1.75} aria-hidden="true" />}
+              >
+                {(cerrar) => (
+                  <div role="menu" className="flex flex-col">
+                    {/* CORREGIR, dentro del menu (2026-12-14): todas las acciones de la jornada en un sitio. */}
+                    {offering.status === 'DRAFT' ? (
+                      <AccionDeJornada
+                        texto="Corregir"
+                        detalle="Es un borrador: se cambia todo, también a quién atiende"
+                        onClick={() => {
+                          cerrar();
+                          void corregir(offering.id);
+                        }}
+                      />
+                    ) : null}
+                    {offering.status === 'PUBLISHED' || offering.status === 'IN_PROGRESS' ? (
+                      <AccionDeJornada
+                        texto="Reprogramar"
+                        detalle="Fecha, hora, lugar o cupo, sin desconvocar a nadie"
+                        onClick={() => {
+                          cerrar();
+                          router.push(`/convocatorias/${offering.id}?desde=formacion&accion=reprogramar`);
+                        }}
+                      />
+                    ) : null}
+                    <AccionDeJornada
+                      texto="Duplicar"
+                      detalle="Una copia en borrador, sin el acotamiento"
+                      onClick={() => {
+                        cerrar();
+                        void duplicar(offering.id);
+                      }}
+                    />
+                    {offering.status === 'DRAFT' ? (
+                      <AccionDeJornada
+                        texto="Eliminar"
+                        detalle="Es un borrador: no citó a nadie"
+                        peligro
+                        onClick={() => {
+                          cerrar();
+                          router.push(`/convocatorias/${offering.id}?desde=formacion&accion=eliminar`);
+                        }}
+                      />
+                    ) : offering.status !== 'CANCELLED' && offering.status !== 'COMPLETED' ? (
+                      <AccionDeJornada
+                        texto="Cancelar"
+                        detalle="No se va a dictar: retira a los citados, con motivo"
+                        peligro
+                        onClick={() => {
+                          cerrar();
+                          router.push(`/convocatorias/${offering.id}?desde=formacion&accion=cancelar`);
+                        }}
+                      />
+                    ) : null}
+                  </div>
+                )}
+              </Popover>
             </li>
           ))}
         </ul>
@@ -603,10 +742,37 @@ export function ActivityScheduleTab({
     </div>
   );
 }
+/** Una fila del menu de una jornada: que hace y para que sirve. */
+function AccionDeJornada({
+  texto,
+  detalle,
+  peligro = false,
+  onClick,
+}: {
+  texto: string;
+  detalle: string;
+  peligro?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      className={cn(
+        'focus-ring rounded-lg px-3 py-2.5 text-left transition-colors duration-150',
+        peligro ? 'hover:bg-danger-soft' : 'hover:bg-paper',
+      )}
+    >
+      <span className={cn('block text-sm font-medium', peligro ? 'text-danger' : 'text-ink-900')}>{texto}</span>
+      <span className="block text-xs text-ink-500">{detalle}</span>
+    </button>
+  );
+}
+
 /** El rotulo dice COMO entra la gente. Nunca "autoservicio" a secas: suena a opcional y no lo es. */
 function kindLabel(kind: OfferingKind): string {
-  if (kind === 'EVENT') return 'Sesion con fecha';
-  return kind === 'PERMANENT' ? 'Disponible: la hace cuando pueda' : 'Sesion + disponible';
+  return NOMBRE_DE_LA_FORMA[kind];
 }
 
 function statusLabel(status: string): string {

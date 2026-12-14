@@ -148,8 +148,8 @@ export function NewOfferingDrawer({
   onCreated,
 }: NewOfferingDrawerProps) {
   const [justification, setJustification] = useState('');
-  /** El plan del año si ya esta APROBADO. Solo se busca cuando `autoPlan`. */
-  const [planAprobado, setPlanAprobado] = useState<{ id: string; year: number } | null>(null);
+  /** Los planes abiertos. Solo se buscan cuando `autoPlan`; el de la jornada sale de SU fecha. */
+  const [planesAbiertos, setPlanesAbiertos] = useState<Array<{ id: string; year: number; status: string }>>([]);
   const [versions, setVersions] = useState<PublishedVersionOption[]>([]);
   const [people, setPeople] = useState<PickableUser[]>([]);
   const [catalogs, setCatalogs] = useState<OfferingFormCatalogs>({
@@ -193,19 +193,15 @@ export function NewOfferingDrawer({
     setActivityVersionId(lockedVersion?.id ?? '');
     setPlannedMonth(String(defaultMonth ?? new Date().getMonth() + 1));
     setMonthTouched(false);
-    // El plan del año, si esta APROBADO: es el unico caso en que el renglon no entra solo.
+    // Los planes abiertos: a cual entra la jornada lo dice el año de su fecha (ver `planDeLaJornada`).
     if (autoPlan) {
       void listPlans()
-        .then((filas) => {
-          const enCurso = new Date().getFullYear();
-          const vivos = filas.filter((row) => row.status !== 'CLOSED' && row.status !== 'DRAFT');
-          const elegido =
-            vivos.find((row) => row.year === enCurso) ??
-            vivos.filter((row) => row.year > enCurso).sort((a, b) => a.year - b.year)[0] ??
-            null;
-          setPlanAprobado(elegido ? { id: elegido.id, year: elegido.year } : null);
-        })
-        .catch(() => setPlanAprobado(null));
+        .then((filas) =>
+          setPlanesAbiertos(
+            filas.filter((row) => row.status !== 'CLOSED').map((row) => ({ id: row.id, year: row.year, status: row.status })),
+          ),
+        )
+        .catch(() => setPlanesAbiertos([]));
     }
     void listActivities({ pageSize: 100 }).then((result) => setVersions(publishedVersions(result.items)));
     void listPickableUsers().then(setPeople).catch(() => undefined);
@@ -282,7 +278,16 @@ export function NewOfferingDrawer({
     elegida es del plan, y el plan del año ya esta APROBADO. Con el plan en borrador el renglon
     entra solo y pedir un motivo por cada jornada del año seria ruido.
   */
-  const entraAlPlanAprobado = autoPlan && planAprobado !== null && elegida?.config.participatesInPlan === true;
+  /*
+    EL PLAN DE LA JORNADA SALE DEL AÑO DE SU FECHA (2026-12-14), no del año en curso: hay un plan
+    por año, asi que la fecha ya dice a cual entra. Con el del año en curso, una jornada de 2027 se
+    metia en el plan 2026 si este estaba aprobado.
+  */
+  const anoDeLaJornada = Number((form.scheduledDate || form.windowStart || String(new Date().getFullYear())).slice(0, 4));
+  const planDeLaJornada = autoPlan ? (planesAbiertos.find((plan) => plan.year === anoDeLaJornada) ?? null) : null;
+  const planAprobado = planDeLaJornada && planDeLaJornada.status !== 'DRAFT' ? planDeLaJornada : null;
+  const esDelPlan = elegida?.config.participatesInPlan === true;
+  const entraAlPlanAprobado = autoPlan && planAprobado !== null && esDelPlan;
   const pideMotivo = askJustification || entraAlPlanAprobado;
 
   const falta = loQueFaltaEnLaConvocatoria(form);
@@ -339,6 +344,19 @@ export function NewOfferingDrawer({
       }
     >
       <div className="space-y-4">
+        {/* A QUE PLAN ENTRA, dicho antes de crear (2026-12-14): igual que en la pestaña Programacion. */}
+        {autoPlan && esDelPlan && !entraAlPlanAprobado ? (
+          planDeLaJornada ? (
+            <p className="rounded-md bg-ok-soft px-3 py-2 text-sm text-ok">
+              Entra al plan {planDeLaJornada.year}, que está en borrador. Las obligaciones nacen al aprobar el plan.
+            </p>
+          ) : (
+            <p className="rounded-md bg-warn-soft px-3 py-2 text-sm text-warn">
+              No hay un plan de {anoDeLaJornada} abierto: esta jornada no entrará a ningún plan ni contará para su
+              cumplimiento. Crea el plan de {anoDeLaJornada} en «Plan anual» antes de programarla, o cambia la fecha.
+            </p>
+          )
+        ) : null}
         {pideMotivo ? (
           <Field
             htmlFor="o-justification"

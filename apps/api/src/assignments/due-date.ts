@@ -379,3 +379,58 @@ export function proximoVencimiento(
 export function cycleOpensAt(dueAt: Date, recurrence: Recurrence): Date {
   return new Date(dueAt.getTime() - recurrence.windowDays * 24 * 60 * 60 * 1000);
 }
+
+/**
+ * EL CORTE DE «SOLO NUEVOS» SE MIDE CON LA FECHA DE INGRESO, NO CON LA DE CARGA (2026-12-14).
+ *
+ * Una regla de ingreso (`ON_HIRE`) con corte dice «se le exige a quien INGRESE a la empresa desde
+ * el corte». El motor lo media con `joinedAt` —cuando la persona entro al GRUPO en el sistema—, y
+ * eso solo coincide con la verdad para quien ya estaba cargado el dia del corte. A quien se sube
+ * TARDE —antiguos que no entraron en la carga inicial— el grupo lo recibe hoy, asi que pasaba el
+ * corte y le nacian todas las inducciones de ingreso: ocho en TRANSPRENSA. Medido en produccion:
+ * 51 eximidas a mano, escribiendo la cedula como motivo, y 22 que seguian pendientes.
+ *
+ * Quien ingreso a la empresa ANTES del corte no esta ingresando, se cargue cuando se cargue: su
+ * induccion se hizo cuando entro, fuera del sistema. Es lo que la pestaña Quienes ya prometia.
+ *
+ * `true` = ingreso antes del dia del corte (en hora de Colombia) y la regla no le alcanza.
+ * Sin fecha de ingreso no se puede saber, y en la duda se exige, que es la direccion que protege
+ * el registro. El mismo dia del corte cuenta como nuevo.
+ */
+export function ingresoAntesDelCorte(hiredAt: Date | null, corte: Date): boolean {
+  if (!hiredAt) return false;
+  return formatCalendarDate(fromDateOnly(hiredAt)) < formatCalendarDate(toBogotaDate(corte));
+}
+
+/**
+ * EL VENCIMIENTO DE LO QUE SE EXIGE AL CONVOCAR (2026-12-14): el dia de la jornada —o el fin de su
+ * ventana—, porque es cuando se espera que la haga. Si ese dia ya paso (una jornada que sigue
+ * abierta para corregir la lista), se aplica la gracia: una obligacion nunca nace vencida
+ * (Decision #70). Sin ninguna de las dos fechas, `null`: no vence.
+ */
+export function vencimientoAlConvocar(
+  scheduledDate: Date | null,
+  windowEnd: Date | null,
+  now: Date,
+): Date | null {
+  const dia = scheduledDate ?? windowEnd;
+  if (!dia) return null;
+  const vence = endOfDay(fromDateOnly(dia));
+  return vence.getTime() >= now.getTime() ? vence : endOfDay(addDays(toBogotaDate(now), DIAS_DE_GRACIA));
+}
+
+/**
+ * ¿ESTA ABIERTA HOY LA VENTANA DE UNA CONVOCATORIA? (2026-12-14)
+ *
+ * `window_start` y `window_end` son columnas de SOLO FECHA: llegan como medianoche UTC. Se
+ * comparaban como instantes, y medianoche UTC son las 7 de la noche del dia ANTERIOR en Colombia:
+ * la ventana se abria a las 7 p. m. de la vispera y se cerraba a las 7 p. m. de su ultimo dia. En una
+ * convocatoria de UN solo dia, quien entraba esa noche la encontraba cerrada y la tarjeta le decia
+ * «Esperando convocatoria». Se compara dia contra dia, en hora de Colombia, ambos extremos incluidos.
+ */
+export function ventanaAbierta(start: Date | null, end: Date | null, now: Date): boolean {
+  const hoy = formatCalendarDate(toBogotaDate(now));
+  if (start && hoy < formatCalendarDate(fromDateOnly(start))) return false;
+  if (end && hoy > formatCalendarDate(fromDateOnly(end))) return false;
+  return true;
+}

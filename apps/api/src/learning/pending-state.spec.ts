@@ -90,3 +90,30 @@ describe('venceEnDosDias', () => {
     expect(venceEnDosDias(null, AHORA)).toBe(false);
   });
 });
+
+describe('la jornada que ya paso sin cumplirla', () => {
+  const base = { overdue: true, dueAt: '2026-12-04T23:59:59Z', enrollmentId: null, started: false, selfServiceOfferingId: null };
+
+  it('no asistio: lo dice con la fecha, no es accionable y explica que sigue debiendola', () => {
+    const r = resolvePendingState({ ...base, jornadaPerdida: { motivo: 'AUSENTE', fecha: '2026-12-04' } });
+    expect(r.state).toBe('ESPERANDO');
+    expect(r.actionable).toBe(false);
+    expect(r.stateLabel).toMatch(/^No asististe el 4/);
+    expect(r.aviso).toMatch(/sigues debiendo/);
+  });
+
+  it('se la cancelaron: no le dice que falto', () => {
+    const r = resolvePendingState({ ...base, jornadaPerdida: { motivo: 'CANCELADA', fecha: '2026-12-04' } });
+    expect(r.stateLabel).toBe('Se canceló tu jornada');
+  });
+
+  it('cerrada sin marcarla: no la acusa de faltar, dice que la jornada paso', () => {
+    const r = resolvePendingState({ ...base, jornadaPerdida: { motivo: 'SIN_MARCAR', fecha: '2026-12-04' } });
+    expect(r.stateLabel).toMatch(/^Tu jornada del 4 .* ya pasó$/);
+  });
+
+  it('si hay una convocatoria abierta donde hacerla, puede actuar: la jornada perdida no la bloquea', () => {
+    const r = resolvePendingState({ ...base, selfServiceOfferingId: 'perm', jornadaPerdida: { motivo: 'AUSENTE', fecha: '2026-12-04' } });
+    expect(r.actionable).toBe(true);
+  });
+});

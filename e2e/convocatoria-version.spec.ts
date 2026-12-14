@@ -66,7 +66,7 @@ test.describe('La convocatoria y la version vigente', () => {
     await page.goto('/convocatorias');
     await page.getByRole('button', { name: 'Nueva convocatoria' }).click();
     await elegirEnCombo(page, 'o-version', activityName);
-    await page.locator('#o-kind').selectOption('EVENT');
+    await page.getByRole('radio', { name: /^Jornada con fecha Se cita/ }).click();
     await page.locator('#o-modality').selectOption('PRESENCIAL');
     await page.locator('#o-date').fill('2026-05-12');
     await page.locator('#o-location').fill('Sala de formacion');

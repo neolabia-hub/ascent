@@ -1,5 +1,6 @@
 'use client';
 
+import { admitePrograma } from '@neo-pulse/shared';
 import {
   ArrowDown,
   ArrowUp,
@@ -734,7 +735,12 @@ export default function ProgramaDetailPage() {
   const grupoEfectivo = mostrarGrupos ? moduloForm.sectionName.trim() : (programa.secciones[0]?.name ?? GRUPO_POR_DEFECTO);
 
   const idsYaEnPrograma = new Set(programa.items.map((item) => item.itemId));
-  const disponibles = actividades.filter((a) => !idsYaEnPrograma.has(a.id) || moduloForm.editingId);
+  // Solo las que su tipo admite en un programa (2026-12-14): las del plan anual no se ofrecen.
+  const disponibles = actividades.filter(
+    (a) =>
+      (!idsYaEnPrograma.has(a.id) || moduloForm.editingId) &&
+      admitePrograma(a.activityType.config as { allowsPrograms?: boolean | null; participatesInPlan?: boolean }),
+  );
   const puedeGuardarModulo =
     !busy &&
     (moduloForm.editingId !== null || moduloForm.activityId !== '') &&

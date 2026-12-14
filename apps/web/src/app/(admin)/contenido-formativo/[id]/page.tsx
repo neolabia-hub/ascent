@@ -1,5 +1,6 @@
 'use client';
 
+import { admitePrograma } from '@neo-pulse/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -777,7 +778,10 @@ export default function ActividadDetallePage() {
       */}
       {tab === 'info' ? (
         <div className="space-y-4">
-          <ProgramasDeLaFormacion activityId={activity.id} />
+          {/* Solo si su tipo admite programas: una capacitacion del plan es del plan (2026-12-14). */}
+          {admitePrograma(activity.activityType.config as { allowsPrograms?: boolean | null; participatesInPlan?: boolean }) ? (
+            <ProgramasDeLaFormacion activityId={activity.id} />
+          ) : null}
           <ActivityInfoTab activity={activity} onSaved={loadActivity} canEdit />
         </div>
       ) : null}

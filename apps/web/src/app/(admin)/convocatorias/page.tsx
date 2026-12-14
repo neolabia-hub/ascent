@@ -13,7 +13,7 @@ import {
   type OfferingStatus,
   type OfferingsPage,
 } from '@/lib/delivery-api';
-import { formatDate } from '@/lib/format';
+import { formatCalendarDate } from '@/lib/format';
 import { NewOfferingDrawer } from '@/components/modules/delivery/new-offering-drawer';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -24,6 +24,7 @@ import { StatusPill, type StatusPillKind } from '@/components/ui/status-pill';
 import { Table, TablePagination, TBody, Td, Th, THead, Tr } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
 import { motivoDelError } from '@/lib/api';
+import { NOMBRE_DE_LA_FORMA } from '@/lib/offering-kind';
 
 const STATUS_LABEL: Record<OfferingStatus, { kind: StatusPillKind; label: string }> = {
   DRAFT: { kind: 'neutral', label: 'BORRADOR' },
@@ -33,13 +34,8 @@ const STATUS_LABEL: Record<OfferingStatus, { kind: StatusPillKind; label: string
   CANCELLED: { kind: 'danger', label: 'CANCELADA' },
 };
 
-const KIND_LABEL: Record<OfferingKind, string> = {
-  EVENT: 'Sesión programada',
-  // "Autoservicio" suena a opcional y NO lo es: la obligacion sigue existiendo y venciendo. Lo
-  // unico que cambia es quien pulsa el boton de inscribir.
-  PERMANENT: 'Disponible: la hace cuando pueda',
-  HYBRID: 'Mixta',
-};
+// Un solo vocabulario para «cómo se hace»: lib/offering-kind.ts.
+const KIND_LABEL: Record<OfferingKind, string> = NOMBRE_DE_LA_FORMA;
 
 interface PublishedVersionOption {
   versionId: string;
@@ -175,6 +171,7 @@ export default function ConvocatoriasPage() {
                 {data.items.map((offering: OfferingListItem) => (
                   <Tr key={offering.id}>
                     <Td>
+                      {offering.name ? <div className="text-sm font-medium text-ink-900">{offering.name}</div> : null}
                       <div className="font-mono text-xs text-ink-500">{offering.code}</div>
                       <div className="text-xs text-ink-500">{KIND_LABEL[offering.kind]}</div>
                     </Td>
@@ -191,7 +188,7 @@ export default function ConvocatoriasPage() {
                       ) : null}
                     </Td>
                     <Td className="text-ink-700">
-                      {offering.scheduledDate ? formatDate(offering.scheduledDate) : 'Permanente'}
+                      {offering.scheduledDate ? formatCalendarDate(offering.scheduledDate) : 'Permanente'}
                       {offering.startTime ? <span className="ml-1 text-xs text-ink-500">{offering.startTime}</span> : null}
                     </Td>
                     <Td className="text-ink-500">{offering.regional?.name ?? 'Todas'}</Td>

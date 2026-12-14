@@ -10,6 +10,7 @@ import {
   computeFirstDueAt,
   cycleOpensAt,
   esPorAniversario,
+  ingresoAntesDelCorte,
   ingresoCivil,
   primeraRondaPorIngreso,
   proximoVencimiento,
@@ -332,6 +333,24 @@ export class RequirementEngineService {
       const history = byUser.get(member.userId) ?? [];
 
       if (cortePorIngreso && history.length === 0 && member.user.hiredAt && member.user.hiredAt > cortePorIngreso) {
+        continue;
+      }
+
+      /*
+        EL ANTIGUO QUE SE CARGA TARDE NO ESTA INGRESANDO (2026-12-14).
+
+        El filtro de la consulta deja fuera a quien ya estaba en el grupo el dia del corte, pero a
+        quien se sube despues el grupo lo recibe hoy y lo pasaba. En una regla de INGRESO con corte
+        lo que manda es su fecha de ingreso a la empresa: si es anterior, su induccion se hizo
+        cuando entro. Solo su PRIMERA ronda: con historia en la regla, la regla ya le alcanzo.
+        Ver `ingresoAntesDelCorte`.
+      */
+      if (
+        history.length === 0 &&
+        rule.trigger === 'ON_HIRE' &&
+        rule.appliesFrom &&
+        ingresoAntesDelCorte(member.user.hiredAt, rule.appliesFrom)
+      ) {
         continue;
       }
 

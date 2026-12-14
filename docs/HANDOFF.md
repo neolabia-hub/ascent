@@ -24,6 +24,52 @@ abierto estaba repartido en siete documentos y saber que faltaba obligaba a leer
 
 ---
 
+## 2026-12-14 — CONTRASEÑAS POR CÉDULA EN PRODUCCIÓN, ANTIGUOS CARGADOS TARDE Y CONVOCAR A OTRA PERSONA
+
+**Desplegado el mismo día** (ver el final de esta entrada). Una migración: `20261214120000_convocatoria_nombre` (columna nueva y opcional, sin datos).
+
+1. **Producción, a pedido del usuario:** a las 860 personas activas de transprensa que nunca habían
+   iniciado sesión se les puso la cédula como contraseña, con el cambio obligatorio en el primer
+   ingreso. Copia de los hashes anteriores en `/opt/ascent/backups/contrasenas-antes-20261214.csv`
+   (permisos 600), por si hay que devolverlo.
+2. **Antiguos cargados tarde (Decisión #175):** el corte de «solo nuevos» de las reglas de ingreso
+   se medía con la fecha de entrada al GRUPO, así que a un antiguo subido tarde le nacían las ocho
+   inducciones generales. Ahora manda su fecha de ingreso. En producción quedan **22 pendientes y
+   51 eximidas a mano** de antes del arreglo: el arreglo no las toca; decidir con el usuario si se
+   retiran.
+3. **Convocar a otra persona (Decisión #176):** botón en la convocatoria con fecha. Cita a
+   cualquiera y, si no tiene la formación exigida, se le exige en el acto (MANUAL, vence el día de la
+   jornada, sin renglón de plan). Se descartó cargar formaciones en el alta de la persona.
+4. Pruebas: unitarias (11 nuevas en `corte-por-ingreso.spec.ts`), recorrido nuevo
+   `antiguos-y-otra-persona.mjs`, e2e nueva `convocar-a-otra-persona.spec.ts`. Ejemplo para probar
+   a mano: `ejemplo-antiguos-y-convocar.mjs` (deja datos en dev a propósito).
+
+5. **Mismo día, segunda tanda (Decisiones #177 a #181):** «Faltan por convocar» en tres grupos y la
+   tarjeta del aprendiz para la jornada perdida; fechas de calendario por día en servidor y pantallas
+   (la ventana se cerraba a las 7 p. m.); reprogramar / duplicar / eliminar convocatoria; QR fijo o
+   rotativo con enlace; «Se le exige» por defecto en el tipo. Recorridos nuevos:
+   `convocatoria-reprogramar.mjs` y el paso 7 de `antiguos-y-otra-persona.mjs`.
+   Después: código fijo hasta el final del día de la jornada, sin marcar antes, apagado al cerrar
+   o cancelar (#182); cupo contado sobre la jornada y confirmación al convocar a un grupo (#183);
+   «Faltan por convocar» plegado; una prueba e2e con fecha fija caducada (`sprint-3.spec.ts`).
+   Y al final (#184): las cifras de la convocatoria abren ventanas, «Reprogramar» y «Editar» en
+   «Datos de la jornada», duplicar abre el formulario de la copia, y el menú por jornada en la
+   pestaña Programación. Ejemplo de los tres grupos en dev: CONV-2027-000002.
+   **Abierto en producción, para decidir con el usuario:** las convocatorias de un día
+   CONV-2026-000018 (14 personas sin poder entrar) y CONV-2026-000014 (38), sin otra abierta.
+
+6. **Tercera tanda (Decisiones #185 a #190):** tipos que no pueden ir en un programa (el plan nunca);
+   el plan al que entra una jornada lo decide el año de su fecha; **nombre opcional** de la
+   convocatoria, que se ve y se busca también desde el plan; Usuarios con un botón «Filtros» (cargo,
+   regional, servicio, tipo de cargo, vinculación, rol, estado, jefe, correo, rango de ingreso) más
+   el de inicio de sesión a la vista; y **«Cómo se hace» con un solo vocabulario** y tarjetas que
+   explican cada opción (`lib/offering-kind.ts`).
+
+Ojo: `apps/api/src/offerings/offerings.service.ts` ya tenía un cambio sin confirmar del 2026-11-03
+(`quienesFaltan`, la cuenta única de «Faltan por convocar»); este trabajo se sumó encima.
+
+---
+
 ## 2026-10-21 — DESEMPEÑO: «TU EVALUACIÓN» EN UN BLOQUE, RESULTADOS POR ÁREA, FILTROS Y AÑOS
 
 **NO desplegado, sin confirmar en git.** Sin migraciones ni permisos nuevos (un endpoint de lectura,

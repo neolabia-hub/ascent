@@ -69,6 +69,8 @@ export interface PendingItem {
   stateLabel: string;
   /** Si puede hacer algo AHORA. Lo que no es accionable no se le puede reclamar. */
   actionable: boolean;
+  /** Cuando no puede actuar y hay algo concreto que explicar: «La sigues debiendo...». */
+  aviso?: string;
   /**
    * Cuanto lleva hecho, de 0 a 100. Lo calcula el SERVIDOR contando piezas terminadas.
    *

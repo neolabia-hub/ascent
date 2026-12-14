@@ -1,23 +1,32 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useSearchParams } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
   ArrowUpCircle,
+  CalendarClock,
   CheckCircle2,
+  ChevronRight,
+  Copy,
   ExternalLink,
+  MoreVertical,
+  Pencil,
   Search,
   Send,
   SlidersHorizontal,
+  Trash2,
   UserPlus,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { ApiError, motivoDelError } from '@/lib/api';
 import {
   adjustProjected,
   cancelOffering,
+  deleteOffering,
+  duplicateOffering,
   completeOffering,
   enrollOffering,
   getPendingInvites,
@@ -26,21 +35,41 @@ import {
   getRoster,
   migrateOfferingVersion,
   publishOffering,
+  reprogramOffering,
+  updateOffering,
+  waiveAssignment,
   type MigrationPolicyCode,
+  type MotivoNoLaCumplio,
+  type PersonaBase,
+  type PersonaPorConvocar,
   type OfferingDetail,
   type OfferingStatus,
   type RosterRow,
 } from '@/lib/delivery-api';
-import { formatDate } from '@/lib/format';
+import { formatCalendarDate, formatDate } from '@/lib/format';
+import { listCatalog, listPickableUsers, type PickableUser } from '@/lib/admin-api';
+import {
+  convocatoriaExistente,
+  cuerpoDeConvocatoria,
+  loQueFaltaEnLaConvocatoria,
+  OfferingForm,
+  type OfferingFormCatalogs,
+  type OfferingFormValue,
+} from '@/components/modules/delivery/offering-form';
+import { EximirObligacion } from '@/components/modules/admin/eximir-obligacion';
 import { ListaDeAsistencia } from '@/components/modules/delivery/lista-de-asistencia';
+import { useCan } from '@/components/providers/session-provider';
+import { MultiSelect } from '@/components/ui/multi-select';
 import { SesionEnSala } from '@/components/modules/delivery/sesion-en-sala';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/components/ui/cn';
 import { Drawer } from '@/components/ui/drawer';
+import { Modal } from '@/components/ui/modal';
+import { Popover } from '@/components/ui/popover';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { TablePagination } from '@/components/ui/table';
+
 import { StatusPill, type StatusPillKind } from '@/components/ui/status-pill';
 import { useToast } from '@/components/ui/toast';
 
@@ -60,6 +89,16 @@ const STATUS_LABEL: Record<OfferingStatus, { kind: StatusPillKind; label: string
  * PUBLICAR esa version y aqui solo se explica: quien autoriza tiene que leer la consecuencia en
  * castellano, no el nombre de un enum.
  */
+/** Que paso en la jornada anterior, en las palabras con que se decide si citarla otra vez. */
+const MOTIVO_NO_LA_CUMPLIO: Record<MotivoNoLaCumplio, string> = {
+  AUSENTE: 'No asistió',
+  JUSTIFICADA: 'Justificó su falta',
+  SIN_MARCAR: 'No consta su asistencia',
+  ASISTIO_SIN_TERMINAR: 'Asistió pero no terminó',
+  REPROBO: 'Reprobó',
+  CANCELADA: 'Se canceló su jornada',
+};
+
 const MIGRATION_EFFECT: Record<MigrationPolicyCode, string> = {
   FINISH_OLD:
     'Quien ya estaba inscrito TERMINA en la versión anterior. La versión nueva la veran solo quiénes se inscriban de aquí en adelante.',
@@ -69,28 +108,426 @@ const MIGRATION_EFFECT: Record<MigrationPolicyCode, string> = {
     'Todos los que no han cerrado pasan a la versión nueva y vuelven a empezar. Lo ya completado no se toca.',
 };
 
+type GrupoDeAtencion = 'SIN_CITAR' | 'NO_CUMPLIERON' | 'EN_OTRA' | 'AQUI' | 'CUMPLIDAS';
+type FiltroDeAtencion = 'FALTAN' | 'TODAS' | GrupoDeAtencion;
+
+/** Como se nombra y se marca cada situacion: la etiqueta de la fila y el filtro de arriba. */
+const SITUACION: Record<GrupoDeAtencion, { filtro: string; etiqueta: string; tono: StatusPillKind; ayuda: string }> = {
+  SIN_CITAR: {
+    filtro: 'Sin citar',
+    etiqueta: 'SIN CITAR',
+    tono: 'warn',
+    ayuda: 'La deben y nunca se les ha citado. Son los que hay que convocar.',
+  },
+  NO_CUMPLIERON: {
+    filtro: 'No la cumplieron',
+    etiqueta: 'NO LA CUMPLIÓ',
+    tono: 'danger',
+    ayuda: 'Ya se les citó a una jornada que pasó y la siguen debiendo. Volver a citarlas es decisión tuya; si no, exímelas con su motivo.',
+  },
+  EN_OTRA: {
+    filtro: 'En otra jornada',
+    etiqueta: 'EN OTRA JORNADA',
+    tono: 'info',
+    ayuda: 'Ya tienen otra jornada que va a pasar. No se ofrecen aquí: citarlas las sacaría de esa.',
+  },
+  AQUI: {
+    filtro: 'Citadas aquí',
+    etiqueta: 'CITADA AQUÍ',
+    tono: 'ok',
+    ayuda: 'Ya están inscritas en esta jornada. Su asistencia se toma en la lista de inscritos.',
+  },
+  CUMPLIDAS: {
+    filtro: 'Ya la cumplieron',
+    etiqueta: 'CUMPLIDA',
+    tono: 'neutral',
+    ayuda: 'La cumplieron o están eximidas: cuentan para la cobertura y ya no hay nada que hacer con ellas.',
+  },
+};
+
+/** Cuantas filas se pintan de entrada; el resto al pedirlo. */
+const FILAS_A_LA_VISTA = 25;
+
+/**
+ * A QUIENES ATIENDE ESTA JORNADA — UNA SOLA VENTANA, COMO LA GESTION DE UNA SESION (2026-12-14).
+ *
+ * Habia dos ventanas parecidas —«Faltan por convocar» y «Proyectados»— y la segunda solo daba cifras.
+ * Ahora es una, con la forma con que los LMS de referencia (Docebo, Cornerstone, Moodle) enseñan a
+ * los inscritos de una sesion: FILTROS con su numero arriba, UNA lista donde cada persona lleva la
+ * etiqueta de su situacion, y la accion masiva del grupo filtrado. «Faltan por convocar» la abre con
+ * su filtro puesto. Un buscador para cuando son muchas: buscar a alguien no deberia obligar a saber
+ * antes en que grupo esta.
+ */
+function QuienesAtiende({
+  abierta,
+  onCerrar,
+  enfoque,
+  pendientes,
+  congelados,
+  congeladosEl,
+  puedeConvocar,
+  puedeEximir,
+  busy,
+  onConvocar,
+  onConvocarGrupo,
+  onEximir,
+  onAjustar,
+}: {
+  abierta: boolean;
+  onCerrar: () => void;
+  /** FALTAN = se abre filtrando a quienes faltan por convocar. */
+  enfoque: 'FALTAN' | 'TODOS';
+  pendientes: PendingInvites;
+  congelados: number | null;
+  congeladosEl: string | null;
+  /** La jornada esta abierta y es con fecha: se puede citar desde aqui. */
+  puedeConvocar: boolean;
+  puedeEximir: boolean;
+  busy: boolean;
+  onConvocar: (userId: string) => void;
+  onConvocarGrupo: (grupo: 'SIN_CITAR' | 'NO_CUMPLIERON') => void;
+  onEximir: (persona: PersonaPorConvocar) => void;
+  onAjustar: (() => void) | null;
+}) {
+  const [busca, setBusca] = useState('');
+  const [filtro, setFiltro] = useState<FiltroDeAtencion>('TODAS');
+  const [cuantas, setCuantas] = useState(FILAS_A_LA_VISTA);
+
+  useEffect(() => {
+    if (!abierta) return;
+    setBusca('');
+    setCuantas(FILAS_A_LA_VISTA);
+    setFiltro(enfoque === 'FALTAN' ? 'FALTAN' : 'TODAS');
+  }, [abierta, enfoque]);
+
+  const vencida = (p: PersonaPorConvocar) =>
+    p.vencida ? <span className="font-medium text-danger"> · vencida desde el {formatDate(p.dueAt)}</span> : null;
+  const enJornada = (jornada: { id: string; code: string; scheduledDate: string | null } | null) =>
+    jornada ? (
+      <>
+        {' en '}
+        <Link href={`/convocatorias/${jornada.id}`} className="font-mono hover:underline">
+          {jornada.code}
+        </Link>
+        {jornada.scheduledDate ? ` del ${formatCalendarDate(jornada.scheduledDate)}` : ''}
+      </>
+    ) : null;
+  const convocar = (id: string) =>
+    puedeConvocar ? (
+      <Button variant="ghost" size="sm" onClick={() => onConvocar(id)} disabled={busy}>
+        Convocar
+      </Button>
+    ) : null;
+
+  type Fila = {
+    grupo: GrupoDeAtencion;
+    persona: PersonaBase;
+    detalle: React.ReactNode;
+    acciones?: React.ReactNode;
+    etiqueta?: string;
+  };
+  const filas: Fila[] = [
+    ...pendientes.faltan.map((p) => ({
+      grupo: 'SIN_CITAR' as const,
+      persona: p,
+      detalle: (
+        <>
+          {p.jobTitle.name} · {p.area.name}
+          {vencida(p)}
+        </>
+      ),
+      acciones: convocar(p.id),
+    })),
+    ...pendientes.noLaCumplieron.map((p) => ({
+      grupo: 'NO_CUMPLIERON' as const,
+      persona: p,
+      detalle: (
+        <>
+          {MOTIVO_NO_LA_CUMPLIO[p.motivo]}
+          {enJornada(p.jornada)}
+          {vencida(p)}
+        </>
+      ),
+      acciones: (
+        <>
+          {p.assignmentId && puedeEximir ? (
+            <Button variant="ghost" size="sm" onClick={() => onEximir(p)} disabled={busy}>
+              Eximir
+            </Button>
+          ) : null}
+          {convocar(p.id)}
+        </>
+      ),
+    })),
+    ...pendientes.citadasEnOtra.map((p) => ({
+      grupo: 'EN_OTRA' as const,
+      persona: p,
+      detalle: <>Citada{enJornada(p.jornada)}</>,
+    })),
+    ...pendientes.citadasAqui.map((p) => ({
+      grupo: 'AQUI' as const,
+      persona: p,
+      detalle: (
+        <>
+          {p.jobTitle.name} · {p.area.name}
+        </>
+      ),
+    })),
+    ...pendientes.yaLaCumplieron.map((p) => ({
+      grupo: 'CUMPLIDAS' as const,
+      persona: p,
+      etiqueta: p.estado === 'EXIMIDA' ? 'EXIMIDA' : 'CUMPLIDA',
+      detalle:
+        p.estado === 'EXIMIDA' ? (
+          <>Motivo: {p.motivo ?? 'sin motivo escrito'}</>
+        ) : (
+          <>
+            Cumplida{p.fecha ? ` el ${formatDate(p.fecha)}` : ''}
+            {p.motivo ? ` · convalidada: ${p.motivo}` : ''}
+          </>
+        ),
+    })),
+  ];
+
+  const cuenta = (grupo: GrupoDeAtencion) => filas.filter((fila) => fila.grupo === grupo).length;
+  const opciones: Array<{ id: FiltroDeAtencion; texto: string; n: number }> = [
+    { id: 'FALTAN', texto: 'Faltan por convocar', n: cuenta('SIN_CITAR') + cuenta('NO_CUMPLIERON') },
+    ...(['SIN_CITAR', 'NO_CUMPLIERON', 'EN_OTRA', 'AQUI', 'CUMPLIDAS'] as const).map((grupo) => ({
+      id: grupo,
+      texto: SITUACION[grupo].filtro,
+      n: cuenta(grupo),
+    })),
+    { id: 'TODAS', texto: 'Todas', n: filas.length },
+  ];
+
+  const q = busca.trim().toLowerCase();
+  const visibles = filas.filter((fila) => {
+    const enFiltro =
+      filtro === 'TODAS' ||
+      (filtro === 'FALTAN' ? fila.grupo === 'SIN_CITAR' || fila.grupo === 'NO_CUMPLIERON' : fila.grupo === filtro);
+    if (!enFiltro) return false;
+    if (q === '') return true;
+    const p = fila.persona;
+    return (
+      p.fullName.toLowerCase().includes(q) ||
+      p.documentNumber.includes(q) ||
+      p.jobTitle.name.toLowerCase().includes(q) ||
+      p.area.name.toLowerCase().includes(q)
+    );
+  });
+
+  /** La accion masiva del filtro, si la tiene: citar a todo el grupo, con confirmacion. */
+  const masiva =
+    puedeConvocar && (filtro === 'SIN_CITAR' || filtro === 'NO_CUMPLIERON') && cuenta(filtro) > 0 ? (
+      <Button variant="outline" size="sm" onClick={() => onConvocarGrupo(filtro)} disabled={busy}>
+        <UserPlus size={15} />
+        {filtro === 'SIN_CITAR'
+          ? cuenta(filtro) === 1
+            ? 'Convocarla'
+            : `Convocar a las ${cuenta(filtro)}`
+          : cuenta(filtro) === 1
+            ? 'Volver a citarla'
+            : `Volver a citar a las ${cuenta(filtro)}`}
+      </Button>
+    ) : null;
+
+  return (
+    <Modal
+      open={abierta}
+      onOpenChange={(abrir) => {
+        if (!abrir) onCerrar();
+      }}
+      size="lg"
+      icon={Users}
+      title="A quiénes atiende esta jornada"
+      description={
+        congelados !== null && congeladosEl
+          ? `Se congelaron ${congelados} el ${formatDate(congeladosEl)}: es el denominador de la cobertura. Hoy atiende a ${pendientes.proyectados}.`
+          : `Hoy atiende a ${pendientes.proyectados}. Se congela al publicarla.`
+      }
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-ink-500">Los proyectados no son el cupo: el cupo se cambia con «Reprogramar».</p>
+          <div className="flex gap-2">
+            <Button variant="ghost" onClick={onCerrar}>
+              Cerrar
+            </Button>
+            {onAjustar ? (
+              <Button variant="outline" onClick={onAjustar}>
+                <SlidersHorizontal size={15} />
+                Ajustar los proyectados
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      }
+    >
+      {/* LOS FILTROS, con su numero: se lee el reparto entero sin abrir nada. */}
+      <div role="radiogroup" aria-label="Situación" className="mb-3 flex flex-wrap gap-1.5">
+        {opciones.map((opcion) => {
+          const activo = filtro === opcion.id;
+          return (
+            <button
+              key={opcion.id}
+              type="button"
+              role="radio"
+              aria-checked={activo}
+              onClick={() => {
+                setFiltro(opcion.id);
+                setCuantas(FILAS_A_LA_VISTA);
+              }}
+              className={cn(
+                'focus-ring inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm transition-colors duration-150',
+                activo
+                  ? 'border-transparent bg-[var(--brand-primary)] text-white'
+                  : 'border-line-strong bg-surface text-ink-700 hover:bg-paper',
+              )}
+            >
+              {opcion.texto}
+              <span className={cn('tabular-nums', activo ? 'text-white/80' : 'text-ink-500')}>{opcion.n}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Que significa lo que se esta mirando, y lo que se puede hacer con todo el grupo. */}
+      {filtro !== 'TODAS' ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-paper px-3 py-2">
+          <p className="min-w-0 flex-1 text-sm text-ink-700">
+            {filtro === 'FALTAN'
+              ? 'Las que la deben y no tienen una jornada por delante: nunca se les citó, o se les citó y no la cumplieron.'
+              : SITUACION[filtro].ayuda}
+          </p>
+          {masiva}
+        </div>
+      ) : null}
+
+      {filas.length > FALTAN_POR_PAGINA ? (
+        <div className="relative mb-2">
+          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-500" />
+          <Input
+            className="h-9 rounded-lg pl-9"
+            placeholder="Buscar por nombre, cédula, cargo o área"
+            aria-label="Buscar entre las personas que atiende esta jornada"
+            value={busca}
+            onChange={(event) => {
+              setBusca(event.target.value);
+              setCuantas(FILAS_A_LA_VISTA);
+            }}
+          />
+        </div>
+      ) : null}
+
+      {visibles.length === 0 ? (
+        <p className="py-8 text-center text-sm text-ink-500">
+          {q !== '' ? 'Nadie coincide con la búsqueda.' : 'No hay nadie en esta situación.'}
+        </p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {visibles.slice(0, cuantas).map((fila) => (
+            <li key={`${fila.grupo}-${fila.persona.id}`} className="flex items-center justify-between gap-3 py-2.5">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="truncate text-sm font-medium text-ink-900">{fila.persona.fullName}</p>
+                  <StatusPill kind={SITUACION[fila.grupo].tono} label={fila.etiqueta ?? SITUACION[fila.grupo].etiqueta} />
+                </div>
+                <p className="mt-0.5 text-xs text-ink-500">{fila.detalle}</p>
+              </div>
+              {fila.acciones ? <div className="flex shrink-0 items-center gap-1">{fila.acciones}</div> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {visibles.length > cuantas ? (
+        <button
+          type="button"
+          onClick={() => setCuantas((n) => n + 100)}
+          className="focus-ring mt-2 rounded text-sm font-medium text-ink-700 hover:text-ink-900"
+        >
+          Ver más ({visibles.length - cuantas} sin mostrar)
+        </button>
+      ) : null}
+    </Modal>
+  );
+}
+
+/** Una fila del menu de mas acciones: icono, que hace y una linea de para que sirve. */
+function AccionDelMenu({
+  icono: Icono,
+  texto,
+  detalle,
+  peligro = false,
+  onClick,
+}: {
+  icono: typeof Copy;
+  texto: string;
+  detalle: string;
+  peligro?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      className={cn(
+        'focus-ring flex items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors duration-150',
+        peligro ? 'hover:bg-danger-soft' : 'hover:bg-paper',
+      )}
+    >
+      <Icono size={16} strokeWidth={1.75} aria-hidden="true" className={cn('mt-0.5 shrink-0', peligro ? 'text-danger' : 'text-ink-500')} />
+      <span className="min-w-0">
+        <span className={cn('block text-sm font-medium', peligro ? 'text-danger' : 'text-ink-900')}>{texto}</span>
+        <span className="block text-xs text-ink-500">{detalle}</span>
+      </span>
+    </button>
+  );
+}
+
 function Stat({
   label,
   value,
   hint,
   accion,
+  onAbrir,
+  abrirEtiqueta,
 }: {
   label: string;
   value: string | number;
   hint?: string;
   /** Accion pequeña en la esquina, para el numero que se puede corregir. */
   accion?: React.ReactNode;
+  /**
+   * LA CIFRA LLEVA A LO QUE CUENTA (2026-12-14): pulsarla enseña a las personas detras del numero.
+   * Un numero que no se puede abrir obliga a buscar en otra parte a quienes son.
+   */
+  onAbrir?: () => void;
+  /** Lo que dice el boton para quien navega con lector de pantalla: «Ver quienes faltan». */
+  abrirEtiqueta?: string;
 }) {
-  return (
-    <div className="card p-4">
+  const contenido = (
+    <>
       <div className="flex items-start justify-between gap-2">
         <p className="text-xs font-medium uppercase tracking-[0.04em] text-ink-500">{label}</p>
-        {accion}
+        {onAbrir ? <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-ink-300" /> : accion}
       </div>
       <p className="mt-1 font-display text-[28px] font-bold tabular-nums text-ink-900">{value}</p>
       {hint ? <p className="mt-1 text-xs text-ink-500">{hint}</p> : null}
-    </div>
+    </>
   );
+  if (onAbrir) {
+    return (
+      <button
+        type="button"
+        onClick={onAbrir}
+        aria-label={abrirEtiqueta}
+        className="card focus-ring p-4 text-left transition-shadow duration-150 hover:shadow-card-hover"
+      >
+        {contenido}
+      </button>
+    );
+  }
+  return <div className="card p-4">{contenido}</div>;
 }
 
 export default function ConvocatoriaDetallePage() {
@@ -126,9 +563,40 @@ export default function ConvocatoriaDetallePage() {
 
   /** Quien falta por convocar. Se pide junto con lo demas: es parte de la foto, no un extra. */
   const [pendientes, setPendientes] = useState<PendingInvites | null>(null);
-  const [buscaFaltan, setBuscaFaltan] = useState('');
-  const [buscadorFaltanAbierto, setBuscadorFaltanAbierto] = useState(false);
-  const [paginaFaltan, setPaginaFaltan] = useState(0);
+  /**
+   * La ventana «A quienes atiende esta jornada», y con que grupos se abre: FALTAN desde la cifra
+   * «Faltan por convocar», TODOS desde «Proyectados». `null` = cerrada.
+   */
+  const [atiende, setAtiende] = useState<'FALTAN' | 'TODOS' | null>(null);
+  /** Convocar a un grupo entero pide confirmacion: a cada persona le llega un aviso. */
+  const [confirmar, setConfirmar] = useState<'SIN_CITAR' | 'NO_CUMPLIERON' | null>(null);
+
+  /** Reprogramar (publicada) y eliminar (borrador), cada uno con su cajon. */
+  const router = useRouter();
+  const [reprogramarOpen, setReprogramarOpen] = useState(false);
+  const [eliminarOpen, setEliminarOpen] = useState(false);
+  const [repro, setRepro] = useState({
+    name: '',
+    scheduledDate: '',
+    startTime: '',
+    endTime: '',
+    windowStart: '',
+    windowEnd: '',
+    location: '',
+    capacity: '',
+    reason: '',
+  });
+
+  /** A quien se esta eximiendo desde «No la cumplieron». */
+  const [aEximir, setAEximir] = useState<PersonaPorConvocar | null>(null);
+  const can = useCan();
+  const puedeEximir = can('assignments:manage');
+
+  /** «Convocar a otra persona»: la plantilla se pide al abrir el cajon, no al cargar la pagina. */
+  const [otrasOpen, setOtrasOpen] = useState(false);
+  const [otrasIds, setOtrasIds] = useState<string[]>([]);
+  const [personas, setPersonas] = useState<PickableUser[] | null>(null);
+  const [personasError, setPersonasError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -235,6 +703,222 @@ export default function ConvocatoriaDetallePage() {
     }
   };
 
+  /**
+   * CONVOCAR A OTRA PERSONA (2026-12-14): quien no sale en «Faltan por convocar» —ingreso despues
+   * de aprobarse el plan, o no entra en la tajada—. El servidor le exige la formacion en el mismo
+   * acto si no la tiene, para no mandar a nadie a Quienes y volver.
+   */
+  const convocarOtras = async () => {
+    if (otrasIds.length === 0) return;
+    setBusy(true);
+    try {
+      const result = await enrollOffering(id, { userIds: otrasIds, exigirSiFalta: true });
+      const restos = [
+        result.exigidas ? `a ${result.exigidas} se le${result.exigidas === 1 ? '' : 's'} exigió la formación` : null,
+        result.skipped > 0 ? `${result.skipped} ya estaban inscritas` : null,
+        result.sinCupo > 0 ? `${result.sinCupo} sin cupo` : null,
+      ].filter(Boolean).join(' · ');
+      showToast({
+        kind: result.sinCupo > 0 ? 'warning' : result.enrolled > 0 ? 'success' : 'info',
+        title: result.enrolled > 0 ? `${result.enrolled} convocada${result.enrolled === 1 ? '' : 's'}` : 'Nadie nuevo que convocar',
+        description: restos || undefined,
+      });
+      setOtrasOpen(false);
+      setOtrasIds([]);
+      await load();
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo convocar', description: motivoDelError(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /*
+    LA ACCION QUE SE PIDIO DESDE LA FORMACION (2026-12-14): la pestaña Programacion manda aqui con
+    `?accion=reprogramar|cancelar|eliminar|editar` y el cajon se abre solo, una vez POR CONVOCATORIA:
+    duplicar navega a la copia sin recargar la pagina, y la copia tambien tiene que abrir su editor.
+  */
+  const accionHecha = useRef<string | null>(null);
+  useEffect(() => {
+    const accion = searchParams.get('accion');
+    // Solo con la convocatoria de la direccion ya cargada: al navegar, la anterior sigue en pantalla.
+    if (!offering || offering.id !== id || !accion || accionHecha.current === offering.id) return;
+    accionHecha.current = offering.id;
+    const abierta = offering.status === 'PUBLISHED' || offering.status === 'IN_PROGRESS';
+    if (accion === 'reprogramar' && abierta) abrirReprogramar();
+    if (accion === 'cancelar' && offering.status !== 'CANCELLED' && offering.status !== 'COMPLETED') setCancelOpen(true);
+    if (accion === 'eliminar' && offering.status === 'DRAFT') setEliminarOpen(true);
+    if (accion === 'editar' && offering.status === 'DRAFT') abrirEditar();
+    // `abrirReprogramar` lee la convocatoria del estado: basta con esperar a que llegue.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offering]);
+
+  /*
+    EDITAR EL BORRADOR AQUI MISMO, CON EL MISMO FORMULARIO (2026-12-14). Es `OfferingForm`, el que
+    usa la pestaña Programacion de la formacion para crear y corregir: un solo editor, dos sitios
+    donde se abre. Antes, para editar un borrador habia que saltar a la formacion y perder la
+    convocatoria de vista.
+  */
+  const [editarOpen, setEditarOpen] = useState(false);
+  const [formEditar, setFormEditar] = useState<OfferingFormValue | null>(null);
+  const [catalogos, setCatalogos] = useState<OfferingFormCatalogs>({ regionals: [], jobTitles: [], areas: [], services: [] });
+  const [gente, setGente] = useState<PickableUser[]>([]);
+  const abrirEditar = () => {
+    if (!offering) return;
+    setFormEditar(convocatoriaExistente(offering));
+    setEditarOpen(true);
+    if (catalogos.regionals.length === 0) {
+      void Promise.all([listCatalog('regionals'), listCatalog('job-titles'), listCatalog('areas'), listCatalog('services')])
+        .then(([regionals, jobTitles, areas, services]) =>
+          setCatalogos({
+            regionals: regionals.filter((row) => row.active),
+            jobTitles: jobTitles.filter((row) => row.active),
+            areas: areas.filter((row) => row.active),
+            services: services.filter((row) => row.active),
+          }),
+        )
+        .catch(() => undefined);
+      void listPickableUsers().then(setGente).catch(() => undefined);
+    }
+  };
+  const guardarEdicion = async () => {
+    if (!formEditar || loQueFaltaEnLaConvocatoria(formEditar).length > 0) return;
+    setBusy(true);
+    try {
+      await updateOffering(id, cuerpoDeConvocatoria(formEditar));
+      showToast({ kind: 'success', title: 'Convocatoria corregida' });
+      setEditarOpen(false);
+      await load();
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo guardar', description: motivoDelError(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** El cajon de reprogramar se abre con lo que tiene hoy la convocatoria. */
+  const abrirReprogramar = () => {
+    if (!offering) return;
+    const dia = (valor: string | null | undefined) => (valor ? valor.slice(0, 10) : '');
+    setRepro({
+      name: offering.name ?? '',
+      scheduledDate: dia(offering.scheduledDate),
+      startTime: offering.startTime ?? '',
+      endTime: offering.endTime ?? '',
+      windowStart: dia(offering.windowStart),
+      windowEnd: dia(offering.windowEnd),
+      location: offering.location ?? '',
+      capacity: offering.capacity === null ? '' : String(offering.capacity),
+      reason: '',
+    });
+    setReprogramarOpen(true);
+  };
+
+  const reprogramar = async () => {
+    if (!offering || repro.reason.trim().length < 10) return;
+    setBusy(true);
+    try {
+      const result = await reprogramOffering(id, {
+        name: repro.name.trim() || null,
+        ...(offering.kind !== 'PERMANENT'
+          ? { scheduledDate: repro.scheduledDate || null, startTime: repro.startTime || null, endTime: repro.endTime || null }
+          : {}),
+        ...(offering.kind !== 'EVENT' ? { windowStart: repro.windowStart || null, windowEnd: repro.windowEnd || null } : {}),
+        ...(offering.modality !== 'VIRTUAL' && offering.kind !== 'PERMANENT' ? { location: repro.location || null } : {}),
+        capacity: repro.capacity === '' ? null : Number(repro.capacity),
+        reason: repro.reason.trim(),
+      });
+      const avisados = result.executed ? (result.result?.avisados ?? 0) : 0;
+      showToast(
+        result.executed
+          ? {
+              kind: 'success',
+              title: 'Convocatoria reprogramada',
+              description: avisados > 0 ? `Se avisó a ${avisados} persona${avisados === 1 ? '' : 's'} citada${avisados === 1 ? '' : 's'}.` : undefined,
+            }
+          : { kind: 'info', title: 'Enviada a aprobación', description: 'Un administrador debe autorizar el cambio.' },
+      );
+      setReprogramarOpen(false);
+      await load();
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo reprogramar', description: motivoDelError(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const duplicar = async () => {
+    setBusy(true);
+    try {
+      const copia = await duplicateOffering(id);
+      showToast({
+        kind: 'success',
+        title: `Copia creada: ${copia.code}`,
+        description: 'Está en borrador y sin acotamiento: ajusta la fecha y a quién atiende antes de publicarla.',
+      });
+      // Al formulario de la copia, que es donde se edita un borrador: una copia se hace para cambiarla.
+      router.push(`/convocatorias/${copia.id}?accion=editar`);
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo duplicar', description: motivoDelError(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const eliminar = async () => {
+    setBusy(true);
+    try {
+      await deleteOffering(id);
+      showToast({ kind: 'success', title: 'Convocatoria eliminada' });
+      router.push('/convocatorias');
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo eliminar', description: motivoDelError(error) });
+      setBusy(false);
+    }
+  };
+
+  /** Volver a citar a quienes no la cumplieron en una jornada anterior: decision explicita, aparte. */
+  const convocarNoLaCumplieron = async () => {
+    const ids = pendientes?.noLaCumplieron.map((persona) => persona.id) ?? [];
+    if (ids.length === 0) return;
+    setBusy(true);
+    try {
+      const result = await enrollOffering(id, { userIds: ids });
+      showToast({
+        kind: result.sinCupo > 0 ? 'warning' : result.enrolled > 0 ? 'success' : 'info',
+        title: `${result.enrolled} citada${result.enrolled === 1 ? '' : 's'} de nuevo`,
+        description: result.sinCupo > 0 ? `${result.sinCupo} sin cupo: programa otra jornada` : undefined,
+      });
+      await load();
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo convocar', description: motivoDelError(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const eximir = async (motivo: string) => {
+    if (!aEximir?.assignmentId) return;
+    try {
+      await waiveAssignment(aEximir.assignmentId, motivo);
+      showToast({ kind: 'success', title: 'Eximida', description: 'Deja de debérsela y el motivo queda en el registro.' });
+      setAEximir(null);
+      await load();
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo eximir', description: motivoDelError(error) });
+    }
+  };
+
+  const abrirOtras = () => {
+    setOtrasIds([]);
+    setOtrasOpen(true);
+    if (personas === null) {
+      void listPickableUsers()
+        .then(setPersonas)
+        .catch(() => setPersonasError('No se pudo cargar la lista de personas.'));
+    }
+  };
+
   const enrollObliged = async () => {
     setBusy(true);
     try {
@@ -325,30 +1009,6 @@ export default function ConvocatoriaDetallePage() {
     }
   };
 
-  /*
-    QUIENES FALTAN, BUSCABLES Y POR PAGINAS. Ver la nota larga en el bloque que los pinta.
-
-    Va ANTES del `return` temprano de abajo a proposito: un `useMemo` detras de un return
-    condicional se salta en el primer render y React lo castiga con "rendered fewer hooks than
-    expected", que es un error que no se parece en nada a su causa.
-  */
-  const faltanFiltrados = useMemo(() => {
-    const todos = pendientes?.faltan ?? [];
-    const q = buscaFaltan.trim().toLowerCase();
-    if (q === '') return todos;
-    return todos.filter(
-      (persona) =>
-        persona.fullName.toLowerCase().includes(q) ||
-        persona.documentNumber.includes(q) ||
-        persona.jobTitle.name.toLowerCase().includes(q) ||
-        persona.area.name.toLowerCase().includes(q),
-    );
-  }, [pendientes, buscaFaltan]);
-  const faltanVisibles = faltanFiltrados.slice(
-    paginaFaltan * FALTAN_POR_PAGINA,
-    (paginaFaltan + 1) * FALTAN_POR_PAGINA,
-  );
-
   if (!offering) return <Skeleton className="h-96 w-full" />;
 
   const activity = offering.activityVersion.activity;
@@ -433,6 +1093,8 @@ export default function ConvocatoriaDetallePage() {
             </span>
             <StatusPill kind={state.kind} label={state.label} />
           </div>
+          {/* El nombre de la jornada, si tiene: es lo que la distingue de otras de la misma formacion. */}
+          {offering.name ? <p className="mt-1 font-display text-lg font-medium text-ink-900">{offering.name}</p> : null}
           <p className="mt-1 text-sm text-ink-500">
             <span className="font-mono">{offering.code}</span> · version {offering.activityVersion.versionNumber} ·{' '}
             {activity.process.name}
@@ -446,17 +1108,20 @@ export default function ConvocatoriaDetallePage() {
             </Button>
           ) : null}
           {/*
-            CONVOCAR solo aparece cuando hay a quien convocar y donde significa algo.
-
-            En AUTOSERVICIO no significa nada: la persona entra sola, y citarla a mano la cuenta
-            como inscrita antes de que haya hecho nada. Y cuando no falta nadie, el boton seguia
-            ahi cambiando de texto a "Convocar a los obligados" para responder "no habia obligados
-            sin inscribir": un boton que solo sabe decir que no hacia falta pulsarlo.
+            «CONVOCAR A TODOS» SE MUDO A SU GRUPO (2026-12-14), dentro de «Faltan por convocar»: alli
+            esta el numero que dice a cuantos va a citar, y alli se confirma. En la cabecera eran dos
+            botones para lo mismo.
           */}
-          {isOpen && !esAutoservicio && pendientes && pendientes.faltan.length > 0 ? (
-            <Button variant="ghost" onClick={enrollObliged} loading={busy}>
+          {/*
+            CONVOCAR A OTRA PERSONA, siempre que la jornada este abierta y no sea autoservicio
+            (2026-12-14). «Faltan por convocar» solo trae a quien ya debe la formacion y entra en
+            la tajada: el ingreso de la semana pasada a una jornada del plan no sale ahi, y antes
+            no habia forma de citarlo desde aqui.
+          */}
+          {isOpen && !esAutoservicio ? (
+            <Button variant="ghost" onClick={abrirOtras}>
               <UserPlus size={16} />
-              Convocar a los {pendientes.faltan.length} que faltan
+              Convocar a otra persona
             </Button>
           ) : null}
           {isOpen ? (
@@ -465,12 +1130,82 @@ export default function ConvocatoriaDetallePage() {
               Cerrar convocatoria
             </Button>
           ) : null}
-          {offering.status !== 'CANCELLED' && offering.status !== 'COMPLETED' ? (
-            <Button variant="ghost" onClick={() => setCancelOpen(true)}>
-              <XCircle size={16} />
-              Cancelar
-            </Button>
-          ) : null}
+          {/*
+            MAS ACCIONES (2026-12-14). Reprogramar, duplicar y cancelar —o eliminar, en borrador— se
+            usan de vez en cuando; a la vista quedan las del dia a dia. Cancelar sale de la fila para
+            no estar al lado de «Cerrar convocatoria», que se parece y hace lo contrario.
+          */}
+          <Popover
+            etiqueta="Más acciones de la convocatoria"
+            ancho="w-64"
+            className="p-1.5"
+            botonClassName="focus-ring flex h-10 w-10 items-center justify-center rounded-[10px] text-ink-500 transition-colors duration-150 hover:bg-paper hover:text-ink-900"
+            boton={() => <MoreVertical size={18} strokeWidth={1.75} aria-hidden="true" />}
+          >
+            {(cerrar) => (
+              <div role="menu" className="flex flex-col">
+                {/*
+                  EL MENU TIENE TODAS LAS ACCIONES, igual que el de la pestaña Programacion de la
+                  formacion (2026-12-14). «Editar» y «Reprogramar» estan ademas en «Datos de la
+                  jornada», como atajo donde se leen los datos; el menu es donde se buscan todas.
+                */}
+                {isDraft ? (
+                  <AccionDelMenu
+                    icono={Pencil}
+                    texto="Editar"
+                    detalle="Es un borrador: se cambia todo, también a quién atiende"
+                    onClick={() => {
+                      cerrar();
+                      abrirEditar();
+                    }}
+                  />
+                ) : null}
+                {isOpen ? (
+                  <AccionDelMenu
+                    icono={CalendarClock}
+                    texto="Reprogramar"
+                    detalle="Fecha, hora, lugar o cupo, sin desconvocar a nadie"
+                    onClick={() => {
+                      cerrar();
+                      abrirReprogramar();
+                    }}
+                  />
+                ) : null}
+                <AccionDelMenu
+                  icono={Copy}
+                  texto="Duplicar"
+                  detalle="Una copia en borrador, sin el acotamiento"
+                  onClick={() => {
+                    cerrar();
+                    void duplicar();
+                  }}
+                />
+                {isDraft ? (
+                  <AccionDelMenu
+                    icono={Trash2}
+                    texto="Eliminar"
+                    detalle="Es un borrador: no citó a nadie"
+                    peligro
+                    onClick={() => {
+                      cerrar();
+                      setEliminarOpen(true);
+                    }}
+                  />
+                ) : offering.status !== 'CANCELLED' && offering.status !== 'COMPLETED' ? (
+                  <AccionDelMenu
+                    icono={XCircle}
+                    texto="Cancelar"
+                    detalle="No se va a dictar: retira a los citados, con motivo"
+                    peligro
+                    onClick={() => {
+                      cerrar();
+                      setCancelOpen(true);
+                    }}
+                  />
+                ) : null}
+              </div>
+            )}
+          </Popover>
         </div>
       </div>
 
@@ -511,23 +1246,9 @@ export default function ConvocatoriaDetallePage() {
           label="Proyectados"
           value={offering.projectedCount ?? '—'}
           hint={offering.projectedFrozenAt ? `Congelados el ${formatDate(offering.projectedFrozenAt)}` : offering.derivedProjected.detail}
-          accion={
-            offering.projectedFrozenAt ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setAjusteCount(String(offering.projectedCount ?? ''));
-                  setAjusteReason('');
-                  setAjusteOpen(true);
-                }}
-                title="Corregir el denominador de la cobertura. Pide motivo."
-                aria-label="Ajustar los proyectados"
-                className="focus-ring -mr-1 -mt-1 shrink-0 rounded-lg p-1.5 text-ink-500 transition-colors hover:text-ink-900"
-              >
-                <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} />
-              </button>
-            ) : null
-          }
+          // A quienes atiende y como van; el ajuste con motivo vive dentro de esa ventana.
+          onAbrir={pendientes ? () => setAtiende('TODOS') : undefined}
+          abrirEtiqueta="Ver a quiénes atiende esta jornada"
         />
         {/*
           INSCRITOS, y no "convocados": eran DOS NOMBRES para la misma fila de la base. La tarjeta
@@ -538,6 +1259,9 @@ export default function ConvocatoriaDetallePage() {
           label="Inscritos"
           value={offering._count.enrollments}
           hint={esAutoservicio ? 'Entraron por su cuenta o los inscribieron' : 'Personas citadas a esta jornada'}
+          // La lista de inscritos ya esta en la pagina: se baja hasta ella, no se repite en otra ventana.
+          onAbrir={() => document.getElementById('inscritos')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+          abrirEtiqueta="Ir a la lista de inscritos"
         />
         {/*
           "Faltan por convocar" no aplica en autoservicio: no hay a quien citar. Ensenarlo ahi
@@ -550,16 +1274,29 @@ export default function ConvocatoriaDetallePage() {
             hint="Entran por su cuenta cuando puedan: no hay que citar a nadie"
           />
         ) : (
+          /*
+            EL NUMERO NO ESCONDE A NADIE (2026-12-14). Antes contaba solo a quien nunca se cito, y
+            quien no asistio a una jornada anterior desaparecia de la cifra aunque la siguiera
+            debiendo. Ahora suma los dos grupos y dice cuantos son de cada uno.
+          */
           <Stat
             label="Faltan por convocar"
-            value={pendientes ? pendientes.faltan.length : '—'}
+            value={pendientes ? pendientes.faltan.length + pendientes.noLaCumplieron.length : '—'}
             hint={
               pendientes
-                ? pendientes.faltan.length === 0
+                ? pendientes.faltan.length + pendientes.noLaCumplieron.length === 0
                   ? 'Nadie: todos los que atiende ya estan citados'
-                  : 'Obligados de esta jornada sin citar en ninguna'
+                  : pendientes.noLaCumplieron.length > 0
+                    ? `${pendientes.faltan.length} sin citar · ${pendientes.noLaCumplieron.length} no la cumplieron en una jornada anterior`
+                    : 'Obligados de esta jornada sin citar en ninguna'
                 : 'Calculando...'
             }
+            onAbrir={
+              isOpen && pendientes && pendientes.faltan.length + pendientes.noLaCumplieron.length > 0
+                ? () => setAtiende('FALTAN')
+                : undefined
+            }
+            abrirEtiqueta="Ver quiénes faltan por convocar"
           />
         )}
         <Stat
@@ -572,12 +1309,35 @@ export default function ConvocatoriaDetallePage() {
 
       <div className="mb-6 grid gap-4 lg:grid-cols-[2fr_1fr]">
         <div className="card p-5">
-          <h2 className="font-display text-base font-semibold text-ink-900">Datos de la jornada</h2>
+          {/*
+            REPROGRAMAR, AQUI (2026-12-14): fecha, hora, lugar y cupo se leen en esta tarjeta, y aqui
+            se corrigen. En el menu de mas acciones nadie lo buscaba.
+          */}
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-display text-base font-semibold text-ink-900">Datos de la jornada</h2>
+            {isOpen ? (
+              <Button variant="ghost" size="sm" onClick={abrirReprogramar}>
+                <CalendarClock size={15} />
+                Reprogramar
+              </Button>
+            ) : null}
+            {/*
+              EN BORRADOR SE EDITA TODO, aqui mismo y con el mismo formulario que en la formacion
+              (2026-12-14), acotamiento incluido. Antes desde aqui no habia forma de editar un
+              borrador, ni el que acababa de salir de «Duplicar».
+            */}
+            {isDraft ? (
+              <Button variant="ghost" size="sm" onClick={abrirEditar}>
+                <Pencil size={15} />
+                Editar
+              </Button>
+            ) : null}
+          </div>
           <dl className="mt-3 grid gap-3 sm:grid-cols-2">
             <div>
               <dt className="text-xs text-ink-500">Fecha</dt>
               <dd className="text-sm text-ink-900">
-                {offering.scheduledDate ? formatDate(offering.scheduledDate) : 'Permanente'}
+                {offering.scheduledDate ? formatCalendarDate(offering.scheduledDate) : 'Permanente'}
                 {offering.startTime ? ` · ${offering.startTime} a ${offering.endTime ?? ''}` : ''}
               </dd>
             </div>
@@ -834,117 +1594,107 @@ export default function ConvocatoriaDetallePage() {
         </div>
       </div>
 
+      {/* A QUIENES ATIENDE ESTA JORNADA: una sola ventana para «Proyectados» y «Faltan por convocar». */}
+      {pendientes ? (
+        <QuienesAtiende
+          abierta={atiende !== null}
+          onCerrar={() => setAtiende(null)}
+          enfoque={atiende ?? 'TODOS'}
+          pendientes={pendientes}
+          congelados={offering.projectedFrozenAt ? offering.projectedCount : null}
+          congeladosEl={offering.projectedFrozenAt}
+          puedeConvocar={isOpen && !esAutoservicio}
+          puedeEximir={puedeEximir}
+          busy={busy}
+          onConvocar={(userId) => void convocarA(userId)}
+          onConvocarGrupo={(grupo) => {
+            // No se apilan ventanas: la confirmacion es otro paso, se cierra esta.
+            setAtiende(null);
+            setConfirmar(grupo);
+          }}
+          onEximir={(persona) => {
+            setAtiende(null);
+            setAEximir(persona);
+          }}
+          onAjustar={
+            offering.projectedFrozenAt
+              ? () => {
+                  setAtiende(null);
+                  setAjusteCount(String(offering.projectedCount ?? ''));
+                  setAjusteReason('');
+                  setAjusteOpen(true);
+                }
+              : null
+          }
+        />
+      ) : null}
+      <EximirObligacion
+        open={aEximir !== null}
+        onOpenChange={(abierta) => {
+          if (!abierta) setAEximir(null);
+        }}
+        personName={aEximir?.fullName ?? ''}
+        activityName={offering.activityVersion.activity.name}
+        onConfirm={eximir}
+      />
       {/*
-        QUIENES FALTAN, con nombre y apellido. El numero solo dice que hay un hueco; la lista dice
-        A QUIEN hay que citar, que es lo que se necesita para actuar. Se enseña solo cuando la
-        jornada esta abierta: en borrador todavia no se puede inscribir a nadie.
+        CONFIRMAR ANTES DE CITAR A UN GRUPO ENTERO (2026-12-14). A cada persona le llega un aviso y
+        no se deshace con un clic, asi que antes se dice a cuantas, cuantas sillas quedan y cuantas
+        se quedan fuera. Lo pidio el cliente tras ver «10 inscritas de 495 obligadas».
       */}
-      {isOpen && !esAutoservicio && pendientes && pendientes.faltan.length > 0 ? (
-        <section className="card mb-6 p-5">
-          <div className="mb-3 flex items-baseline justify-between gap-3">
-            <h2 className="font-display text-base font-semibold text-ink-900">Faltan por convocar</h2>
-            <div className="flex items-center gap-3">
-              <span className="text-sm text-ink-500">
-                {pendientes.convocados} de {pendientes.proyectados} ya citados
-              </span>
-              {/*
-                EL BUSCADOR, DETRAS DE SU LUPA (2026-09-06).
-
-                Aqui SI se esconde —al reves que en la lista de asistencia, donde se queda a la
-                vista— porque son dos usos distintos. En la asistencia se busca a alguien concreto
-                cada vez que se abre; aqui lo normal es leer los doce primeros o pulsar "convocar a
-                todos", y buscar es la excepcion de cuando falta una persona concreta entre ciento
-                cuarenta. Un buscador siempre visible para un uso excepcional es una caja vacia
-                permanente encima de la lista.
-              */}
-              {pendientes.faltan.length > FALTAN_POR_PAGINA ? (
-                <button
-                  type="button"
-                  aria-expanded={buscadorFaltanAbierto}
-                  aria-label="Buscar entre quienes faltan por convocar"
-                  onClick={() => {
-                    const abrir = !buscadorFaltanAbierto;
-                    setBuscadorFaltanAbierto(abrir);
-                    if (!abrir) { setBuscaFaltan(''); setPaginaFaltan(0); }
-                  }}
-                  className={cn(
-                    'focus-ring flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong transition-colors duration-150',
-                    buscadorFaltanAbierto ? 'bg-paper text-ink-900' : 'bg-surface text-ink-500 hover:bg-paper hover:text-ink-900',
-                  )}
-                >
-                  <Search size={15} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
-          </div>
-          <p className="mb-4 text-sm text-ink-500">
-            Estas personas tienen la formacion exigida y esta jornada las atiende, pero no estan
-            citadas a ninguna. {pendientes.detalle}
-          </p>
-          {/*
-            BUSCADOR Y PAGINAS, PORQUE CON CIENTO CUARENTA NO SERVIA (2026-09-06).
-
-            Enseñaba doce y remataba con "y 132 mas. El boton de arriba las cita a todas de una vez",
-            y ahi se acababa la pantalla. Lo cazo el cliente, y el problema no era la cifra: era que
-            **a las otras 132 no habia forma de llegar**. Quien entra aqui casi nunca quiere citarlas
-            a todas —para eso ya esta el boton de arriba— sino a una concreta que sabe que falta, y
-            esa persona podia estar en cualquier sitio de una lista invisible.
-
-            Buscador por nombre, cargo o area, y paginas de doce. `TablePagination` se reutiliza tal
-            cual aunque esto no sea una tabla: es la misma pregunta —"¿por donde voy de cuantos?"— y
-            dos formas de pasar pagina en el mismo modulo se aprenden dos veces.
-
-            La pagina se reinicia al escribir: quedarse en la pagina 4 de un resultado de tres es la
-            forma mas rapida de que una lista parezca vacia.
-          */}
-          {buscadorFaltanAbierto ? (
-            <div className="relative mb-3 w-full sm:w-80">
-              <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-500" />
-              <Input
-                autoFocus
-                className="h-9 rounded-lg pl-9"
-                placeholder="Buscar por nombre, cédula, cargo o área"
-                aria-label="Buscar entre quienes faltan por convocar"
-                value={buscaFaltan}
-                onChange={(event) => {
-                  setBuscaFaltan(event.target.value);
-                  setPaginaFaltan(0);
-                }}
-              />
-            </div>
-          ) : null}
-          <ul className="divide-y divide-line">
-            {faltanVisibles.map((persona) => (
-              <li key={persona.id} className="flex items-center justify-between gap-3 py-2">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-ink-900">{persona.fullName}</p>
-                  <p className="truncate text-xs text-ink-500">
-                    {persona.jobTitle.name} · {persona.area.name}
-                  </p>
+      {pendientes && confirmar ? (
+        (() => {
+          const aCitar = confirmar === 'SIN_CITAR' ? pendientes.faltan.length : pendientes.noLaCumplieron.length;
+          const ocupadas = roster.filter((fila) => fila.status !== 'WITHDRAWN' && fila.status !== 'EXPIRED').length;
+          const libres = offering.capacity === null ? null : Math.max(0, offering.capacity - ocupadas);
+          const entran = libres === null ? aCitar : Math.min(aCitar, libres);
+          const fuera = aCitar - entran;
+          return (
+            <Modal
+              open
+              onOpenChange={(abierta) => {
+                if (!abierta) setConfirmar(null);
+              }}
+              icon={UserPlus}
+              title={confirmar === 'SIN_CITAR' ? 'Convocar a quienes faltan' : 'Volver a citar a quienes no la cumplieron'}
+              description={`${offering.activityVersion.activity.name} · ${offering.code}`}
+              footer={
+                <div className="flex justify-end gap-2">
+                  <Button variant="ghost" onClick={() => setConfirmar(null)}>
+                    Cancelar
+                  </Button>
+                  <Button
+                    loading={busy}
+                    disabled={entran === 0}
+                    onClick={async () => {
+                      if (confirmar === 'SIN_CITAR') await enrollObliged();
+                      else await convocarNoLaCumplieron();
+                      setConfirmar(null);
+                    }}
+                  >
+                    <UserPlus size={16} />
+                    {entran === 1 ? 'Convocar a 1 persona' : `Convocar a ${entran} personas`}
+                  </Button>
                 </div>
-                <Button variant="ghost" size="sm" onClick={() => void convocarA(persona.id)} disabled={busy}>
-                  Convocar
-                </Button>
-              </li>
-            ))}
-          </ul>
-          {faltanFiltrados.length === 0 ? (
-            <p className="py-6 text-center text-sm text-ink-500">
-              Ninguna de las {pendientes.faltan.length} personas que faltan coincide con la busqueda.
-            </p>
-          ) : null}
-          {faltanFiltrados.length > FALTAN_POR_PAGINA ? (
-            <TablePagination
-              from={paginaFaltan * FALTAN_POR_PAGINA + 1}
-              to={Math.min((paginaFaltan + 1) * FALTAN_POR_PAGINA, faltanFiltrados.length)}
-              total={faltanFiltrados.length}
-              canPrevious={paginaFaltan > 0}
-              canNext={(paginaFaltan + 1) * FALTAN_POR_PAGINA < faltanFiltrados.length}
-              onPrevious={() => setPaginaFaltan((p) => Math.max(0, p - 1))}
-              onNext={() => setPaginaFaltan((p) => p + 1)}
-            />
-          ) : null}
-        </section>
+              }
+            >
+              <div className="space-y-3 text-sm text-ink-700">
+                <p>
+                  Se citará a <strong>{entran}</strong> {entran === 1 ? 'persona' : 'personas'} a esta jornada, y a cada una
+                  le llega un aviso.
+                  {confirmar === 'NO_CUMPLIERON' ? ' Ya se les citó antes y no la cumplieron: su vencimiento no se mueve.' : ''}
+                </p>
+                {libres !== null && fuera > 0 ? (
+                  <p className="rounded-md bg-warn-soft px-3 py-2 text-warn">
+                    {libres === 0
+                      ? `No quedan sillas: el cupo es de ${offering.capacity} y ya hay ${ocupadas} citadas. Sube el cupo con «Reprogramar» o programa otra jornada.`
+                      : `El cupo es de ${offering.capacity} y ya hay ${ocupadas} citadas: quedan ${libres} sillas. Entran primero quienes vencen antes; las otras ${fuera} siguen sin citar. Programa otra jornada para ellas.`}
+                  </p>
+                ) : null}
+              </div>
+            </Modal>
+          );
+        })()
       ) : null}
       {/*
         LOS INSCRITOS Y SU ASISTENCIA, EN UNA SOLA TARJETA (2026-09-06).
@@ -976,6 +1726,8 @@ export default function ConvocatoriaDetallePage() {
           (offering.status === 'PUBLISHED' || offering.status === 'IN_PROGRESS' || offering.status === 'COMPLETED')
         }
       />
+      {/* El ancla a la que lleva la cifra «Inscritos». */}
+      <div id="inscritos" className="scroll-mt-6" />
       <ListaDeAsistencia
         offeringId={offering.id}
         roster={roster}
@@ -989,6 +1741,223 @@ export default function ConvocatoriaDetallePage() {
         fechaDeLaJornada={offering.scheduledDate ?? null}
         onHecho={() => void load()}
       />
+
+      <Drawer
+        open={reprogramarOpen}
+        onOpenChange={setReprogramarOpen}
+        title="Reprogramar"
+        description="Cambia cuándo, dónde o el cupo sin desconvocar a nadie. A quien esté citado se le avisa del cambio."
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setReprogramarOpen(false)}>
+              Cancelar
+            </Button>
+            <Button onClick={() => void reprogramar()} loading={busy} disabled={repro.reason.trim().length < 10}>
+              <CalendarClock size={16} />
+              Guardar el cambio
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <Field htmlFor="r-name" label="Nombre de la jornada" hint="Opcional. Lo que la distingue de otras de la misma formación.">
+            <Input id="r-name" value={repro.name} maxLength={80} onChange={(event) => setRepro({ ...repro, name: event.target.value })} />
+          </Field>
+          {offering.kind !== 'PERMANENT' ? (
+            <>
+              <Field htmlFor="r-date" label="Fecha de la sesión" required>
+                <Input
+                  id="r-date"
+                  type="date"
+                  value={repro.scheduledDate}
+                  onChange={(event) => setRepro({ ...repro, scheduledDate: event.target.value })}
+                />
+              </Field>
+              <div className="grid grid-cols-2 gap-3">
+                <Field htmlFor="r-start" label="Hora de inicio">
+                  <Input
+                    id="r-start"
+                    type="time"
+                    value={repro.startTime}
+                    onChange={(event) => setRepro({ ...repro, startTime: event.target.value })}
+                  />
+                </Field>
+                <Field htmlFor="r-end" label="Hora de fin">
+                  <Input
+                    id="r-end"
+                    type="time"
+                    value={repro.endTime}
+                    onChange={(event) => setRepro({ ...repro, endTime: event.target.value })}
+                  />
+                </Field>
+              </div>
+            </>
+          ) : null}
+          {offering.kind !== 'EVENT' ? (
+            <div className="grid grid-cols-2 gap-3">
+              <Field htmlFor="r-ws" label="Disponible desde">
+                <Input
+                  id="r-ws"
+                  type="date"
+                  value={repro.windowStart}
+                  onChange={(event) => setRepro({ ...repro, windowStart: event.target.value })}
+                />
+              </Field>
+              <Field htmlFor="r-we" label="Disponible hasta" hint="Vacío: no se cierra.">
+                <Input
+                  id="r-we"
+                  type="date"
+                  value={repro.windowEnd}
+                  onChange={(event) => setRepro({ ...repro, windowEnd: event.target.value })}
+                />
+              </Field>
+            </div>
+          ) : null}
+          {offering.modality !== 'VIRTUAL' && offering.kind !== 'PERMANENT' ? (
+            <Field htmlFor="r-loc" label="Lugar" required>
+              <Input id="r-loc" value={repro.location} onChange={(event) => setRepro({ ...repro, location: event.target.value })} />
+            </Field>
+          ) : null}
+          <Field htmlFor="r-cap" label="Cupo" hint="Vacío: sin límite. No puede ser menor que los ya citados.">
+            <Input
+              id="r-cap"
+              type="number"
+              min={1}
+              value={repro.capacity}
+              onChange={(event) => setRepro({ ...repro, capacity: event.target.value })}
+            />
+          </Field>
+          <Field
+            htmlFor="r-reason"
+            label="Motivo del cambio"
+            required
+            ayuda="Mínimo 10 caracteres. Queda en la auditoría: es lo que lee quien audita."
+          >
+            <Input
+              id="r-reason"
+              value={repro.reason}
+              onChange={(event) => setRepro({ ...repro, reason: event.target.value })}
+              maxLength={500}
+            />
+          </Field>
+          <p className="rounded-md bg-paper px-3 py-2 text-sm text-ink-700">
+            Para cambiar la formación, la modalidad o a quién atiende, duplícala y cancela esta: eso ya es otra
+            convocatoria.
+          </p>
+        </div>
+      </Drawer>
+
+      {/* EDITAR EL BORRADOR: el mismo formulario que la pestaña Programacion de la formacion. */}
+      {formEditar ? (
+        <Modal
+          open={editarOpen}
+          onOpenChange={setEditarOpen}
+          size="lg"
+          icon={Pencil}
+          title={`Editar ${offering.code}`}
+          description="Está en borrador: se corrige todo, también a quién atiende. Publicada, solo se reprograma la logística."
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setEditarOpen(false)}>
+                Cancelar
+              </Button>
+              <Button
+                onClick={() => void guardarEdicion()}
+                loading={busy}
+                disabled={loQueFaltaEnLaConvocatoria(formEditar).length > 0}
+              >
+                Guardar cambios
+              </Button>
+            </div>
+          }
+        >
+          <OfferingForm
+            value={formEditar}
+            onChange={setFormEditar}
+            catalogs={catalogos}
+            people={gente}
+            suggestedAreaId={null}
+            activityVersionId={offering.activityVersion.id}
+          />
+          {loQueFaltaEnLaConvocatoria(formEditar).length > 0 ? (
+            <ul className="mt-4 space-y-1 rounded-md bg-warn-soft px-3 py-2">
+              {loQueFaltaEnLaConvocatoria(formEditar).map((linea) => (
+                <li key={linea} className="text-sm text-warn">
+                  {linea}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </Modal>
+      ) : null}
+
+      <Drawer
+        open={eliminarOpen}
+        onOpenChange={setEliminarOpen}
+        title="Eliminar convocatoria"
+        description="Es un borrador: no citó a nadie ni congeló nada, así que se puede borrar del todo."
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setEliminarOpen(false)}>
+              Volver
+            </Button>
+            <Button variant="danger" onClick={() => void eliminar()} loading={busy}>
+              <Trash2 size={16} />
+              Eliminar convocatoria
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-sm text-ink-700">
+          {offering.code} desaparece del listado. Si era un renglón de un plan en borrador, el renglón se va con ella.
+        </p>
+      </Drawer>
+
+      <Drawer
+        open={otrasOpen}
+        onOpenChange={setOtrasOpen}
+        title="Convocar a otra persona"
+        description="Para quien no aparece en «Faltan por convocar»: ingresó después o esta jornada no lo atiende."
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setOtrasOpen(false)}>
+              Cancelar
+            </Button>
+            <Button onClick={() => void convocarOtras()} loading={busy} disabled={otrasIds.length === 0}>
+              <UserPlus size={16} />
+              {otrasIds.length > 1 ? `Convocar a ${otrasIds.length} personas` : 'Convocar'}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <Field
+            htmlFor="o-people"
+            label="Personas"
+            hint={personasError ?? (personas === null ? 'Cargando personas...' : 'Busca por nombre o cédula.')}
+          >
+            <MultiSelect
+              id="o-people"
+              placeholder="Elige a quién convocar"
+              options={(personas ?? [])
+                .filter((persona) => !roster.some((fila) => fila.user.id === persona.id))
+                .map((persona) => ({
+                  id: persona.id,
+                  label: persona.fullName,
+                  hint: [persona.documentNumber, persona.jobTitle?.name].filter(Boolean).join(' · '),
+                  keywords: persona.documentNumber,
+                }))}
+              value={otrasIds}
+              onChange={setOtrasIds}
+            />
+          </Field>
+          <div className="rounded-md bg-paper px-3 py-2 text-sm text-ink-700">
+            Si alguna no tiene esta formación exigida, se le exige al convocarla
+            {offering.scheduledDate ? `, con vencimiento el ${formatCalendarDate(offering.scheduledDate)}` : ''}.
+            {entraAlPlan ? ' No cuenta para el cumplimiento del plan: el plan mide a quienes quedaron al aprobarlo.' : ''}
+          </div>
+        </div>
+      </Drawer>
 
       <Drawer
         open={ajusteOpen}

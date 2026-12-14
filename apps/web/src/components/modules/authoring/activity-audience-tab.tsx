@@ -2,7 +2,7 @@
 
 import { Info, ShieldCheck, ShieldOff, ShieldX, SlidersHorizontal, UserPlus, Users } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { quienDecide, type ActivityTypeConfig } from '@/lib/activity-type';
+import { exigenciaInicial, quienDecide, type ActivityTypeConfig } from '@/lib/activity-type';
 import { listCatalog, listPickableUsers, nombreConRama, type CatalogRow, type PickableUser } from '@/lib/admin-api';
 import {
   createAssignments,
@@ -132,8 +132,9 @@ export function ActivityAudienceTab({
   const [verAlcance, setVerAlcance] = useState(false);
   const [plazo, setPlazo] = useState({
     /** ON_HIRE ancla en la fecha de ingreso; ON_JOIN, en el momento en que se empieza a exigir. */
-    trigger: typeConfig.requiresBeforeHire ? ('ON_HIRE' as const) : ('ON_JOIN' as const),
-    dias: typeConfig.requiresBeforeHire ? '0' : '30',
+    // Lo que diga el tipo en Configuracion (2026-12-14); si no dice nada, lo de siempre.
+    trigger: exigenciaInicial(typeConfig).trigger,
+    dias: String(exigenciaInicial(typeConfig).dias),
     everyMonths: typeConfig.defaultRecurrenceMonths ? String(typeConfig.defaultRecurrenceMonths) : '',
     /** Como se repite: no, cada N meses, o cada año en una fecha fija (campaña anual). */
     modoRepite: (typeConfig.defaultAnnualDate

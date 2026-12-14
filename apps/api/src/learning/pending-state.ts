@@ -1,3 +1,5 @@
+import type { MotivoNoLaCumplio } from '../offerings/quien-falta.js';
+
 export type PendingState = 'EN_CURSO' | 'ESPERANDO' | 'ATRASADA' | 'PRONTO' | 'ABIERTA';
 
 export interface PendingStateInput {
@@ -10,6 +12,12 @@ export interface PendingStateInput {
   started: boolean;
   /** Convocatoria de autoservicio abierta: puede inscribirse por su cuenta. */
   selfServiceOfferingId: string | null;
+  /**
+   * LA JORNADA QUE YA PASO SIN QUE LA CUMPLIERA (2026-12-14). La citaron, la jornada se cerro o
+   * paso, y la sigue debiendo. Su inscripcion ya no lleva a ninguna parte, asi que no viaja como
+   * `enrollmentId`: viaja esto, para que la tarjeta diga que paso en vez de «todavia no esta abierta».
+   */
+  jornadaPerdida?: { motivo: MotivoNoLaCumplio; fecha: string | null } | null;
 }
 
 export interface PendingStateResult {
@@ -24,6 +32,8 @@ export interface PendingStateResult {
    * accionable, lo lee.
    */
   actionable: boolean;
+  /** La frase de abajo cuando no puede actuar y hay algo concreto que explicar. */
+  aviso?: string;
 }
 
 /**
@@ -56,6 +66,15 @@ export interface PendingStateResult {
  */
 export function resolvePendingState(item: PendingStateInput, now: Date = new Date()): PendingStateResult {
   const puedeActuar = item.enrollmentId !== null || item.selfServiceOfferingId !== null;
+
+  if (!puedeActuar && item.jornadaPerdida) {
+    return {
+      state: 'ESPERANDO',
+      stateLabel: etiquetaDeLaJornadaPerdida(item.jornadaPerdida),
+      actionable: false,
+      aviso: 'La sigues debiendo. Te avisamos cuando te citen a otra jornada.',
+    };
+  }
 
   if (!puedeActuar) {
     return {
@@ -103,4 +122,15 @@ function describirRetraso(dueAt: Date | string | null, now: Date): string {
   if (dias < 30) return `Se paso ${dias} dias`;
   const meses = Math.floor(dias / 30);
   return meses === 1 ? 'Se paso 1 mes' : `Se paso ${meses} meses`;
+}
+
+/** «No asististe el 4 dic», «Se canceló tu jornada»: lo que le paso, en una frase corta. */
+function etiquetaDeLaJornadaPerdida(jornada: { motivo: MotivoNoLaCumplio; fecha: string | null }): string {
+  const dia = jornada.fecha
+    ? new Date(`${jornada.fecha}T00:00:00Z`).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+    : null;
+  if (jornada.motivo === 'CANCELADA') return 'Se canceló tu jornada';
+  if (jornada.motivo === 'AUSENTE') return dia ? `No asististe el ${dia}` : 'No asististe';
+  if (jornada.motivo === 'JUSTIFICADA') return dia ? `Falta justificada el ${dia}` : 'Falta justificada';
+  return dia ? `Tu jornada del ${dia} ya pasó` : 'Tu jornada ya pasó';
 }

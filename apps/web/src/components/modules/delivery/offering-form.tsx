@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { esJornada, type ActivityTypeConfig } from '@/lib/activity-type';
 import { nombreConRama, type CatalogRow, type PickableUser } from '@/lib/admin-api';
 import type { Modality } from '@/lib/catalog-api';
+import { AYUDA_DE_LA_FORMA, NOMBRE_DE_LA_FORMA } from '@/lib/offering-kind';
 import {
   EMPTY_RULE,
   previewProjected,
@@ -16,6 +17,7 @@ import {
   type OfferingKind,
   type ProjectedPreview,
 } from '@/lib/delivery-api';
+import { cn } from '@/components/ui/cn';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { MultiSelect } from '@/components/ui/multi-select';
@@ -43,6 +45,8 @@ import { Textarea } from '@/components/ui/textarea';
  */
 
 export interface OfferingFormValue {
+  /** Nombre opcional para distinguirla de otras jornadas de la misma formacion (Decision #187). */
+  name: string;
   kind: OfferingKind;
   modality: Modality;
   /**
@@ -128,6 +132,7 @@ export function nuevaConvocatoria(
 ): OfferingFormValue {
   const conFecha = esJornada(config);
   return {
+    name: '',
     kind: config.defaultOfferingKind,
     modality,
     completionRequirement: '',
@@ -156,6 +161,7 @@ export function nuevaConvocatoria(
 export function convocatoriaExistente(offering: OfferingDetail): OfferingFormValue {
   const fecha = (value: string | null): string => (value ? value.slice(0, 10) : '');
   return {
+    name: offering.name ?? '',
     kind: offering.kind,
     modality: offering.modality,
     completionRequirement: offering.completionRequirement ?? '',
@@ -203,6 +209,7 @@ export function cuerpoDeConvocatoria(value: OfferingFormValue, activityVersionId
   const marcado = tieneFacetas(value.scope);
   return {
     ...(activityVersionId ? { activityVersionId } : {}),
+    name: value.name.trim() || null,
     kind: value.kind,
     modality: value.modality,
     completionRequirement: value.completionRequirement === '' ? null : (value.completionRequirement as CompletionRequirement),
@@ -377,28 +384,53 @@ export function OfferingForm({
 
   return (
     <div className="space-y-4">
+      {/*
+        EL NOMBRE, OPCIONAL Y ARRIBA (2026-12-14, Decision #187): es lo primero que se lee de la
+        jornada en las listas. Vacio, se sigue viendo por su codigo.
+      */}
+      <Field
+        htmlFor="o-name"
+        label="Nombre de la jornada"
+        hint="Opcional. Para distinguirla de otras de la misma formación: «Regional Antioquia, turno mañana»."
+      >
+        <Input id="o-name" value={value.name} maxLength={80} onChange={(event) => set({ name: event.target.value })} />
+      </Field>
+      {/*
+        COMO SE HACE, EN TARJETAS QUE SE EXPLICAN SOLAS (2026-12-14). Era un desplegable con tres
+        rotulos que nadie distinguia; la tercera opcion se uso con una ventana de un dia creyendo que
+        «abierta» era el dia de la sesion. Cada tarjeta dice cuando usarla y que pide.
+      */}
+      <div>
+        <p className="mb-1.5 text-[13px] font-medium text-ink-900">
+          Cómo se hace <span className="text-danger">*</span>
+        </p>
+        <div role="radiogroup" aria-label="Cómo se hace" className="grid gap-2 sm:grid-cols-3">
+          {(['EVENT', 'PERMANENT', 'HYBRID'] as const).map((forma) => {
+            const elegida = value.kind === forma;
+            return (
+              <button
+                key={forma}
+                type="button"
+                role="radio"
+                aria-checked={elegida}
+                disabled={soloLogistica}
+                onClick={() => set({ kind: forma })}
+                className={cn(
+                  'focus-ring rounded-xl border p-3 text-left transition-colors duration-150 disabled:opacity-60',
+                  elegida
+                    ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)]'
+                    : 'border-line-strong bg-surface hover:bg-paper',
+                )}
+              >
+                <span className="block text-sm font-semibold text-ink-900">{NOMBRE_DE_LA_FORMA[forma]}</span>
+                <span className="mt-1 block text-xs text-ink-700">{AYUDA_DE_LA_FORMA[forma].cuando}</span>
+                <span className="mt-1 block text-xs text-ink-500">Pide: {AYUDA_DE_LA_FORMA[forma].pide}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field
-          htmlFor="o-kind"
-          label="Como se hace"
-          required
-          hint={
-            value.kind === "PERMANENT"
-              ? "Entra sola cuando pueda. No pide fecha, lugar ni quien la imparte."
-              : "Hay que citarla: pide fecha, lugar, quien la imparte y cupo."
-          }
-        >
-          <Select
-            id="o-kind"
-            disabled={soloLogistica}
-            value={value.kind}
-            onChange={(event) => set({ kind: event.target.value as OfferingKind })}
-          >
-            <option value="PERMANENT">Disponible siempre</option>
-            <option value="EVENT">Sesión con fecha</option>
-            <option value="HYBRID">Sesión + disponible</option>
-          </Select>
-        </Field>
         <Field htmlFor="o-modality" label="Modalidad" required hint="Viene de la ficha; cada jornada puede cambiarla.">
           <Select
             id="o-modality"

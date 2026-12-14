@@ -4,6 +4,9 @@ import type { Prisma } from '@prisma/client';
 import { POINTS, type SelfEnrollInput } from '@neo-pulse/shared';
 import type { AuthUser } from '../common/types.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { formatCalendarDate, toBogotaDate, ventanaAbierta } from '../assignments/due-date.js';
+import { queSeExige } from '../offerings/cierre-de-la-jornada.js';
+import { motivoSiNoLaCumplio, type MotivoNoLaCumplio } from '../offerings/quien-falta.js';
 import { resolvePendingState } from './pending-state.js';
 
 /** Obligaciones que todavia pesan sobre la persona. */
@@ -59,6 +62,10 @@ export class LearnerService {
         select: {
           id: true,
           status: true,
+          offeringId: true,
+          enrolledAt: true,
+          // Para saber si la jornada ya paso sin que la cumpliera (ver `jornadaPerdida`).
+          offering: { select: { status: true, kind: true, scheduledDate: true, modality: true, completionRequirement: true } },
           activityVersion: {
             select: {
               activityId: true,
@@ -90,8 +97,42 @@ export class LearnerService {
     ]);
 
     const activityById = new Map(activities.map((activity) => [activity.id, activity]));
-    const enrollmentByActivity = new Map(enrollments.map((row) => [row.activityVersion.activityId, row]));
     const today = new Date();
+
+    /*
+      LA JORNADA QUE YA PASO SIN CUMPLIRLA (2026-12-14). Quien no asistio a una jornada que se
+      cerro seguia con su inscripcion viva, y la tarjeta le ofrecia «Empezar» sobre una jornada
+      cerrada. Esa inscripcion ya no lleva a ninguna parte: no viaja como inscripcion, viaja como
+      `jornadaPerdida`, con el mismo criterio que usa la convocatoria para decir quien no la cumplio
+      (`motivoSiNoLaCumplio`): una sola regla para las dos pantallas.
+    */
+    const hoyCivil = formatCalendarDate(toBogotaDate(today));
+    const asistencias = await this.prisma.scoped.attendanceRecord.findMany({
+      where: { userId: actor.id, offeringId: { in: enrollments.map((row) => row.offeringId) } },
+      select: { offeringId: true, status: true },
+    });
+    const asistenciaEn = new Map(asistencias.map((fila) => [fila.offeringId, fila.status]));
+    const enrollmentByActivity = new Map<string, (typeof enrollments)[number]>();
+    const perdidaPorActividad = new Map<string, { motivo: MotivoNoLaCumplio; fecha: string | null }>();
+    for (const row of enrollments) {
+      const fecha = row.offering.scheduledDate ? row.offering.scheduledDate.toISOString().slice(0, 10) : null;
+      const motivo = motivoSiNoLaCumplio(
+        {
+          offeringId: row.offeringId,
+          status: row.status,
+          offeringStatus: row.offering.status,
+          offeringKind: row.offering.kind,
+          fecha,
+          exigeAsistencia: queSeExige(row.offering) !== 'CONTENT',
+          asistencia: asistenciaEn.get(row.offeringId) ?? null,
+          enrolledAt: row.enrolledAt,
+        },
+        hoyCivil,
+      );
+      const actividad = row.activityVersion.activityId;
+      if (motivo) perdidaPorActividad.set(actividad, { motivo, fecha });
+      else enrollmentByActivity.set(actividad, row);
+    }
     const offeringByActivity = new Map(
       offerings
         .filter((offering) => this.isOpenWindow(offering.windowStart, offering.windowEnd, today))
@@ -152,6 +193,7 @@ export class LearnerService {
               enrollmentId: enrollment?.id ?? null,
               started: enrollment?.status === 'IN_PROGRESS',
               selfServiceOfferingId,
+              jornadaPerdida: enrollment ? null : (perdidaPorActividad.get(assignment.targetId) ?? null),
             },
             today,
           ),
@@ -277,7 +319,15 @@ export class LearnerService {
           ],
         },
         orderBy: { enrolledAt: 'asc' },
-        select: { id: true, offeringId: true, status: true, round: true, assignmentId: true },
+        select: {
+          id: true,
+          offeringId: true,
+          status: true,
+          round: true,
+          assignmentId: true,
+          enrolledAt: true,
+          offering: { select: { status: true, kind: true, scheduledDate: true, modality: true, completionRequirement: true } },
+        },
       }),
       this.prisma.scoped.assignment.findFirst({
         where: {
@@ -291,9 +341,30 @@ export class LearnerService {
       }),
     ]);
     // Viva en OTRA convocatoria de la misma formacion: se sigue en esa (lo de arriba).
-    const vivaEnOtra = previas.find(
-      (fila) => fila.offeringId !== offering.id && (fila.status === 'ENROLLED' || fila.status === 'IN_PROGRESS'),
-    );
+    //
+    // Salvo si esa otra es una JORNADA QUE YA PASO sin cumplirla (2026-12-14): esa no lleva a ninguna
+    // parte, y devolverla dejaba a la persona atada a una jornada cerrada aunque hubiera una
+    // permanente abierta. Se retira al crear la nueva, igual que cuando la convoca un administrador.
+    const hoyCivil = formatCalendarDate(toBogotaDate(new Date()));
+    const perdida = (fila: (typeof previas)[number]) =>
+      motivoSiNoLaCumplio(
+        {
+          offeringId: fila.offeringId,
+          status: fila.status,
+          offeringStatus: fila.offering.status,
+          offeringKind: fila.offering.kind,
+          fecha: fila.offering.scheduledDate ? fila.offering.scheduledDate.toISOString().slice(0, 10) : null,
+          exigeAsistencia: queSeExige(fila.offering) !== 'CONTENT',
+          // Sin la lista: para decidir si la jornada sigue sirviendo basta con saber si paso.
+          asistencia: null,
+          enrolledAt: fila.enrolledAt,
+        },
+        hoyCivil,
+      ) !== null;
+    const vivas = (fila: (typeof previas)[number]) =>
+      fila.offeringId !== offering.id && (fila.status === 'ENROLLED' || fila.status === 'IN_PROGRESS');
+    const vivaEnOtra = previas.find((fila) => vivas(fila) && !perdida(fila));
+    const perdidasEnOtra = previas.filter((fila) => vivas(fila) && perdida(fila));
     if (vivaEnOtra) return { enrollmentId: vivaEnOtra.id, created: false as const };
 
     /*
@@ -327,6 +398,13 @@ export class LearnerService {
         select: { id: true },
       }),
     ]);
+
+    if (perdidasEnOtra.length > 0) {
+      await this.prisma.scoped.enrollment.updateMany({
+        where: { id: { in: perdidasEnOtra.map((fila) => fila.id) } },
+        data: { status: 'WITHDRAWN' },
+      });
+    }
 
     const enrollment = await this.prisma.scoped.enrollment.create({
       data: {
@@ -364,14 +442,9 @@ export class LearnerService {
   }
 
   /** Una ventana vacia significa "siempre disponible". */
+  /** Dia contra dia en hora de Colombia, ambos extremos incluidos. Ver `ventanaAbierta`. */
   private isOpenWindow(start: Date | null, end: Date | null, today: Date): boolean {
-    if (start && today < start) return false;
-    if (end) {
-      // La ventana incluye su ultimo dia completo.
-      const endOfLastDay = new Date(end.getTime() + 24 * 60 * 60 * 1000);
-      if (today >= endOfLastDay) return false;
-    }
-    return true;
+    return ventanaAbierta(start, end, today);
   }
 }
 

@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { CurrentUser, RequirePermissions } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
@@ -33,10 +34,19 @@ export class AsistenciaEnSalaController {
    * Abrir o rotar el codigo que se proyecta. Devuelve el QR ya dibujado y los segundos que le
    * quedan, para que la pantalla pinte la cuenta atras sin adivinar.
    */
+  /** En que modo esta la sesion (fijo o rotativo), sin abrirla. */
+  @Get('offerings/:id/sesion')
+  @RequirePermissions('attendance:take')
+  estado(@Param('id', ParseUUIDPipe) id: string) {
+    return this.sala.estado(id);
+  }
+
   @Post('offerings/:id/sesion')
   @RequirePermissions('attendance:take')
-  abrir(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.sala.abrirSesion(actor, id);
+  abrir(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    // `modo` opcional: sin el, sigue el del codigo vivo o el de la empresa (Configuracion).
+    const { modo } = z.object({ modo: z.enum(['ROTATIVO', 'FIJO']).optional() }).parse(body ?? {});
+    return this.sala.abrirSesion(actor, id, new Date(), modo);
   }
 
   /**

@@ -20,6 +20,16 @@ export function formatDate(value: string | null | undefined): string {
   return new Date(value).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+/**
+ * UNA FECHA DE CALENDARIO, no un instante (2026-12-14): columnas `@db.Date` como la fecha de una
+ * jornada o la de ingreso. Llegan como medianoche UTC, y `formatDate` las pasaba a hora de Colombia:
+ * la jornada del 24 se leia «23 dic». Se formatea en UTC, que es leer el dia tal cual se guardo.
+ */
+export function formatCalendarDate(value: string | null | undefined): string {
+  if (!value) return '—';
+  return new Date(value).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+
 export function formatNumber(value: number): string {
   return value.toLocaleString('es-CO');
 }

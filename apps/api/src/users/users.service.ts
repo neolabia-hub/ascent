@@ -75,6 +75,26 @@ export class UsersService {
       ...(query.active ? { active: query.active === 'true' } : {}),
       ...(query.areaId ? { areaId: query.areaId } : {}),
       ...(query.sinFechaDeIngreso === 'true' ? { hiredAt: null } : {}),
+      ...(query.jobTitleId ? { jobTitleId: query.jobTitleId } : {}),
+      ...(query.regionalId ? { regionalId: query.regionalId } : {}),
+      ...(query.sesion === 'NUNCA' ? { lastLogin: null } : {}),
+      ...(query.sesion === 'SI' ? { lastLogin: { not: null } } : {}),
+      ...(query.sesion === 'HACE_30' ? { lastLogin: { lt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } } : {}),
+      ...(query.serviceId ? { serviceId: query.serviceId } : {}),
+      ...(query.jobTitleTypeId ? { jobTitle: { jobTitleTypeId: query.jobTitleTypeId } } : {}),
+      ...(query.employmentType ? { employmentType: query.employmentType } : {}),
+      ...(query.managerUserId ? { managerUserId: query.managerUserId } : {}),
+      ...(query.correo === 'SIN' ? { email: null } : {}),
+      ...(query.correo === 'CON' ? { email: { not: null } } : {}),
+      // `hired_at` es de solo fecha: se compara contra medianoche UTC del dia, que es como se guarda.
+      ...(query.ingresoDesde || query.ingresoHasta
+        ? {
+            hiredAt: {
+              ...(query.ingresoDesde ? { gte: new Date(`${query.ingresoDesde}T00:00:00.000Z`) } : {}),
+              ...(query.ingresoHasta ? { lte: new Date(`${query.ingresoHasta}T00:00:00.000Z`) } : {}),
+            },
+          }
+        : {}),
       ...(query.roleCode ? { role: { code: query.roleCode } } : {}),
       ...(query.q
         ? {

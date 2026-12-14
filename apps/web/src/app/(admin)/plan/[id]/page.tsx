@@ -49,7 +49,7 @@ import {
 } from '@/lib/delivery-api';
 import { readTypeConfig, type ActivityTypeConfig } from '@/lib/activity-type';
 import type { Modality } from '@/lib/catalog-api';
-import { formatDate, monthName, MONTHS } from '@/lib/format';
+import { formatCalendarDate, formatDate, monthName, MONTHS } from '@/lib/format';
 import { NewOfferingDrawer } from '@/components/modules/delivery/new-offering-drawer';
 import { useCan } from '@/components/providers/session-provider';
 import { Button } from '@/components/ui/button';
@@ -314,7 +314,7 @@ export default function PlanDetallePage() {
       if (fProcess && activity.process.id !== fProcess) return false;
       if (fMonth && item.plannedMonth !== Number(fMonth)) return false;
       if (fStatus && item.status !== fStatus) return false;
-      if (term && !`${activity.name} ${item.offering.code}`.toLowerCase().includes(term)) return false;
+      if (term && !`${activity.name} ${item.offering.code} ${item.offering.name ?? ''}`.toLowerCase().includes(term)) return false;
       return true;
     });
   }, [plan, fProcess, fMonth, fStatus, q]);
@@ -1216,7 +1216,7 @@ export default function PlanDetallePage() {
             <Combo
               id="i-offering"
               placeholder="Elegir la convocatoria..."
-              searchPlaceholder="Buscar por formacion o codigo..."
+              searchPlaceholder="Buscar por formación, nombre o código..."
               // Se pregunta al SERVIDOR, no se filtra un trozo: con 253 convocatorias en la base
               // y un tope de 100, la recien publicada no estaria en la lista (ver RUNBOOK).
               onSearchChange={setOfferingQuery}
@@ -1228,14 +1228,17 @@ export default function PlanDetallePage() {
               options={elegibles.map((offering) => ({
                 id: offering.id,
                 code: offering.code,
-                label: offering.activityVersion.activity.name,
+                // Con nombre propio, va delante: es como la distingue quien la creó.
+                label: offering.name
+                  ? `${offering.activityVersion.activity.name} · ${offering.name}`
+                  : offering.activityVersion.activity.name,
                 chip: {
                   label: offering.activityVersion.activity.activityType.name,
                   colorHex: offering.activityVersion.activity.activityType.colorHex,
                 },
                 badge: OFFERING_BADGE[offering.status],
                 meta: [
-                  offering.scheduledDate ? formatDate(offering.scheduledDate) : 'Sin fecha (permanente)',
+                  offering.scheduledDate ? formatCalendarDate(offering.scheduledDate) : 'Sin fecha (permanente)',
                   offering.regional?.name,
                   offering.activityVersion.activity.process.name,
                 ]
@@ -1605,13 +1608,14 @@ function ActivityCard({
               <Td>
                 <div className="text-ink-900">{item.offering.regional?.name ?? 'Todas las regionales'}</div>
                 {item.offering.scheduledDate ? (
-                  <div className="text-xs text-ink-500">{formatDate(item.offering.scheduledDate)}</div>
+                  <div className="text-xs text-ink-500">{formatCalendarDate(item.offering.scheduledDate)}</div>
                 ) : null}
               </Td>
               <Td>
                 <Link href={`/convocatorias/${item.offering.id}`} className="focus-ring font-mono text-xs text-ink-700 hover:underline">
                   {item.offering.code}
                 </Link>
+                {item.offering.name ? <div className="text-xs text-ink-500">{item.offering.name}</div> : null}
               </Td>
               <Td className="text-right tabular-nums text-ink-700">
                 <ProjectedCell item={item} onAdjust={onAdjust} />
@@ -1860,9 +1864,10 @@ function SessionChip({
       {open ? (
         <span className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-1.5 block w-52 -translate-x-1/2 rounded-lg border border-line bg-surface p-3 text-left shadow-lg">
           <span className="block font-mono text-[11px] text-ink-500">{item.offering.code}</span>
+          {item.offering.name ? <span className="block text-xs text-ink-700">{item.offering.name}</span> : null}
           <span className="mt-0.5 block text-xs font-medium text-ink-900">{place}</span>
           {item.offering.scheduledDate ? (
-            <span className="mt-0.5 block text-xs text-ink-500">{formatDate(item.offering.scheduledDate)}</span>
+            <span className="mt-0.5 block text-xs text-ink-500">{formatCalendarDate(item.offering.scheduledDate)}</span>
           ) : null}
           <span className="mt-1.5 block text-xs text-ink-700">
             {item.facts?.trained ?? 0} de {projected ?? '—'} capacitados
@@ -2122,9 +2127,10 @@ function ConvocatoriasDeLaCapacitacion({ items }: { items: PlanItemRow[] }) {
                 <Link href={`/convocatorias/${item.offering.id}`} className="focus-ring font-mono text-xs text-ink-700 hover:underline">
                   {item.offering.code}
                 </Link>
+                {item.offering.name ? <div className="text-xs text-ink-500">{item.offering.name}</div> : null}
               </Td>
               <Td className="text-ink-700">{monthName(item.plannedMonth)}</Td>
-              <Td className="text-ink-700">{item.offering.scheduledDate ? formatDate(item.offering.scheduledDate) : '—'}</Td>
+              <Td className="text-ink-700">{item.offering.scheduledDate ? formatCalendarDate(item.offering.scheduledDate) : '—'}</Td>
               <Td className="text-ink-700">{item.offering.regional?.name ?? '—'}</Td>
               <Td className="text-right tabular-nums text-ink-700">
                 {item.facts?.trained ?? 0} de {item.projectedSnapshot ?? item.offering.projectedCount ?? 0}
@@ -2199,6 +2205,7 @@ function FlatTable({
                 <Link href={`/convocatorias/${item.offering.id}`} className="focus-ring font-mono text-xs text-ink-700 hover:underline">
                   {item.offering.code}
                 </Link>
+                {item.offering.name ? <div className="text-xs text-ink-500">{item.offering.name}</div> : null}
               </Td>
               <Td className="text-right tabular-nums text-ink-700">
                 <ProjectedCell item={item} onAdjust={onAdjust} />

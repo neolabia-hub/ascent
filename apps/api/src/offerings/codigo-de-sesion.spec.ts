@@ -1,4 +1,8 @@
 import {
+  antesDeLaJornada,
+  caducaElFijo,
+  finDelDia,
+  modoDelCodigo,
   ALFABETO,
   caducaEn,
   generarCodigo,
@@ -74,5 +78,53 @@ describe('lo que se teclea', () => {
 
   it('no inventa nada: lo que no es letra ni numero se cae', () => {
     expect(normalizar('A3F#9KQ!')).toBe('A3F9KQ');
+  });
+});
+
+describe('el codigo FIJO', () => {
+  // 10 de diciembre, 8 a. m. en Colombia (13:00 UTC).
+  const manana = new Date('2026-12-10T13:00:00.000Z');
+
+  it('vale hasta las 23:59:59 de ese dia en Colombia', () => {
+    expect(finDelDia(manana).toISOString()).toBe('2026-12-11T04:59:59.000Z');
+  });
+
+  it('a las 8 p. m. de Colombia sigue siendo el mismo dia (no el siguiente en UTC)', () => {
+    const noche = new Date('2026-12-11T01:00:00.000Z');
+    expect(finDelDia(noche).toISOString()).toBe('2026-12-11T04:59:59.000Z');
+  });
+
+  it('un codigo se reconoce fijo o rotativo por su caducidad', () => {
+    expect(modoDelCodigo(finDelDia(manana))).toBe('FIJO');
+    expect(modoDelCodigo(caducaEn(manana))).toBe('ROTATIVO');
+  });
+});
+
+describe('hasta cuando vale el codigo FIJO', () => {
+  const dia = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+  // 14 de diciembre, 10 a. m. en Colombia.
+  const ahora = new Date('2026-12-14T15:00:00.000Z');
+
+  it('abierto la vispera, vale hasta el final del dia de la jornada, no de hoy', () => {
+    expect(caducaElFijo(ahora, dia('2026-12-15')).toISOString()).toBe('2026-12-16T04:59:59.000Z');
+  });
+
+  it('el mismo dia de la jornada, hasta las 11:59 p. m. de hoy', () => {
+    expect(caducaElFijo(ahora, dia('2026-12-14')).toISOString()).toBe('2026-12-15T04:59:59.000Z');
+  });
+
+  it('si la jornada ya paso o no tiene fecha, hasta el final de hoy', () => {
+    expect(caducaElFijo(ahora, dia('2026-12-01')).toISOString()).toBe('2026-12-15T04:59:59.000Z');
+    expect(caducaElFijo(ahora, null).toISOString()).toBe('2026-12-15T04:59:59.000Z');
+  });
+
+  it('se reconoce como fijo aunque caduque otro dia', () => {
+    expect(modoDelCodigo(caducaElFijo(ahora, dia('2026-12-20')))).toBe('FIJO');
+  });
+
+  it('antes del dia de la jornada no se marca; ese dia y despues, si', () => {
+    expect(antesDeLaJornada(ahora, dia('2026-12-15'))).toBe(true);
+    expect(antesDeLaJornada(ahora, dia('2026-12-14'))).toBe(false);
+    expect(antesDeLaJornada(ahora, null)).toBe(false);
   });
 });

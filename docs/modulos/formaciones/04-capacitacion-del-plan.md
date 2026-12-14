@@ -66,7 +66,7 @@ exista.
 | Dos jornadas de lo mismo | **no duplican** la obligación de nadie (Decisión #73) |
 | Reprogramar el mes | renglón a `RESCHEDULED`; **no** mueve la fecha de quien ya la tiene |
 | Contenido en borrador | se programa, pero no se publica (409 `VERSION_NOT_PUBLISHED`) |
-| Quien ingresa después | **no** entra a la jornada ya programada |
+| Quien ingresa después | **no** entra solo a la jornada ya programada. Se le cita con «Convocar a otra persona»: se le exige en el acto, sin renglón de plan, así que asiste sin mover el cumplimiento del año (Decisión #176) |
 | El aprendiz | **no se apunta solo**: 409 `OFFERING_NOT_SELF_SERVICE`. Lo convoca quien la programa, con `POST /offerings/:id/enroll` |
 | Cancelar la jornada | retira lo abierto y cancela el renglón |
 
