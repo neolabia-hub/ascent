@@ -26,8 +26,9 @@ abierto estaba repartido en siete documentos y saber que faltaba obligaba a leer
 
 ## 2026-12-14 (tarde) a 2026-12-16 — CONVOCATORIAS, «QUIÉNES» Y TIPOS DE FORMACIÓN
 
-**SIN DESPLEGAR y sin guardar en git.** Todo está en dev. Producción sigue en `b6d18f2`. Dos
-migraciones pendientes: `20261216120000_exigencia_al_publicar` y `20261216150000_convoca_a_nuevos`
+**DESPLEGADO el 2026-12-16 a las 15:17 (hora de Colombia), commit `1c3df24`**, con copia de respaldo antes
+(`neopulse-20261216-201444.dump`, 4 MB, también en R2). Las dos
+migraciones aplicadas: `20261216120000_exigencia_al_publicar` y `20261216150000_convoca_a_nuevos`
 (columnas nuevas, sin datos).
 Decisiones #191 a #204 en `CLAUDE.md`. Lo abierto, en `docs/PENDIENTES.md` §14.
 
