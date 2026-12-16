@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Cambios del 16 de diciembre</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1b2230; font-size: 10pt; line-height: 1.45; margin: 0; background: #fff; }
+  .marca { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #1b2230; padding-bottom: 6px; margin-bottom: 14px; }
+  .marca .neo { font-weight: 800; letter-spacing: .08em; font-size: 12pt; }
+  .marca .cliente { color: #5b6572; font-size: 8.5pt; }
+  h1 { font-size: 21pt; margin: 0 0 2px; }
+  .sub { color: #5b6572; margin: 0 0 14px; }
+  h2 { font-size: 13pt; margin: 18px 0 8px; }
+  p { margin: 5px 0; }
+
+  /* Las tres piezas */
+  .piezas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 4px; }
+  .pieza { border-radius: 10px; padding: 10px 12px; }
+  .pieza b { display: block; font-size: 10.5pt; margin-bottom: 2px; }
+  .p1 { background: #eef3fb; border: 1px solid #c9d8f0; }
+  .p2 { background: #f1f8f4; border: 1px solid #c6e3d2; }
+  .p3 { background: #fdf7ee; border: 1px solid #f0dcbc; }
+
+  /* Tabla resumen */
+  table { width: 100%; border-collapse: collapse; font-size: 9pt; margin: 6px 0; }
+  th { background: #f1f3f6; text-align: left; font-weight: 600; }
+  th, td { border: 1px solid #dfe3e8; padding: 5px 7px; vertical-align: top; }
+  .si { color: #1a7f4e; font-weight: 700; }
+  .no { color: #b45309; font-weight: 700; }
+
+  /* Ficha de cada tipo */
+  .tipo { border: 1px solid #dfe3e8; border-radius: 12px; padding: 12px 14px; margin: 12px 0; page-break-inside: avoid; }
+  .cab { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .cab h3 { margin: 0; font-size: 12.5pt; }
+  .chips span { display: inline-block; font-size: 7.5pt; font-weight: 700; letter-spacing: .03em; padding: 2px 7px; border-radius: 999px; margin-left: 4px; }
+  .c-sin { background: #e7f4ed; color: #1a7f4e; }
+  .c-fecha { background: #e8f1fa; color: #0b5cad; }
+  .c-auto { background: #f1f3f6; color: #2a3138; }
+  .para { color: #5b6572; font-size: 9pt; margin: 2px 0 8px; }
+
+  /* El flujo, como pasos en fila */
+  .flujo { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; margin: 6px 0 8px; }
+  .paso { position: relative; padding: 8px 8px 8px 10px; background: #f7f8fa; border: 1px solid #e5e8ec; margin-right: 10px; border-radius: 8px; font-size: 8.6pt; }
+  .paso:not(:last-child)::after { content: ""; position: absolute; right: -9px; top: 50%; margin-top: -5px; border-left: 7px solid #aab3bd; border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+  .paso .n { display: inline-block; width: 16px; height: 16px; line-height: 16px; text-align: center; border-radius: 50%; background: #1f3a5f; color: #fff; font-size: 7.5pt; font-weight: 700; margin-right: 4px; }
+  .paso b { font-size: 8.8pt; }
+  .paso .q { display: block; color: #2a3138; margin-top: 3px; }
+  .auto { background: #f1f8f4; border-color: #c6e3d2; }
+  .auto .n { background: #1a7f4e; }
+  .manual { background: #eef3fb; border-color: #c9d8f0; }
+
+  .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .nota { background: #f7f8fa; border-left: 3px solid #1f3a5f; padding: 6px 9px; font-size: 9pt; border-radius: 0 6px 6px 0; }
+  .nota.amb { border-left-color: #b45309; background: #fdf7ee; }
+  .leyenda { font-size: 8.5pt; color: #5b6572; margin: 2px 0 8px; }
+  .leyenda span { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; margin: 0 3px 0 10px; }
+  .pie { margin-top: 18px; color: #5b6572; font-size: 8pt; border-top: 1px solid #e5e8ec; padding-top: 6px; }
+  .salto { page-break-before: always; }
+</style>
+<style>
+  ol.pasos { margin: 6px 0 8px 18px; padding: 0; }
+  ol.pasos li { margin: 3px 0; }
+  .donde { display: inline-block; background: #eef3fb; border: 1px solid #c9d8f0; border-radius: 6px; padding: 0 6px; font-size: 8.8pt; }
+  h3 { font-size: 11pt; margin: 14px 0 4px; }
+</style>
+</head>
+<body>
+
+<div class="marca">
+  <span class="neo">NEO IO</span>
+  <span class="cliente">ASCENT · Plataforma de formación de TRANSPRENSA · Cambios del 16 de diciembre de 2026 · Para administradores</span>
+</div>
+
+<h1>Lo que cambió, paso a paso</h1>
+<p class="sub">Quiénes, convocatorias y tipos de formación: qué se hace ahora, dónde y qué pasa en cada caso.</p>
+
+<h2>Resumen</h2>
+<table>
+  <tr><th style="width:34%">Cambio</th><th>Para qué</th></tr>
+  <tr><td><strong>«A quién va»</strong> en la convocatoria</td><td>Ver y decir a quién se le exige sin salir del formulario: «Quiénes» se abre en una ventana.</td></tr>
+  <tr><td><strong>Citar automáticamente</strong> (jornadas con citación)</td><td>Quien empieza a deberla después de publicar la jornada queda citado solo.</td></tr>
+  <tr><td><strong>Avisar que no tengo jornada</strong> (aprendiz)</td><td>Quien la debe y no tiene jornada avisa; le llega al responsable y lo lleva a las convocatorias.</td></tr>
+  <tr><td><strong>Faltan por convocar · la jornada ya pasó</strong></td><td>Dice claro que esa jornada ya no sirve y ofrece programar otra.</td></tr>
+  <tr><td><strong>Ajustar «Quiénes» antes de publicar</strong> (inducciones, reinducción)</td><td>Si una formación necesita algo distinto a su tipo, se dice antes; al publicar se aplica.</td></tr>
+  <tr><td><strong>Tarjeta «Disponibilidad»</strong> (formaciones sin sesión)</td><td>Estado y periodo de la convocatoria que se crea sola; avisa si nadie la debe.</td></tr>
+  <tr><td><strong>Configuración del tipo</strong>, ordenada y más clara</td><td>Mismo orden en que se hace una formación; opciones con nombres que dicen lo que hacen.</td></tr>
+  <tr><td><strong>Dos ajustes nuevos de la empresa</strong></td><td>Cada cuánto se revisa «Citar automáticamente» y cada cuántos días se puede volver a avisar.</td></tr>
+</table>
+
+<h2>1. Crear una jornada con fecha (extraordinaria, recertificación, plan)</h2>
+<p><span class="donde">Formaciones → la formación → Convocatorias → Programar</span></p>
+<ol class="pasos">
+  <li>Se llenan fecha, horas, lugar y quién la dicta, como siempre.</li>
+  <li><strong>«A quién va»</strong> tiene dos líneas:
+    <br>— <strong>La deben:</strong> lo que dice «Quiénes» («40 personas, según Quiénes»). Si dice <em>«Nadie todavía»</em>, el botón <strong>«Decir a quién va»</strong> abre «Quiénes» en una ventana; al cerrarla, el formulario se pone al día solo.
+    <br>— <strong>Esta jornada atiende a:</strong> el acotamiento. Vacío = a todos los que la deben. Se acota solo para repartir (por ejemplo, una jornada por regional).</li>
+  <li><strong>«Cómo se inscribe la gente»:</strong> <em>Citación</em> (se cita a quienes la deben) o <em>Inscripción abierta</em> (cada uno se apunta).</li>
+  <li>Con citación aparece la casilla <strong>«Citar automáticamente a quien llegue a deberla después»</strong> (ver punto 3).</li>
+  <li><strong>«Crear y publicar»</strong> la publica y cita a quienes la deben en un solo paso.</li>
+</ol>
+<div class="nota"><strong>Por qué son dos líneas y no un solo campo.</strong> «La deben» es la obligación: dura, alcanza a quien llegue después y es lo que revisa el auditor. «Esta jornada atiende a» es logística. Si la jornada de Antioquia escribiera la obligación como «conductores de Antioquia», un conductor del Valle se quedaría sin ella sin que nadie lo notara. Por eso se guardan aparte, como en los LMS del mercado, pero se ven y se tocan en el mismo sitio.</div>
+
+<h2>2. Formación sin sesión (píldora, inducción específica, inducciones)</h2>
+<p><span class="donde">Formaciones → la formación → Convocatorias</span> · arriba, la tarjeta <strong>«Disponibilidad»</strong></p>
+<ol class="pasos">
+  <li>No hay que programar nada: la convocatoria se crea sola al publicar el contenido.</li>
+  <li>La tarjeta dice el estado en una frase: «Se abrirá sola al publicar», «Abierta: disponible siempre», «del 1 al 31 de octubre» o «Cerrada».</li>
+  <li><strong>«Definir periodo»</strong>, casi nunca: solo para una campaña o un contenido que deja de valer en una fecha.</li>
+  <li>Si <strong>nadie la debe</strong> (píldora o específica sin «Quiénes»), lo dice: <em>«Nadie la debe todavía: así no le aparece a nadie»</em>, con <strong>«Decir a quién va»</strong>.</li>
+  <li>Si además hace falta una sesión (una práctica, una bienvenida en grupo): <strong>«Agregar una jornada con fecha»</strong>.</li>
+</ol>
+<div class="nota amb"><strong>En producción</strong> la inducción general está configurada como «La elige quien crea la formación», no como «Sola al publicar». Por eso allá funciona como la píldora: hay que decir a quién va, y la tarjeta «Disponibilidad» lo recuerda.</div>
+
+<h2>3. Quien llega a deberla después</h2>
+<p>Si «Quiénes» es por criterio (cargo, área, regional), a la persona nueva <strong>la obligación le nace sola</strong>. Lo que depende de la forma es la jornada:</p>
+<table>
+  <tr><th style="width:26%">Forma</th><th>Qué pasa</th></tr>
+  <tr><td>Disponible: sin sesión</td><td>Nada que hacer: la ve en sus pendientes y la empieza.</td></tr>
+  <tr><td>Inscripción abierta</td><td>Nada que hacer: ve las jornadas que le corresponden y se apunta.</td></tr>
+  <tr><td>Citación</td><td>Queda en <strong>«Faltan por convocar»</strong> de la jornada que la atiende. Con <strong>«Citar automáticamente»</strong> encendida, se le cita sola en la siguiente revisión.</td></tr>
+</table>
+<h3>Citar automáticamente, en detalle</h3>
+<ul>
+  <li>Se enciende al crear la jornada o después, en su ficha: <span class="donde">Convocatorias → la jornada → Datos de la jornada → Quien llegue a deberla después</span>. Nace apagada.</li>
+  <li>Hace <strong>exactamente</strong> lo mismo que pulsar «Convocar a los que faltan»: misma lista, mismo cupo (primero quien vence antes) y mismo aviso a la persona.</li>
+  <li><strong>¿Y la regional?</strong> Solo cita a quien <strong>esa jornada atiende</strong> (su acotamiento o su sede). El conductor nuevo de Antioquia lo cita la jornada de Antioquia, no la de Cundinamarca. Si dos jornadas lo atienden, lo cita <strong>la más cercana</strong>, y la otra ya no lo cuenta como faltante.</li>
+  <li>No cita para el mismo día, ni si no hay cupo, ni en una jornada que ya pasó.</li>
+  <li>Cada cuánto se revisa lo decide la empresa: <span class="donde">Configuración → Preferencias → «Citar automáticamente: revisar cada»</span> (1 hora por defecto).</li>
+</ul>
+
+<h2>4. «Faltan por convocar», y sus cinco situaciones</h2>
+<p><span class="donde">Convocatorias → la jornada → tarjeta «Faltan por convocar»</span>. La ventana separa a la gente en:</p>
+<table>
+  <tr><th style="width:22%">Situación</th><th>Qué significa</th><th style="width:26%">Qué se hace</th></tr>
+  <tr><td><strong>Sin citar</strong></td><td>La deben y nunca se les citó.</td><td>Convocar (una o todas).</td></tr>
+  <tr><td><strong>No la cumplieron</strong></td><td>Se les citó a una jornada que pasó y la siguen debiendo.</td><td>Volver a citar, o eximir con motivo.</td></tr>
+  <tr><td><strong>En otra jornada</strong></td><td>Ya tienen otra jornada por delante.</td><td>Nada: citarlas aquí las sacaría de esa.</td></tr>
+  <tr><td><strong>Citadas aquí</strong></td><td>Ya están en esta jornada.</td><td>Su asistencia se toma en la lista.</td></tr>
+  <tr><td><strong>Ya la cumplieron</strong></td><td>Cumplieron (o convalidaron con papel de otra empresa).</td><td>Nada.</td></tr>
+</table>
+<div class="nota"><strong>Ejemplo en dev:</strong> la formación «Ejemplo · Faltan por convocar» tiene gente en las cinco situaciones. Se abre la jornada «ESTA: abre Faltan por convocar» y se pulsa la tarjeta. Una persona eximida no aparece: sale del total que atiende la jornada.</div>
+<ul>
+  <li><strong>Si la jornada ya pasó</strong>, la tarjeta dice <em>«Faltan por convocar · la jornada ya pasó»</em> y propone <strong>«Duplicar»</strong>, que copia la jornada con el mismo acotamiento para programarles otra.</li>
+  <li><strong>¿Se puede citar desde aquí a OTRA jornada?</strong> Hoy no: desde esta ventana se cita a esta jornada. Para otra, se abre esa otra, donde la persona aparece como «Sin citar». Una jornada en borrador no admite citados hasta publicarla. Con el acotamiento y «Citar automáticamente» el reparto se hace solo, así que por ahora no hace falta. Si los administradores lo piden, la opción sería «Citar en otra jornada» para cuando una se llena.</li>
+</ul>
+
+<h2>5. El aprendiz sin jornada</h2>
+<ol class="pasos">
+  <li>En su tarjeta en espera aparece <strong>«Avisar que no tengo jornada»</strong>: no lo citaron, la jornada ya pasó o no hubo cupo.</li>
+  <li>El aviso le llega al <strong>responsable de la formación</strong> (si no tiene, a quien gestiona convocatorias): <em>«[persona] no tiene jornada para [formación]»</em>.</li>
+  <li>Al pulsarlo, el responsable llega directo a las <strong>convocatorias de esa formación</strong>, donde cita o programa otra.</li>
+  <li>La plataforma comprueba que de verdad no tiene por dónde entrar, y no deja repetir el aviso antes de lo que diga <span class="donde">Configuración → Preferencias → «Aviso no tengo jornada: uno cada»</span> (3 días por defecto).</li>
+</ol>
+
+<h2>6. Inducción general y reinducción: ajustar antes de publicar</h2>
+<p><span class="donde">Formaciones → la formación → Quiénes</span></p>
+<ol class="pasos">
+  <li>Antes de publicar, una línea dice lo que pasará: <em>«Solo a quien ingrese desde entonces · vence a los 8 días de su ingreso»</em>. El porqué está detrás del ícono de información, al lado del título.</li>
+  <li>Si esta formación necesita otra cosa: <strong>«Ajustar para esta formación»</strong> (a quién alcanza, plazo, repetición). Se guarda y no obliga a nadie todavía.</li>
+  <li>Al publicar se aplica lo ajustado. Las demás formaciones del tipo siguen igual. «Volver a lo del tipo» deshace el ajuste.</li>
+  <li>El cajón de publicar dice lo mismo, en una línea.</li>
+</ol>
+<div class="nota">Lo que <strong>no</strong> se ajusta por formación son las políticas de la empresa: días de gracia, aviso antes de vencer, qué pasa si no hizo la anterior y quién queda fuera por ingreso reciente. Valen para todo el tipo, como en la política de recertificación de los LMS. Quien necesite otra crea otro tipo.</div>
+
+<h2>7. Configuración del tipo</h2>
+<p><span class="donde">Configuración → Tipos de formación → Configurar</span>, en el orden en que se hace una formación:</p>
+<table>
+  <tr><th style="width:30%">Grupo</th><th>Qué hay</th></tr>
+  <tr><td>Qué lleva cada formación</td><td>Se evalúa · encuesta · constancia · eficacia · <strong>Recordarla en su horario</strong> (antes «Microaprendizaje»: recuerda en su horario a quien dejó una píldora pendiente; no tiene que ver con el repaso).</td></tr>
+  <tr><td>Certificados de afuera</td><td>La acredita un tercero · acepta certificación previa de otra empresa.</td></tr>
+  <tr><td>Plan anual y programas</td><td><strong>Cuenta para el plan anual</strong>: varios tipos pueden tenerla («Plan SST», «Plan PESV»), todos van al mismo plan. Solo se cambia si ninguna formación del tipo obligó a alguien. · Puede formar parte de un programa.</td></tr>
+  <tr><td>A quién se le exige</td><td>Sola al publicar · por cargo · la elige quien crea la formación; y desde cuándo cuenta el plazo.</td></tr>
+  <tr><td>Cada cuánto vuelve</td><td>No se ofrece en los tipos del plan: la del año siguiente va en el plan de ese año.</td></tr>
+  <tr><td>Cómo se convoca</td><td>Disponible: sin sesión · Jornada con fecha.</td></tr>
+</table>
+
+<h2>8. Al desplegar a producción</h2>
+<ul>
+  <li><strong>No se modifica ni se borra ningún dato.</strong> Dos migraciones que solo agregan columnas: el ajuste de «Quiénes» (vacío) y «Citar automáticamente» (apagada en todas las jornadas).</li>
+  <li>Los ajustes nuevos de la empresa nacen con el comportamiento de hoy: revisar cada hora y un aviso cada 3 días.</li>
+  <li>Se despliega con copia de respaldo antes, como siempre.</li>
+</ul>
+
+<div class="pie">NEO IO · ASCENT para TRANSPRENSA · Cambios del 16 de diciembre de 2026. Detalle técnico y razones: decisiones #191 a #204 del documento del proyecto.</div>
+</body>
+</html>

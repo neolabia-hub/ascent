@@ -117,3 +117,30 @@ describe('la jornada que ya paso sin cumplirla', () => {
     expect(r.actionable).toBe(true);
   });
 });
+
+describe('cada quien elige su jornada', () => {
+  const base = { overdue: false, dueAt: null, enrollmentId: null, started: false, selfServiceOfferingId: null };
+
+  it('con jornadas para elegir puede actuar y se le dice que elija', () => {
+    const r = resolvePendingState({ ...base, jornadasParaElegir: 2 });
+    expect(r.actionable).toBe(true);
+    expect(r.stateLabel).toBe('Elige tu jornada');
+  });
+
+  it('vencida y con jornadas para elegir: el retraso se dice, porque si puede hacer algo', () => {
+    const r = resolvePendingState({ ...base, overdue: true, dueAt: '2026-12-01', jornadasParaElegir: 1 }, new Date('2026-12-14T15:00:00Z'));
+    expect(r.state).toBe('ATRASADA');
+    expect(r.actionable).toBe(true);
+  });
+
+  it('si falto a una jornada y hay otras, elige otra y se le recuerda por que', () => {
+    const r = resolvePendingState({ ...base, jornadasParaElegir: 1, jornadaPerdida: { motivo: 'AUSENTE', fecha: '2026-12-04' } });
+    expect(r.stateLabel).toBe('Elige otra jornada');
+    expect(r.aviso).toMatch(/Apúntate a otra/);
+  });
+
+  it('sin jornadas para elegir sigue esperando convocatoria', () => {
+    const r = resolvePendingState({ ...base, jornadasParaElegir: 0 });
+    expect(r.state).toBe('ESPERANDO');
+  });
+});

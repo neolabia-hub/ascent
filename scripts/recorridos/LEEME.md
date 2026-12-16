@@ -28,6 +28,10 @@ node scripts/recorridos/pildora.mjs
 node scripts/recorridos/extraordinaria.mjs          # crea un plan tapadera y lo borra al final
 node scripts/recorridos/recertificacion.mjs         # aniversario por persona, y jornada dictada por un tercero
 node scripts/recorridos/tajadas.mjs                 # jornadas acotadas: 6 tipos x 7 facetas, y 2 reglas
+node scripts/recorridos/alcance-de-la-regla.mjs     # «a quien alcanza» en los dos sentidos: solo nuevos <-> todos (#201)
+node scripts/recorridos/exigencia-al-publicar.mjs   # «Quienes» ajustado ANTES de publicar: siete situaciones (#199)
+node scripts/recorridos/tipo-del-plan.mjs           # «Cuenta para el plan anual» solo en un tipo sin historia (#200)
+node scripts/recorridos/jornada-y-quien-llega-despues.mjs # casilla de convocar a quien llega y aviso sin jornada (#202, #203)
 node scripts/recorridos/proyectados-ajuste.mjs      # congelar, que cambie la plantilla, ajustar con motivo
 node scripts/recorridos/asistencia.mjs              # las tres vias de evidencia, "el papel manda", 2 reglas y acotamiento
 node scripts/recorridos/asistencia-matriz.mjs       # la asistencia en TODOS los tipos y modalidades, las 5 facetas y el Seguimiento
@@ -341,6 +345,13 @@ lo que el tipo promete devuelve **409 `TYPE_REQUIREMENTS_MISSING`** con la lista
 Y cobro su primera pieza el mismo dia: el tipo RECERTIFICACION recien creado traia `requiresSurvey`
 sin encuesta asignada, y la compuerta lo paro — cinco pasos en rojo por una configuracion
 incompleta, no por un fallo.
+
+## Los tipos de PRUEBA se acumulan en dev (2026-12-16)
+
+Cada corrida de `estandar.mjs` y de varios recorridos crea su propio tipo de formacion. En dev ya hay
+**327 tipos** (7 reales, 235 desactivados). Por eso `asistencia-matriz.mjs` recorre solo los **tipos
+del sistema** —su proposito es «los siete tipos x tres modalidades»—: recorriendolos todos llego a
+agotar 40 minutos sin fallar nada. Limpiarlos es un BORRADO en dev: se decide con el usuario.
 
 ## Lo que estos recorridos NO pueden probar, y conviene no fingir que si
 

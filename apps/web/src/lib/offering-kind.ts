@@ -1,4 +1,5 @@
 import type { OfferingKind } from '@/lib/delivery-api';
+import { formatCalendarDate } from '@/lib/format';
 
 /**
  * COMO SE HACE UNA CONVOCATORIA, CON UN SOLO VOCABULARIO (2026-12-14).
@@ -13,22 +14,51 @@ import type { OfferingKind } from '@/lib/delivery-api';
  * Nunca «autoservicio» a secas: suena a opcional, y la obligacion sigue existiendo y venciendo.
  */
 export const NOMBRE_DE_LA_FORMA: Record<OfferingKind, string> = {
-  PERMANENT: 'Cada quien cuando pueda',
-  EVENT: 'Jornada con fecha',
-  HYBRID: 'Jornada con fecha y abierta',
+  PERMANENT: 'Disponible: sin sesión',
+  EVENT: 'Jornada con fecha: citación',
+  HYBRID: 'Jornada con fecha: inscripción abierta',
 };
 
-export const AYUDA_DE_LA_FORMA: Record<OfferingKind, { cuando: string; pide: string }> = {
+/*
+  LA DIFERENCIA DE FONDO ES SI HAY SESION (2026-12-14, pedido del cliente). «Cada quien cuando pueda»
+  se confundia con «varias jornadas donde cada uno elige». Una no tiene dia ni lugar: se hace en la
+  plataforma. La otra si: es una sesion, y lo unico que cambia es quien inscribe a la gente. Las
+  tarjetas de «Como se hace» son dos (con o sin sesion); quien inscribe se elige dentro de la sesion.
+*/
+export const AYUDA_DE_LA_FORMA: Record<'EVENT' | 'PERMANENT', { titulo: string; cuando: string; pide: string }> = {
+  EVENT: {
+    titulo: 'Jornada con fecha',
+    cuando: 'Hay una o varias jornadas con día, hora y lugar (o en vivo). Se cita a la gente, o cada uno se apunta (inscripción abierta).',
+    pide: 'Fecha, lugar, quién la dicta, horas y cupo.',
+  },
   PERMANENT: {
-    cuando: 'Nadie cita a nadie: cada persona la hace desde sus pendientes cuando pueda. Para inducciones virtuales y píldoras.',
+    titulo: 'Disponible: sin sesión',
+    cuando: 'No hay día ni lugar: cada persona la hace en la plataforma cuando pueda, antes de su vencimiento. Inducciones y píldoras.',
     pide: 'Solo, si se quiere, desde y hasta cuándo está abierta.',
   },
-  EVENT: {
-    cuando: 'Se cita a la gente a un día, hora y lugar, y se toma lista. Para capacitaciones presenciales o en vivo.',
-    pide: 'Fecha, lugar, quién la imparte, horas y cupo.',
-  },
-  HYBRID: {
-    cuando: 'Una jornada con fecha que además queda abierta en la plataforma para quien no fue citado.',
-    pide: 'Lo de la jornada y hasta cuándo queda abierta. No la cierres el mismo día de la jornada.',
-  },
 };
+
+/**
+ * CUANDO ES UNA CONVOCATORIA, en una linea (2026-12-16, pedido del cliente). La «sin sesion» decia
+ * «Permanente» y no ensenaba su periodo: «abierta siempre» o «del 1 oct. al 31 oct.». La jornada
+ * con fecha, su dia y sus horas.
+ */
+export function cuandoEsLaConvocatoria(o: {
+  kind: OfferingKind;
+  scheduledDate: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  windowStart?: string | null;
+  windowEnd?: string | null;
+}): string {
+  if (o.kind === 'PERMANENT' || !o.scheduledDate) {
+    const desde = o.windowStart ? formatCalendarDate(o.windowStart) : null;
+    const hasta = o.windowEnd ? formatCalendarDate(o.windowEnd) : null;
+    if (desde && hasta) return `Sin sesión · del ${desde} al ${hasta}`;
+    if (desde) return `Sin sesión · desde el ${desde}`;
+    if (hasta) return `Sin sesión · hasta el ${hasta}`;
+    return 'Sin sesión · abierta siempre';
+  }
+  const horas = o.startTime ? ` · ${o.startTime}${o.endTime ? ` a ${o.endTime}` : ''}` : '';
+  return `${formatCalendarDate(o.scheduledDate)}${horas}`;
+}

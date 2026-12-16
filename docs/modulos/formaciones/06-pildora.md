@@ -24,11 +24,17 @@ participatesInPlan: false
 En la base el código del tipo es `MICROLEARNING`, y su `config` viene **sin modo de asignación**, así
 que cae en `MANUAL`.
 
+`isMicro` se ve en pantalla como **«Recordarla en su horario»** (2026-12-16): a quien la tiene
+pendiente y dejó de entrar se le recuerda a la hora en que suele estudiar, con el tope semanal de
+la empresa (`pill-nudge.worker`). Es lo único que hace. El repaso espaciado no depende de esto: se
+alimenta de las preguntas falladas en cualquier evaluación.
+
 ## 3. Lo que la distingue
 
 - **No pide examen y no emite constancia.** Son las dos cosas que hay que comprobar que de verdad
   *no* pasan: un tipo que promete "sin examen" y luego exige uno bloquea al aprendiz sin explicación.
-- **Convocatoria permanente**, se abre sola al publicar.
+- **Convocatoria permanente**, se abre sola al publicar. Si es de temporada («octubre, mes de la
+  seguridad vial»), el periodo se define en la tarjeta «Disponibilidad»; nunca necesita jornada.
 - **No cuenta para el plan.**
 
 ## 4. Lo comprobado

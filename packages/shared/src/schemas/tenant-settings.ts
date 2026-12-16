@@ -30,6 +30,14 @@ export const tenantSettingsSchema = z
     streakFreezesMax: z.number().int().min(0).max(5).default(2),
 
     /**
+     * CITAR AUTOMATICAMENTE (Decision #202): cada cuantas horas se revisa quien llego a deber una
+     * jornada con esa casilla y se le cita. 1 = cada hora. Mas espaciado, menos avisos sueltos.
+     */
+    citarNuevosCadaHoras: z.number().int().min(1).max(24).default(1),
+    /** «Avisar que no tengo jornada» (Decision #203): una vez cada N dias por persona y formacion. */
+    avisoSinJornadaDias: z.number().int().min(1).max(30).default(3),
+
+    /**
      * LOS ESCALONES DE REPASO, en dias. Motor tipo Leitner (Decision #22,
      * `engagement/spaced-repetition.ts`): fallar una pregunta la manda al escalon 0; acertarla la
      * sube un escalon y la aleja en el tiempo; volver a fallarla la baja un escalon, nunca al 0 de

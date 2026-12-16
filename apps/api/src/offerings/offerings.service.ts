@@ -45,10 +45,13 @@ const OFFERING_LIST_SELECT = {
   windowStart: true,
   windowEnd: true,
   location: true,
+  audienceId: true,
   // QUIEN LA DICTO, para que la siguiente jornada de la misma formacion no lo pida otra vez: lo
   // normal es que la dicte el mismo (2026-09-06).
   executedBy: true,
   executedByOther: true,
+  instructorUserId: true,
+  instructorExternalName: true,
   projectedCount: true,
   projectedFrozenAt: true,
   regional: { select: { id: true, name: true } },
@@ -777,6 +780,31 @@ export class OfferingsService {
    * nadie. Ver `reprogramOfferingSchema`. Las mismas reglas de forma que al crearla, el cupo no baja
    * de los ya inscritos, y si cambia la fecha, el lugar o la ventana se avisa a quien esta citado.
    */
+  /** Ver el endpoint. Solo en citacion (`EVENT`) y en una jornada que no esta cancelada ni cerrada. */
+  async cambiarConvocaANuevos(actor: AuthUser, id: string, valor: boolean) {
+    const offering = await this.requireOffering(id);
+    if (offering.kind !== 'EVENT') {
+      throw new ConflictException({
+        code: 'SOLO_EN_CITACION',
+        message: 'Solo aplica a una jornada con citación: en inscripción abierta cada persona se apunta sola.',
+      });
+    }
+    if (offering.status === 'CANCELLED' || offering.status === 'COMPLETED') {
+      throw new ConflictException({ code: 'OFFERING_NOT_EDITABLE', message: 'La jornada ya está cerrada o cancelada.' });
+    }
+    await this.prisma.scoped.offering.update({ where: { id }, data: { convocaANuevos: valor } });
+    await this.audit.record({
+      tenantId: this.prisma.currentTenantId,
+      userId: actor.id,
+      action: 'OFFERING_CONVOCA_A_NUEVOS',
+      resourceType: 'offerings',
+      resourceId: id,
+      oldValues: { convocaANuevos: offering.convocaANuevos },
+      newValues: { convocaANuevos: valor },
+    });
+    return { convocaANuevos: valor };
+  }
+
   async reprogram(actor: AuthUser, id: string, input: ReprogramOfferingInput) {
     const before = await this.requireOffering(id);
     if (before.status !== 'PUBLISHED' && before.status !== 'IN_PROGRESS') {
@@ -1653,10 +1681,32 @@ export class OfferingsService {
       se publicaron despues no abrieron otra, asi que todos salian «Esperando convocatoria» casi un
       dia, hasta que alguien la creo a mano. Una cerrada ya no es puerta para nadie.
     */
-    const yaHay = await this.prisma.scoped.offering.count({
+    const vivas = await this.prisma.scoped.offering.findMany({
       where: { activityVersion: { activityId }, status: { in: ['DRAFT', 'PUBLISHED', 'IN_PROGRESS'] } },
+      select: { id: true, status: true, kind: true, activityVersionId: true },
+      orderBy: { createdAt: 'asc' },
     });
-    if (yaHay > 0) return false;
+    if (vivas.some((fila) => fila.status !== 'DRAFT')) return false;
+    /*
+      LA QUE QUEDO EN BORRADOR SE ABRE, en vez de no hacer nada (2026-12-14). Se puede programar con el
+      contenido en borrador (Decision #77) pero no publicar; si alguien creo la convocatoria «sin
+      sesion» antes de publicar el contenido, aqui habia una y no se abria otra, y la de borrador
+      seguia en borrador: nadie podia hacer la formacion y nada lo decia. Se publica la primera
+      «sin sesion» en borrador, apuntada a esta version.
+    */
+    const enBorrador = vivas.find((fila) => fila.kind === 'PERMANENT');
+    if (enBorrador) {
+      try {
+        if (enBorrador.activityVersionId !== versionId) {
+          await this.prisma.scoped.offering.update({ where: { id: enBorrador.id }, data: { activityVersionId: versionId } });
+        }
+        await this.publish(actor, enBorrador.id, { confirm: true });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    if (vivas.length > 0) return false;
 
     try {
       const offering = await this.create(actor, {
@@ -2358,6 +2408,9 @@ export class OfferingsService {
       // un valor con significado y hay que poder volver a el (ver `cierre-de-la-jornada.ts`).
       completionRequirement: input.completionRequirement,
       takesAttendance: input.takesAttendance,
+      // Solo tiene sentido en una citacion: en inscripcion abierta la persona se apunta sola y sin
+      // sesion no hay a quien citar.
+      convocaANuevos: input.convocaANuevos === undefined ? undefined : input.convocaANuevos && input.kind === 'EVENT',
       scheduledDate: this.toDate(input.scheduledDate),
       startTime: input.startTime ?? null,
       endTime: input.endTime ?? null,

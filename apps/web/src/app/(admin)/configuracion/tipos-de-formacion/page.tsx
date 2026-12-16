@@ -1,14 +1,14 @@
 'use client';
 
 import {
-  ArrowLeft, Award, BadgeCheck, ClipboardCheck, Eye, EyeOff, FileCheck2, Lock, Pencil, Plus,
-  SlidersHorizontal, Target, Trash2,
+  ArrowLeft, Award, BadgeCheck, BellRing, CalendarRange, ClipboardCheck, Eye, EyeOff, FileCheck2, Lock, Pencil, Plus,
+  Layers, SlidersHorizontal, Target, Trash2,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, Fragment } from 'react';
 import { ApiError, motivoDelError } from '@/lib/api';
 import { frasearUso, leerEnUso, type EnUso } from '@/lib/catalog-en-uso';
-import { createCatalogRow, deleteCatalogRow, listCatalog, updateCatalogRow, type CatalogRow } from '@/lib/admin-api';
+import { createCatalogRow, deleteCatalogRow, listCatalog, tiposConHistoria, updateCatalogRow, type CatalogRow } from '@/lib/admin-api';
 import { listSurveys, type SurveyTemplate } from '@/lib/surveys-api';
 import type { LucideIcon } from 'lucide-react';
 import { Ayuda } from '@/components/ui/ayuda';
@@ -100,6 +100,8 @@ interface TipoConfig {
 
 interface TipoDeFormacion extends CatalogRow {
   config: TipoConfig;
+  /** Tiene formaciones que ya obligaron a alguien o estan en un plan (lo manda el servidor). */
+  conHistoria?: boolean;
 }
 
 /**
@@ -112,8 +114,8 @@ interface TipoDeFormacion extends CatalogRow {
  */
 const COMO_SE_REPITE: Record<string, string> = {
   NO: 'Se hace una vez y no vuelve.',
-  ANUAL: 'CAMPANA: todos vencen el mismo día, sea cuando sea que la hicieran.',
-  MESES: 'ANIVERSARIO: cada persona vence en su propia fecha, contada desde que la completo.',
+  ANUAL: 'CAMPAÑA: todos vencen el mismo día, sea cuando sea que la hicieran.',
+  MESES: 'ANIVERSARIO: cada persona vence en su propia fecha, contada desde que la completó.',
   INGRESO: 'AUTOMÁTICA: quien ya cumplió los meses desde su ingreso la debe al publicar; los demás, al cumplirlos.',
   INDUCCION: 'AUTOMÁTICA: igual, pero los meses se cuentan desde que terminó su inducción de ingreso.',
 };
@@ -132,6 +134,7 @@ const REGLAS: ReadonlyArray<{
     | 'requiresSurvey'
     | 'issuesCertificate'
     | 'requiresEfficacy'
+    | 'isMicro'
     | 'tracksExternalCertificate'
     | 'admiteConvalidacion';
   icono: LucideIcon;
@@ -176,6 +179,20 @@ const REGLAS: ReadonlyArray<{
     ayuda:
       'Es el punto de partida, no la decision final: cada formación puede desviarse desde su ficha. Dentro del mismo tipo conviven una de alturas —donde importa si usa el arnes— y una actualizacion documental, donde preguntarle al jefe a los 30 días no dice nada.',
   },
+  /*
+    «MICROAPRENDIZAJE», DICHO POR LO QUE HACE (2026-12-16). Existia en la configuracion sin pantalla y
+    su nombre prometia mas de lo que hace: solo enciende los avisos de pildora (`pill-nudge.worker`).
+    El repaso espaciado NO depende de esto: se alimenta de las preguntas falladas en cualquier
+    evaluacion.
+  */
+  {
+    clave: 'isMicro' as const,
+    icono: BellRing,
+    titulo: 'Recordarla en su horario',
+    detalle: 'A quien la tiene pendiente y dejó de entrar se le recuerda a la hora en que suele estudiar, sin pasar el tope semanal de la empresa.',
+    ayuda:
+      'Es distinto del aviso de vencimiento: ese llega cuando se acerca el plazo; este recuerda antes, en su horario, a quien dejó de entrar, para crear el hábito. Conviene en lo corto y sin urgencia (píldoras, cápsulas). En una inducción o en lo que vence sobra: ya tiene sus avisos. Solo funciona si la empresa tiene activas las píldoras en sus ajustes.',
+  },
   {
     clave: 'tracksExternalCertificate' as const,
     icono: BadgeCheck,
@@ -208,7 +225,7 @@ const REGLAS: ReadonlyArray<{
     // Corto a proposito: la fila del tipo tiene el mismo alto que las otras cuatro y el detalle
     // largo la partia en tres lineas. Lo que hace falta saber para decidir cabe en una frase; el
     // resto vive en la ficha, que es donde de verdad se elige.
-    detalle: 'Punto de partida de sus formaciones. Cada una puede decir otra cosa desde su ficha.',
+    detalle: 'La certifica alguien de fuera (la ARL, un centro acreditado): en la lista se registra el número de su papel y su vigencia manda. Cada formación lo puede cambiar en su ficha.',
     ayuda:
       'Aquí no se configura ningún certificado: se dice que esta CLASE de formación normalmente la acredita alguien de fuera, y con ese valor nacen sus formaciones. QUIEN lo expide no se dice ni aquí ni en la ficha, sino en cada convocatoria: la misma habilitacion la puede dictar la ARL en marzo y un centro de entrenamiento en septiembre.',
   },
@@ -248,8 +265,14 @@ export default function TiposDeFormacionPage() {
   }, []);
 
   async function recargar() {
-    const filas = await listCatalog('activity-types').catch(() => []);
-    setTipos(filas as TipoDeFormacion[]);
+    // «Con historia» va aparte y no frena el listado: es una consulta mas pesada (#200).
+    const [filas, conHistoria] = await Promise.all([
+      listCatalog('activity-types').catch(() => [] as CatalogRow[]),
+      tiposConHistoria().catch(() => null),
+    ]);
+    const historia = new Set(conHistoria ?? []);
+    // Si la consulta falla, se trata como CON historia: la casilla queda bloqueada, que es lo seguro.
+    setTipos(filas.map((fila) => ({ ...fila, conHistoria: conHistoria === null ? true : historia.has(fila.id) })) as TipoDeFormacion[]);
   }
 
   /** Guarda un cambio pintandolo antes de que responda el servidor, y lo devuelve si falla. */
@@ -679,7 +702,7 @@ function Tarjeta({
       <Drawer
         open={configurando}
         onOpenChange={setConfigurando}
-        title="Que exige este tipo"
+        title="Configuración del tipo"
         description={tipo.name}
         footer={
           <div className="flex justify-end">
@@ -687,13 +710,26 @@ function Tarjeta({
           </div>
         }
       >
-      <div className="space-y-2.5">
+      {/*
+        EN EL ORDEN EN QUE SE HACE UNA FORMACION (2026-12-16, pedido del cliente: «que se clasifique
+        bien»): que lleva cada una, sus certificados de afuera, a quien se le exige y cada cuanto
+        vuelve (la pestaña Quiénes), y como se convoca (la pestaña Convocatorias).
+      */}
+      <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-500">Qué lleva cada formación</p>
+      <div className="mt-3 space-y-2.5">
         {REGLAS.map((regla) => {
           const marcada = tipo.config[regla.clave] === true;
           const Icono = regla.icono;
           return (
+            <Fragment key={regla.clave}>
+            {regla.clave === 'tracksExternalCertificate' ? (
+              <p className="!mt-6 border-t border-line pt-5 text-xs font-semibold uppercase tracking-[0.08em] text-ink-500">
+                Certificados de afuera
+              </p>
+            ) : null}
             <div key={regla.clave}>
-              <label className="flex cursor-pointer items-start gap-3">
+              <div className="flex items-start gap-2">
+              <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
                 <input
                   type="checkbox"
                   checked={marcada}
@@ -711,6 +747,12 @@ function Tarjeta({
                   <span className="block text-xs leading-relaxed text-ink-500">{regla.detalle}</span>
                 </span>
               </label>
+              {regla.ayuda ? (
+                <span className="mt-0.5 shrink-0">
+                  <Ayuda sobre={regla.titulo}>{regla.ayuda}</Ayuda>
+                </span>
+              ) : null}
+              </div>
               {/*
                 EL DESARROLLO, DETRAS DEL ICONO — y FUERA del <label> (2026-09-06).
 
@@ -719,11 +761,6 @@ function Tarjeta({
                 aparte, sangrada hasta debajo del texto, para que se lea como parte de esta regla y
                 no de la siguiente.
               */}
-              {regla.ayuda ? (
-                <div className="ml-10 mt-1">
-                  <Ayuda sobre={regla.titulo}>{regla.ayuda}</Ayuda>
-                </div>
-              ) : null}
 
               {/*
                 CUAL encuesta, justo debajo de la casilla que la enciende. Aparte seria una lista
@@ -757,8 +794,87 @@ function Tarjeta({
                 </div>
               ) : null}
             </div>
+            </Fragment>
           );
         })}
+      </div>
+      {/*
+        PLAN ANUAL Y PROGRAMAS (2026-12-16, #200): en que AGRUPACION puede entrar una formacion de
+        este tipo. Las dos se excluyen —lo del plan nunca va en un programa— y por eso van juntas.
+        «Cuenta para el plan anual» no tenia pantalla: otra empresa no podia crear su propio tipo
+        del plan. Se decide el tipo por esta casilla y no por su nombre, asi que una empresa puede
+        tener varios («Plan SST», «Plan PESV») con el nombre que quiera.
+      */}
+      <div className="mt-6 border-t border-line pt-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-500">Plan anual y programas</p>
+        <div className="mt-3 space-y-3">
+          <div className="flex items-start gap-2">
+            <label
+              className={cn(
+                'flex min-w-0 flex-1 items-start gap-3',
+                tipo.conHistoria === true ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
+              )}
+            >
+              <input
+                type="checkbox"
+                checked={tipo.config.participatesInPlan === true}
+                disabled={tipo.conHistoria === true}
+                onChange={(e) => alternar('participatesInPlan', e.target.checked)}
+                className="mt-1 h-4 w-4 shrink-0 accent-[var(--brand-primary)]"
+              />
+              <CalendarRange
+                className="mt-0.5 h-[18px] w-[18px] shrink-0"
+                strokeWidth={1.75}
+                aria-hidden="true"
+                style={{ color: tipo.config.participatesInPlan === true ? 'var(--brand-primary)' : 'var(--ink-300)' }}
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-ink-900">Cuenta para el plan anual</span>
+                <span className="block text-xs leading-relaxed text-ink-500">
+                  {tipo.conHistoria === true
+                    ? 'Sus formaciones ya obligaron a personas: no se puede cambiar. Si necesitas lo contrario, crea otro tipo.'
+                    : 'Programar una jornada la pone sola en el plan de su año, en su mes; las obligaciones nacen al aprobar el plan y no se repite.'}
+                </span>
+              </span>
+            </label>
+            <span className="mt-0.5 shrink-0">
+              <Ayuda sobre="Cuenta para el plan anual">
+                Varios tipos pueden contar para el plan, con el nombre que quiera la empresa: «Capacitación SST», «Capacitación PESV». Todos van al mismo plan anual —hay uno por año— y se ven por proceso para cada auditor. Lo que decide que es del plan es esta casilla, no el nombre. Se puede cambiar mientras ninguna formación del tipo haya obligado a alguien.
+              </Ayuda>
+            </span>
+          </div>
+          {/*
+            ¿PUEDE IR DENTRO DE UN PROGRAMA? (2026-12-14). Lo decide el tipo; los del plan nunca, y
+            ahi no se ofrece la casilla: se dice por que. Sin ella, la ficha no pregunta «¿es parte de
+            un programa?» y el programa no la ofrece. Ver `admitePrograma`.
+          */}
+          {tipo.config.participatesInPlan ? (
+            <p className="rounded-lg bg-paper px-3 py-2 text-sm text-ink-500">
+              No va dentro de un programa: una capacitación del plan cuelga del plan anual, que es quien la programa y la mide.
+            </p>
+          ) : (
+            <label className="flex cursor-pointer items-start gap-3">
+              <input
+                type="checkbox"
+                className="mt-1 h-4 w-4 shrink-0 accent-[var(--brand-primary)]"
+                checked={tipo.config.allowsPrograms ?? true}
+                onChange={(e) => onGuardar({ config: { ...tipo.config, allowsPrograms: e.target.checked } })}
+              />
+              <Layers
+                className="mt-0.5 h-[18px] w-[18px] shrink-0"
+                strokeWidth={1.75}
+                aria-hidden="true"
+                style={{ color: (tipo.config.allowsPrograms ?? true) ? 'var(--brand-primary)' : 'var(--ink-300)' }}
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-ink-900">Puede formar parte de un programa</span>
+                <span className="block text-xs leading-relaxed text-ink-500">
+                  Si no, su ficha no pregunta si es parte de un programa y no se ofrece al armar uno.
+                </span>
+              </span>
+            </label>
+          )}
+        </div>
       </div>
 
       {/*
@@ -801,53 +917,21 @@ function Tarjeta({
         Rige para lo que se publique DESDE AHORA: la regla de una formacion ya publicada se creo con la
         politica de entonces y no se reescribe por la espalda. Para cambiarla, esta Quiénes -> Ajustar.
       */}
-      {/*
-        COMO SE CONVOCA (2026-10-01). Existia en la configuracion y decidia algo importante —si al
-        publicar se abre sola una convocatoria— pero no se veia en ninguna pantalla. El cliente
-        preguntaba «¿donde dice que es disponible siempre?» y no habia donde.
-      */}
-      <div className="mt-6 border-t border-line pt-5">
-        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-500">Cómo se convoca</p>
-        <div className="mt-3">
-          <Field
-            htmlFor={`t-convoca-${tipo.id}`}
-            label="Por defecto"
-            hint={
-              porAniversario && (tipo.config.defaultOfferingKind ?? 'PERMANENT') !== 'PERMANENT'
-                ? 'Con la vuelta automática conviene «Cada quien cuando pueda»: cada persona la hace cuando le aparece, sin esperar a que alguien abra una sesión.'
-                : (tipo.config.defaultOfferingKind ?? 'PERMANENT') !== 'EVENT'
-                ? 'Al publicar se abre sola una convocatoria permanente, y se vuelve a abrir si la cierran. La gente entra cuando pueda.'
-                : 'La convocatoria la crea una persona: fecha, hora, lugar, quién la dicta y cupo.'
-            }
-          >
-            <Select
-              id={`t-convoca-${tipo.id}`}
-              value={tipo.config.defaultOfferingKind ?? 'PERMANENT'}
-              onChange={(e) =>
-                onGuardar({
-                  config: { ...tipo.config, defaultOfferingKind: e.target.value as 'PERMANENT' | 'EVENT' | 'HYBRID' },
-                })
-              }
-            >
-              <option value="PERMANENT">Cada quien cuando pueda: se abre sola al publicar</option>
-              <option value="EVENT">Jornada con fecha: la crea una persona</option>
-              <option value="HYBRID">Jornada con fecha y abierta: la crea una persona</option>
-            </Select>
-          </Field>
-        </div>
-      </div>
-
       <div className="mt-6 border-t border-line pt-5">
         <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-500">A quién se le exige</p>
-        <p className="mb-3 mt-1 text-sm text-ink-700">{aQuienSeExige(tipo.config)}</p>
-        <div className="space-y-2.5">
+        <div className="mt-3 space-y-2.5">
+          {tipo.config.participatesInPlan === true ? (
+            <p className="rounded-lg bg-paper px-3 py-2 text-sm text-ink-500">
+              La elige quien crea la formación, en Quiénes. Las obligaciones nacen al aprobar el plan.
+            </p>
+          ) : (
           <Field
             htmlFor={`t-asigna-${tipo.id}`}
-            label="Quién decide"
+            label="Cómo se decide"
             hint={
               tipo.config.participatesInPlan === true
-                ? 'En un tipo del plan la obligación la dispara el plan aprobado: aquí solo se elige a quiénes.'
-                : 'Es lo que propone el tipo: en cada formación manda lo que se ajuste en Quiénes. Rige para lo que se publique desde ahora.'
+                ? 'En un tipo del plan la obligación nace al aprobar el plan: en Quiénes solo se elige a quiénes.'
+                : 'Cada formación lo puede ajustar en su pestaña Quiénes.'
             }
           >
             <Select
@@ -863,11 +947,12 @@ function Tarjeta({
                 })
               }
             >
-              <option value="ON_HIRE">Se exige sola al publicar (a quién, abajo)</option>
-              <option value="BY_JOB_TITLE">La matriz de cargos: los cargos que la tengan</option>
-              <option value="MANUAL">Quien la crea, en la pestaña Quiénes</option>
+              <option value="ON_HIRE">Sola al publicar: a toda la empresa</option>
+              <option value="BY_JOB_TITLE">Por cargo: la matriz de cargos</option>
+              <option value="MANUAL">La elige quien crea la formación, en Quiénes</option>
             </Select>
           </Field>
+          )}
 
           {/*
             SOLO LO QUE DECIDE ALGO (2026-10-06, pedido del cliente: «no mostrar cosas que confundan»).
@@ -935,31 +1020,6 @@ function Tarjeta({
             </Field>
           ) : null}
           {/*
-            ¿PUEDE IR DENTRO DE UN PROGRAMA? (2026-12-14). Lo decide el tipo; los del plan nunca, y
-            ahi no se ofrece la casilla: se dice por que. Sin ella, la ficha no pregunta «¿es parte de
-            un programa?» y el programa no la ofrece. Ver `admitePrograma`.
-          */}
-          {tipo.config.participatesInPlan ? (
-            <p className="rounded-lg bg-paper px-3 py-2 text-sm text-ink-500">
-              No va dentro de un programa: una capacitación del plan cuelga del plan anual, que es quien la programa y la mide.
-            </p>
-          ) : (
-            <label className="flex items-start gap-2.5 text-sm text-ink-900">
-              <input
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 rounded border-line-strong accent-[var(--brand-primary)]"
-                checked={tipo.config.allowsPrograms ?? true}
-                onChange={(e) => onGuardar({ config: { ...tipo.config, allowsPrograms: e.target.checked } })}
-              />
-              <span>
-                Puede formar parte de un programa
-                <span className="block text-xs text-ink-500">
-                  Si no, su ficha no pregunta si es parte de un programa y no se ofrece al armar uno.
-                </span>
-              </span>
-            </label>
-          )}
-          {/*
             «SE LE EXIGE», POR DEFECTO (2026-12-14). En los tipos donde lo decide una persona —por
             cargo o a mano— la pestaña Quienes pregunta si se exige al ingresar o desde ahora, y cada
             formacion lo puede cambiar alli. Esto es con que empieza marcada. No sale en la
@@ -969,9 +1029,9 @@ function Tarjeta({
             <>
               <Field
                 htmlFor={`t-exige-${tipo.id}`}
-                label="Se le exige, por defecto"
+                label="Desde cuándo cuenta el plazo, por defecto"
                 hint="Cada formación lo puede cambiar en su pestaña Quiénes."
-                ayuda="Al ingresar a la empresa: el plazo se cuenta desde la fecha de ingreso de cada persona, así que a quien lleva años se le dan los días de gracia. Desde que se exige: el plazo se cuenta desde el día en que se le exige a cada quien. Es solo con qué empieza marcada la pestaña Quiénes; lo que ya está exigido no cambia."
+                ayuda="Desde la fecha de ingreso: el plazo se cuenta desde que cada persona entró a la empresa, así que a quien lleva años se le dan los días de gracia. Desde que se le exige: el plazo se cuenta desde el día en que se le exige a cada quien. Es solo con qué empieza la pestaña Quiénes; lo que ya está exigido no cambia."
               >
                 <Select
                   id={`t-exige-${tipo.id}`}
@@ -980,8 +1040,8 @@ function Tarjeta({
                     onGuardar({ config: { ...tipo.config, defaultTrigger: e.target.value === 'ON_HIRE' ? 'ON_HIRE' : 'ON_JOIN' } })
                   }
                 >
-                  <option value="ON_HIRE">Al ingresar a la empresa</option>
-                  <option value="ON_JOIN">Desde que se exige</option>
+                  <option value="ON_HIRE">Desde la fecha de ingreso de cada persona</option>
+                  <option value="ON_JOIN">Desde que se le exige</option>
                 </Select>
               </Field>
               <Field
@@ -1012,10 +1072,21 @@ function Tarjeta({
       </div>
 
       <div className="mt-6 border-t border-line pt-5">
-        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-500">Cada cuanto vuelve</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-500">Cada cuánto vuelve</p>
+        {/*
+          EN UN TIPO DEL PLAN NO SE REPITE (2026-12-16): el servidor ignora la repeticion de lo que
+          cuenta para el plan, y ofrecerla dejaba elegir «cada 12 meses» sin que pasara nada. Se decide
+          por la casilla «Cuenta para el plan anual», no por el nombre del tipo.
+        */}
+        {tipo.config.participatesInPlan === true ? (
+          <p className="mt-2 rounded-lg bg-paper px-3 py-2 text-sm text-ink-500">
+            No se repite: la del año siguiente se programa en el plan de ese año.
+          </p>
+        ) : (
+        <>
         <p className="mb-3 mt-1 text-sm text-ink-700">{comoSeRepite(tipo.config)}</p>
         <div className="space-y-2.5">
-          <Field htmlFor={`t-modo-${tipo.id}`} label="Como vuelve" hint={COMO_SE_REPITE[modoRepite]}>
+          <Field htmlFor={`t-modo-${tipo.id}`} label="Cómo vuelve" hint={COMO_SE_REPITE[modoRepite]}>
             <Select
               id={`t-modo-${tipo.id}`}
               value={modoRepite}
@@ -1023,7 +1094,9 @@ function Tarjeta({
             >
               <option value="NO">No se repite</option>
               <option value="INGRESO">Cada N meses, desde la fecha de ingreso de cada persona</option>
-              <option value="INDUCCION">Cada N meses, desde que terminó su inducción de ingreso</option>
+              {tipo.config.requiresBeforeHire && (tipo.config.defaultAssignmentMode ?? 'MANUAL') === 'ON_HIRE' && modoRepite !== 'INDUCCION' ? null : (
+                <option value="INDUCCION">Cada N meses, desde que terminó su inducción de ingreso</option>
+              )}
               <option value="ANUAL">Cada año, antes de una fecha fija</option>
               <option value="MESES">Cada N meses, desde que cada quien hizo esta misma formación</option>
             </Select>
@@ -1032,7 +1105,7 @@ function Tarjeta({
           {modoRepite === 'ANUAL' ? (
             <Field
               htmlFor={`t-fecha-${tipo.id}-mes`}
-              label="Antes de que fecha"
+              label="Antes de qué fecha"
               hint="Todos vencen el mismo día: es una campaña, no un aniversario por persona."
             >
               {/*
@@ -1057,13 +1130,13 @@ function Tarjeta({
           {modoRepite === 'MESES' || porAniversario ? (
             <Field
               htmlFor={`t-meses-${tipo.id}`}
-              label="Cada cuantos meses"
+              label="Cada cuántos meses"
               hint={
                 porAniversario
                   ? modoRepite === 'INDUCCION'
                     ? 'Se cuenta desde que terminó su inducción de ingreso: con 12, vence en cada aniversario.'
                     : 'Se cuenta desde la fecha de ingreso: con 12, vence en cada aniversario de ingreso.'
-                  : 'Se cuenta desde que cada persona la completo, así que cada uno tiene su fecha.'
+                  : 'Se cuenta desde que cada persona la completó, así que cada uno tiene su fecha.'
               }
               ayuda={
                 porAniversario
@@ -1095,7 +1168,7 @@ function Tarjeta({
             <Field
               htmlFor={`t-gracia-${tipo.id}`}
               label="Días de gracia"
-              hint="El plazo cuando la fecha ya pasó o cae encima."
+              hint="Plazo que se le da a quien, al exigírsela, ya tiene la fecha vencida o casi: por ejemplo, alguien que lleva años."
               ayuda="Ejemplo: se publica hoy y una persona ya cumplió sus 12 meses, o su fecha es dentro de 5 días. En vez de nacer vencida o con 5 días, se le dan estos días contados desde hoy. Rige para las reglas que se creen o se ajusten desde ahora."
             >
               <Input
@@ -1185,8 +1258,8 @@ function Tarjeta({
           {modoRepite !== 'NO' && !porAniversario ? (
             <Field
               htmlFor={`t-recien-${tipo.id}`}
-              label="No se le exige a quien entro hace menos de"
-              hint="Su inducción es su actualizacion de ese año. En cero, se le exige a todo el mundo."
+              label="No se le exige a quien entró hace menos de"
+              hint="Su inducción es su actualización de ese año. En cero, se le exige a todo el mundo."
             >
               <Select
                 id={`t-recien-${tipo.id}`}
@@ -1205,6 +1278,48 @@ function Tarjeta({
               </Select>
             </Field>
           ) : null}
+        </div>
+        </>
+        )}
+      </div>
+
+      {/*
+        COMO SE CONVOCA (2026-10-01). Existia en la configuracion y decidia algo importante —si al
+        publicar se abre sola una convocatoria— pero no se veia en ninguna pantalla. El cliente
+        preguntaba «¿donde dice que es disponible siempre?» y no habia donde.
+      */}
+      <div className="mt-6 border-t border-line pt-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-500">Cómo se convoca</p>
+        <div className="mt-3">
+          <Field
+            htmlFor={`t-convoca-${tipo.id}`}
+            label="Por defecto"
+            hint={
+              porAniversario && (tipo.config.defaultOfferingKind ?? 'PERMANENT') !== 'PERMANENT'
+                ? 'Con la vuelta automática conviene «Disponible: sin sesión»: cada persona la hace cuando le aparece.'
+                : (tipo.config.defaultOfferingKind ?? 'PERMANENT') === 'PERMANENT'
+                ? 'La convocatoria se crea sola al publicar el contenido. Cada formación puede agregar además una jornada con fecha.'
+                : 'Alguien programa cada jornada: fecha, lugar, quién la dicta y cupo. Si es citación o inscripción abierta se elige en cada una.'
+            }
+          >
+            {/*
+              DOS OPCIONES Y NO TRES (2026-12-16). «Jornada con fecha y abierta» (HYBRID) era la tercera;
+              desde el 2026-12-14 citación o inscripción abierta se decide en CADA jornada, no en el tipo.
+              Un tipo que ya la tenga guardada se ve como «Jornada con fecha» y su dato no se toca.
+            */}
+            <Select
+              id={`t-convoca-${tipo.id}`}
+              value={(tipo.config.defaultOfferingKind ?? 'PERMANENT') === 'PERMANENT' ? 'PERMANENT' : 'EVENT'}
+              onChange={(e) =>
+                onGuardar({
+                  config: { ...tipo.config, defaultOfferingKind: e.target.value as 'PERMANENT' | 'EVENT' | 'HYBRID' },
+                })
+              }
+            >
+              <option value="PERMANENT">Disponible: sin sesión (se crea sola al publicar)</option>
+              <option value="EVENT">Jornada con fecha (la programa una persona)</option>
+            </Select>
+          </Field>
         </div>
       </div>
       </Drawer>
@@ -1231,8 +1346,8 @@ function resumenDelTipo(config: TipoConfig, encuestas: SurveyTemplate[]): string
   }
   if (config.issuesCertificate) partes.push('Entrega constancia');
   if (config.requiresEfficacy) partes.push('Se mide la eficacia');
-  if (config.isMicro) partes.push('Microaprendizaje');
-  if (partes.length === 0) partes.push('No exige nada: se publica sin evaluacion y no acredita');
+  if (config.isMicro) partes.push('Se recuerda en su horario');
+  if (partes.length === 0) partes.push('No exige nada: se publica sin evaluación y no acredita');
   return `${partes.join(' · ')} · ${aQuienSeExige(config)} · ${comoSeRepite(config)}`;
 }
 

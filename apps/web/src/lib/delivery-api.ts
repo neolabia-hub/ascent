@@ -79,6 +79,11 @@ export interface OfferingListItem {
   projectedFrozenAt: string | null;
   regional: { id: string; name: string } | null;
   activityVersion: OfferingActivityRef;
+  /** El alcance (tajada): con la sede, dice si dos fechas atienden al mismo grupo. */
+  audienceId?: string | null;
+  /** Quien la dicto: se hereda en la siguiente jornada de la misma formacion. */
+  instructorUserId?: string | null;
+  instructorExternalName?: string | null;
   _count: { enrollments: number };
 }
 
@@ -129,6 +134,8 @@ export interface OfferingDetail extends Omit<OfferingListItem, '_count'> {
   completionRequirement: CompletionRequirement | null;
   /** Si se eligio a mano tomar lista sin que acredite. `null` = lo que se deduzca. */
   takesAttendance: boolean | null;
+  /** Convocar tambien a quien llegue a deberla despues (solo citacion, Decision #202). */
+  convocaANuevos?: boolean;
   planItems: Array<{ id: string; plannedMonth: number; status: string; plan: { id: string; name: string; year: number; status: string } }>;
   /** La TAJADA: a que parte de los obligados atiende esta jornada (Decision #68). */
   audience: { id: string; name: string; rule: AudienceRule } | null;
@@ -138,6 +145,7 @@ export interface OfferingDetail extends Omit<OfferingListItem, '_count'> {
 
 export interface OfferingBody {
   activityVersionId?: string;
+  convocaANuevos?: boolean;
   name?: string | null;
   kind: OfferingKind;
   modality: Modality;
@@ -323,6 +331,11 @@ export function getRoster(id: string): Promise<{ total: number; items: RosterRow
 }
 
 /** Reprogramar una convocatoria publicada: solo la logistica, con motivo. Avisa a los citados. */
+/** La casilla «Convocar también a quien llegue a deberla después» (se cambia también publicada). */
+export function cambiarConvocaANuevos(id: string, valor: boolean): Promise<{ convocaANuevos: boolean }> {
+  return apiFetch(`/offerings/${id}/convoca-a-nuevos`, { method: 'PATCH', body: { valor } });
+}
+
 export function reprogramOffering(
   id: string,
   body: {
@@ -901,6 +914,8 @@ export interface ActivityRequirement {
   assignmentCount: number;
   /** Si solo obliga a quien entre desde que se creo. Cambia como se lee `reach`. */
   soloNuevos: boolean;
+  /** Desde cuando obliga, si `soloNuevos`. En una regla de ingreso se compara con la fecha de ingreso. */
+  corte?: string | null;
   /** Cuanta gente alcanza HOY. */
   reach: number;
 }
@@ -918,10 +933,33 @@ export function setActivityRequirement(
     everyMonths?: number | null;
     fixedDate?: string | null;
     recurrenceAnchor?: 'COMPLETED' | 'HIRE' | 'INDUCTION';
+    /** A quien alcanza, dicho a proposito (2026-12-14): solo los nuevos o tambien los que ya estan. */
+    alcance?: 'NUEVOS' | 'TODOS';
     reason?: string | null;
   },
-): Promise<{ ruleId: string; audienceId: string; audienceName: string; created: number; updated: boolean }> {
+): Promise<{ ruleId: string; audienceId: string; audienceName: string; created: number; retiradas?: number; updated: boolean }> {
   return apiFetch(`/activities/${activityId}/requirements`, { method: 'POST', body });
+}
+
+/** Como se exigira al publicar, ajustado para esta formacion (Decision #199). NULL = lo del tipo. */
+export type ExigenciaAlPublicar = {
+  trigger: 'ON_HIRE' | 'ON_JOIN';
+  dueDaysAfterTrigger: number;
+  everyMonths: number | null;
+  fixedDate: string | null;
+  recurrenceAnchor?: 'COMPLETED' | 'HIRE' | 'INDUCTION';
+  alcance: 'NUEVOS' | 'TODOS';
+};
+
+export function getExigenciaAlPublicar(activityId: string): Promise<{ exigencia: ExigenciaAlPublicar | null }> {
+  return apiFetch(`/activities/${activityId}/requirements/al-publicar`, { method: 'GET' });
+}
+
+export function guardarExigenciaAlPublicar(
+  activityId: string,
+  exigencia: ExigenciaAlPublicar | null,
+): Promise<{ exigencia: ExigenciaAlPublicar | null }> {
+  return apiFetch(`/activities/${activityId}/requirements/al-publicar`, { method: 'PUT', body: { exigencia } });
 }
 
 export function retireActivityRequirement(activityId: string, ruleId: string): Promise<{ ok: true }> {

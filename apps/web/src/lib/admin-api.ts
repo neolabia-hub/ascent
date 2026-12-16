@@ -56,6 +56,11 @@ export function nombreConRama(area: CatalogRow, todas: readonly CatalogRow[]): s
   return padre ? `${padre.name} › ${area.name}` : area.name;
 }
 
+/** Los tipos de formacion con historia: no se les cambia «Cuenta para el plan anual» (#200). */
+export function tiposConHistoria(): Promise<string[]> {
+  return apiFetch<string[]>('/catalogs/activity-types/con-historia', { method: 'GET' });
+}
+
 export function listCatalog(key: CatalogKey): Promise<CatalogRow[]> {
   return apiFetch<CatalogRow[]>(`/catalogs/${key}`, { method: 'GET' });
 }
@@ -422,6 +427,10 @@ export interface TenantSettings {
   pillCadencePerWeek: number;
   notificationWeeklyCap: number;
   streakFreezesMax: number;
+  /** Cada cuantas horas se revisa «Citar automaticamente» (#202). */
+  citarNuevosCadaHoras: number;
+  /** Dias entre avisos «no tengo jornada» de la misma persona y formacion (#203). */
+  avisoSinJornadaDias: number;
   efficacyDaysDefault: number;
   /** Dias antes del cierre en que se recuerda el ciclo de desempeno. 0 = sin recordatorio. */
   performanceReminderDays: number;

@@ -18,6 +18,11 @@ export interface PendingStateInput {
    * `enrollmentId`: viaja esto, para que la tarjeta diga que paso en vez de «todavia no esta abierta».
    */
   jornadaPerdida?: { motivo: MotivoNoLaCumplio; fecha: string | null } | null;
+  /**
+   * CADA QUIEN ELIGE SU JORNADA (2026-12-14): cuantas jornadas con fecha abiertas puede elegir.
+   * Con alguna, puede actuar: no espera a que lo citen, se apunta a la que le sirva.
+   */
+  jornadasParaElegir?: number;
 }
 
 export interface PendingStateResult {
@@ -65,6 +70,15 @@ export interface PendingStateResult {
  * pinta la culpa. **No se muestra como deuda de alguien lo que ese alguien no podia pagar.**
  */
 export function resolvePendingState(item: PendingStateInput, now: Date = new Date()): PendingStateResult {
+  const puedeElegir = item.enrollmentId === null && item.selfServiceOfferingId === null && (item.jornadasParaElegir ?? 0) > 0;
+  if (puedeElegir) {
+    return {
+      state: item.overdue ? 'ATRASADA' : 'ABIERTA',
+      stateLabel: item.overdue ? describirRetraso(item.dueAt, now) : item.jornadaPerdida ? 'Elige otra jornada' : 'Elige tu jornada',
+      actionable: true,
+      ...(item.jornadaPerdida ? { aviso: `${etiquetaDeLaJornadaPerdida(item.jornadaPerdida)}. Apúntate a otra.` } : {}),
+    };
+  }
   const puedeActuar = item.enrollmentId !== null || item.selfServiceOfferingId !== null;
 
   if (!puedeActuar && item.jornadaPerdida) {

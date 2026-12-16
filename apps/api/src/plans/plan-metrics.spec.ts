@@ -79,3 +79,55 @@ describe('indicadores del plan anual', () => {
     expect(antes.coveragePct).toBe(100);
   });
 });
+
+describe('fechas para elegir: el grupo se cuenta una vez', () => {
+  const fecha = (itemId: string, plannedMonth: number, trained: number, grupoDeFechas: string | null = 'induccion|todos') => ({
+    itemId,
+    plannedMonth,
+    status: 'PLANNED' as const,
+    projectedSnapshot: 30,
+    assigned: 10,
+    enrolled: 10,
+    trained,
+    grupoDeFechas,
+  });
+
+  it('tres fechas para el mismo grupo de 30 proyectan 30, no 90', () => {
+    const m = computePlanMetrics([fecha('a', 3, 10), fecha('b', 3, 12), fecha('c', 4, 8)]);
+    expect(m.projected).toBe(30);
+    expect(m.trained).toBe(30);
+    expect(m.coveragePct).toBe(100);
+  });
+
+  it('el grupo cuenta en el mes de su primera fecha', () => {
+    const m = computePlanMetrics([fecha('a', 4, 0), fecha('b', 3, 0)]);
+    expect(m.byMonth.find((mes) => mes.month === 3)?.projected).toBe(30);
+    expect(m.byMonth.find((mes) => mes.month === 4)?.projected).toBe(0);
+  });
+
+  it('jornadas sueltas se siguen sumando', () => {
+    const m = computePlanMetrics([fecha('a', 3, 0, null), fecha('b', 3, 0, null)]);
+    expect(m.projected).toBe(60);
+  });
+
+  it('dos grupos distintos (otra sede) se suman entre si', () => {
+    const m = computePlanMetrics([fecha('a', 3, 0, 'x|sede:1'), fecha('b', 3, 0, 'x|sede:1'), fecha('c', 3, 0, 'x|sede:2')]);
+    expect(m.projected).toBe(60);
+  });
+});
+
+describe('plan aprobado: cada renglon ya trae solo su gente', () => {
+  it('30, 0 y 1 (una persona nueva en la tercera jornada) suman 31: sin grupo, se suma', () => {
+    const fila = (itemId: string, projectedSnapshot: number) => ({
+      itemId, plannedMonth: 3, status: 'PLANNED' as const, projectedSnapshot, assigned: 0, enrolled: 0, trained: 0, grupoDeFechas: null,
+    });
+    expect(computePlanMetrics([fila('a', 30), fila('b', 0), fila('c', 1)]).projected).toBe(31);
+  });
+
+  it('en borrador, el mismo grupo con una persona mas en la tercera toma el mayor: 31', () => {
+    const fila = (itemId: string, projectedSnapshot: number) => ({
+      itemId, plannedMonth: 3, status: 'PLANNED' as const, projectedSnapshot, assigned: 0, enrolled: 0, trained: 0, grupoDeFechas: 'f|todas',
+    });
+    expect(computePlanMetrics([fila('a', 30), fila('b', 30), fila('c', 31)]).projected).toBe(31);
+  });
+});

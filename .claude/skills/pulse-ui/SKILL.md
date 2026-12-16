@@ -168,6 +168,13 @@ Derivadas en runtime: --brand-primary-soft (10% sobre superficie), --brand-prima
 - La pestana o vista ACTIVA se pinta con `var(--brand-primary)` y texto blanco, nunca una pastilla
   blanca sobre carril claro: sobre fondo blanco eso solo se distingue por una sombra de un pixel y
   deja de decir donde estas (Decision #132).
+- CAMPOS DE FECHA Y HORA (2026-12-14): al pulsar en cualquier parte del campo se abre el
+  calendario o el reloj (`showPicker` en `ui/input.tsx`), no solo en el iconito del borde.
+- DENTRO DE UNA VENTANA, las listas que se despliegan (`ui/person-picker.tsx`) se pintan DENTRO de
+  la ventana y se abren hacia donde haya sitio: pintadas en el documento quedaban detras del velo.
+- TEXTO LARGO, DETRAS DEL ICONO DE INFORMACION: en pantalla va una linea con lo que pasa; el porque,
+  en `Ayuda`, AL LADO del titulo y nunca en una fila debajo (debajo se lee como parte de la opcion
+  siguiente). Con casillas, el icono va FUERA del `<label>`: dentro, pulsarlo marcaria la casilla.
 - Formularios: label arriba (13/500), input 40px, ayuda 12 gris debajo, error --danger con
   icono; validacion en blur + on-submit. Grupos de 2 columnas maximo.
 

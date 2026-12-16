@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Guía de tipos de formación</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1b2230; font-size: 10pt; line-height: 1.45; margin: 0; background: #fff; }
+  .marca { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #1b2230; padding-bottom: 6px; margin-bottom: 14px; }
+  .marca .neo { font-weight: 800; letter-spacing: .08em; font-size: 12pt; }
+  .marca .cliente { color: #5b6572; font-size: 8.5pt; }
+  h1 { font-size: 21pt; margin: 0 0 2px; }
+  .sub { color: #5b6572; margin: 0 0 14px; }
+  h2 { font-size: 13pt; margin: 18px 0 8px; }
+  p { margin: 5px 0; }
+
+  /* Las tres piezas */
+  .piezas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 4px; }
+  .pieza { border-radius: 10px; padding: 10px 12px; }
+  .pieza b { display: block; font-size: 10.5pt; margin-bottom: 2px; }
+  .p1 { background: #eef3fb; border: 1px solid #c9d8f0; }
+  .p2 { background: #f1f8f4; border: 1px solid #c6e3d2; }
+  .p3 { background: #fdf7ee; border: 1px solid #f0dcbc; }
+
+  /* Tabla resumen */
+  table { width: 100%; border-collapse: collapse; font-size: 9pt; margin: 6px 0; }
+  th { background: #f1f3f6; text-align: left; font-weight: 600; }
+  th, td { border: 1px solid #dfe3e8; padding: 5px 7px; vertical-align: top; }
+  .si { color: #1a7f4e; font-weight: 700; }
+  .no { color: #b45309; font-weight: 700; }
+
+  /* Ficha de cada tipo */
+  .tipo { border: 1px solid #dfe3e8; border-radius: 12px; padding: 12px 14px; margin: 12px 0; page-break-inside: avoid; }
+  .cab { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .cab h3 { margin: 0; font-size: 12.5pt; }
+  .chips span { display: inline-block; font-size: 7.5pt; font-weight: 700; letter-spacing: .03em; padding: 2px 7px; border-radius: 999px; margin-left: 4px; }
+  .c-sin { background: #e7f4ed; color: #1a7f4e; }
+  .c-fecha { background: #e8f1fa; color: #0b5cad; }
+  .c-auto { background: #f1f3f6; color: #2a3138; }
+  .para { color: #5b6572; font-size: 9pt; margin: 2px 0 8px; }
+
+  /* El flujo, como pasos en fila */
+  .flujo { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; margin: 6px 0 8px; }
+  .paso { position: relative; padding: 8px 8px 8px 10px; background: #f7f8fa; border: 1px solid #e5e8ec; margin-right: 10px; border-radius: 8px; font-size: 8.6pt; }
+  .paso:not(:last-child)::after { content: ""; position: absolute; right: -9px; top: 50%; margin-top: -5px; border-left: 7px solid #aab3bd; border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+  .paso .n { display: inline-block; width: 16px; height: 16px; line-height: 16px; text-align: center; border-radius: 50%; background: #1f3a5f; color: #fff; font-size: 7.5pt; font-weight: 700; margin-right: 4px; }
+  .paso b { font-size: 8.8pt; }
+  .paso .q { display: block; color: #2a3138; margin-top: 3px; }
+  .auto { background: #f1f8f4; border-color: #c6e3d2; }
+  .auto .n { background: #1a7f4e; }
+  .manual { background: #eef3fb; border-color: #c9d8f0; }
+
+  .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .nota { background: #f7f8fa; border-left: 3px solid #1f3a5f; padding: 6px 9px; font-size: 9pt; border-radius: 0 6px 6px 0; }
+  .nota.amb { border-left-color: #b45309; background: #fdf7ee; }
+  .leyenda { font-size: 8.5pt; color: #5b6572; margin: 2px 0 8px; }
+  .leyenda span { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; margin: 0 3px 0 10px; }
+  .pie { margin-top: 18px; color: #5b6572; font-size: 8pt; border-top: 1px solid #e5e8ec; padding-top: 6px; }
+  .salto { page-break-before: always; }
+</style>
+</head>
+<body>
+
+<div class="marca">
+  <span class="neo">NEO IO</span>
+  <span class="cliente">ASCENT · Plataforma de formación de TRANSPRENSA · Guía para administradores · diciembre de 2026</span>
+</div>
+
+<h1>Cada tipo de formación, de principio a fin</h1>
+<p class="sub">Qué hay que hacer en cada uno, qué hace la plataforma sola y qué ve la persona.</p>
+
+<h2>Las tres piezas de toda formación</h2>
+<div class="piezas">
+  <div class="pieza p1"><b>1. Contenido</b>Lo que se aprende: lecciones, videos, presentación, evaluación. Se <strong>publica</strong> cuando está listo.</div>
+  <div class="pieza p2"><b>2. Quiénes</b>A quién se le <strong>exige</strong> y su plazo. De aquí nace la obligación de cada persona, con su vencimiento.</div>
+  <div class="pieza p3"><b>3. Convocatoria</b>Por dónde <strong>entra</strong> la persona a hacerla: sin sesión (en la plataforma, cuando pueda) o una jornada con fecha.</div>
+</div>
+<p>Lo que cambia de un tipo a otro es <strong>quién decide «Quiénes»</strong> y <strong>si la convocatoria se crea sola</strong>. Eso lo configura cada empresa en <em>Configuración → Tipos de formación</em>; esta guía usa la configuración <strong>recomendada</strong> para cada tipo.</p>
+<div class="nota amb"><strong>En la configuración actual de producción hay tres diferencias</strong> (revisada el 16 de diciembre): la <strong>inducción general</strong> está en «La elige quien crea la formación», con plazo de 2 días, así que <strong>no se exige sola</strong>: hay que marcar a quién en «Quiénes»; la <strong>capacitación extraordinaria</strong> tiene plazo por defecto de 1 día; y la <strong>píldora</strong> puede formar parte de un programa. Si es a propósito, se deja; si no, se cambia en Tipos de formación.</div>
+
+<h2>Resumen</h2>
+<table>
+  <tr><th style="width:20%">Tipo</th><th style="width:28%">Quiénes</th><th style="width:22%">Convocatoria</th><th>Se repite</th></tr>
+  <tr><td><strong>Inducción general</strong></td><td>Sola al publicar: toda la empresa, <strong>solo quien ingresa</strong></td><td><span class="si">Se crea sola</span> · sin sesión</td><td>No</td></tr>
+  <tr><td><strong>Inducción específica</strong></td><td>Por <strong>cargo</strong>: se marcan los cargos (es la matriz)</td><td><span class="si">Se crea sola</span> · sin sesión</td><td>No</td></tr>
+  <tr><td><strong>Reinducción</strong></td><td>Sola al publicar: <strong>toda la empresa</strong></td><td><span class="si">Se crea sola</span> · sin sesión</td><td>Sí: cada año (campaña o aniversario)</td></tr>
+  <tr><td><strong>Píldora</strong></td><td>A mano: un grupo (cargo, área, regional, servicio) o personas</td><td><span class="si">Se crea sola</span> · sin sesión</td><td>No</td></tr>
+  <tr><td><strong>Recertificación</strong></td><td>Por <strong>cargo</strong> (matriz)</td><td><span class="no">Se programa</span> · jornada con fecha</td><td>Sí: al vencer la habilitación de cada persona</td></tr>
+  <tr><td><strong>Capacitación del plan</strong></td><td>Se marca a quién; <strong>obliga al aprobar el plan</strong></td><td><span class="no">Se programa</span> · jornada con fecha</td><td>Cada año, en el plan nuevo</td></tr>
+  <tr><td><strong>Capacitación extraordinaria</strong></td><td>A mano: un grupo o personas; o «Convocar a otra persona»</td><td><span class="no">Se programa</span> · jornada con fecha</td><td>No</td></tr>
+</table>
+<p class="leyenda">En los flujos de abajo:<span style="background:#c6e3d2"></span>lo hace la plataforma sola<span style="background:#c9d8f0"></span>lo hace el administrador</p>
+
+<!-- ───────────────────────── Inducción general ───────────────────────── -->
+<div class="tipo">
+  <div class="cab"><h3>Inducción general</h3><div class="chips"><span class="c-sin">SIN SESIÓN</span><span class="c-auto">QUIÉNES AUTOMÁTICO</span></div></div>
+  <p class="para">Para quien entra a la empresa: SST, PESV, SARLAFT, calidad. La norma la exige antes de empezar a trabajar.</p>
+  <div class="flujo">
+    <div class="paso manual"><span class="n">1</span><b>Crear</b><span class="q">Ficha: nombre, tipo «Inducción general», proceso.</span></div>
+    <div class="paso manual"><span class="n">2</span><b>Contenido</b><span class="q">Lecciones, video, evaluación. Publicar.</span></div>
+    <div class="paso auto"><span class="n">3</span><b>Quiénes</b><span class="q">Solo, al publicar: quien ingrese desde ese día, con 8 días desde su ingreso.</span></div>
+    <div class="paso auto"><span class="n">4</span><b>Convocatoria</b><span class="q">Se abre sola, sin sesión. Una sola, para siempre.</span></div>
+    <div class="paso auto"><span class="n">5</span><b>La persona</b><span class="q">El día que la cargan la ve en pendientes con «Empezar».</span></div>
+  </div>
+  <div class="dos">
+    <div class="nota"><strong>El administrador:</strong> crea, carga el contenido y publica. Nada más. «Quiénes» dice antes de publicar, en una línea, cómo se exigirá. Ve el avance en la pestaña «Convocatorias» («Cómo va esta formación») y en Seguimiento.</div>
+    <div class="nota amb"><strong>¿Esta inducción es distinta?</strong> A los antiguos no se les exige. Si esta formación debe ser para todos, u otro plazo: «Quiénes» → «Ajustar para esta formación», antes de publicar (a los antiguos, 30 días). Las demás inducciones siguen con lo del tipo.</div>
+  </div>
+</div>
+
+<!-- ───────────────────────── Inducción específica ───────────────────────── -->
+<div class="tipo">
+  <div class="cab"><h3>Inducción específica</h3><div class="chips"><span class="c-sin">SIN SESIÓN</span><span class="c-auto">QUIÉNES POR CARGO</span></div></div>
+  <p class="para">Lo propio de un puesto: «Bodega: manejo de inventario», «Conductor: rutas y documentos».</p>
+  <div class="flujo">
+    <div class="paso manual"><span class="n">1</span><b>Crear</b><span class="q">Tipo «Inducción específica».</span></div>
+    <div class="paso manual"><span class="n">2</span><b>Quiénes</b><span class="q">Marcar los <strong>cargos</strong> que la deben. Se puede antes o después de publicar.</span></div>
+    <div class="paso manual"><span class="n">3</span><b>Contenido</b><span class="q">Cargar y publicar.</span></div>
+    <div class="paso auto"><span class="n">4</span><b>Convocatoria</b><span class="q">Se abre sola al publicar, sin sesión.</span></div>
+    <div class="paso auto"><span class="n">5</span><b>La persona</b><span class="q">Quien tiene o recibe ese cargo la ve en pendientes.</span></div>
+  </div>
+  <div class="dos">
+    <div class="nota"><strong>Quiénes y la matriz son lo mismo.</strong> Marcar un cargo en «Quiénes» de la formación lo marca en <em>Asignaciones → Matriz por cargo</em>, y marcarlo en la matriz lo pone en «Quiénes». Es una sola regla vista desde dos sitios.</div>
+    <div class="nota amb"><strong>Sin cargos marcados no se le exige a nadie.</strong> Si se marca antes de publicar, la gente la ve como pendiente pero «todavía no está abierta» hasta que se publique. Quien cambia a ese cargo la recibe sola; si ya la hizo en otro cargo, no se le repite.</div>
+  </div>
+</div>
+
+<!-- ───────────────────────── Reinducción ───────────────────────── -->
+<div class="tipo salto">
+  <div class="cab"><h3>Reinducción</h3><div class="chips"><span class="c-sin">SIN SESIÓN</span><span class="c-auto">QUIÉNES AUTOMÁTICO</span><span class="c-auto">SE REPITE</span></div></div>
+  <p class="para">La actualización anual de toda la empresa.</p>
+  <div class="flujo">
+    <div class="paso manual"><span class="n">1</span><b>Crear</b><span class="q">Tipo «Reinducción».</span></div>
+    <div class="paso manual"><span class="n">2</span><b>Contenido</b><span class="q">Cargar y publicar.</span></div>
+    <div class="paso auto"><span class="n">3</span><b>Quiénes</b><span class="q">Solo: toda la empresa. Cada año, en la fecha de la campaña o en el aniversario de cada uno (lo dice el tipo).</span></div>
+    <div class="paso auto"><span class="n">4</span><b>Convocatoria</b><span class="q">Se abre sola, sin sesión.</span></div>
+    <div class="paso auto"><span class="n">5</span><b>Cada año</b><span class="q">Al cumplirla, la plataforma le abre la siguiente ronda cuando toque.</span></div>
+  </div>
+  <div class="dos">
+    <div class="nota"><strong>Quien ingresó hace poco</strong> no entra a la campaña del año: su inducción es su actualización (los meses los pone el tipo).</div>
+    <div class="nota amb"><strong>Si no la hace</strong>, la ronda vence y queda «No realizada» al cerrar la campaña: es lo que ve el auditor año por año.</div>
+  </div>
+</div>
+
+<!-- ───────────────────────── Píldora ───────────────────────── -->
+<div class="tipo">
+  <div class="cab"><h3>Píldora</h3><div class="chips"><span class="c-sin">SIN SESIÓN</span><span class="c-fecha">QUIÉNES A MANO</span></div></div>
+  <p class="para">5 minutos de contenido y unas preguntas: «Uso del extintor», «Cómo reportar un incidente».</p>
+  <div class="flujo">
+    <div class="paso manual"><span class="n">1</span><b>Crear</b><span class="q">Tipo «Píldora».</span></div>
+    <div class="paso manual"><span class="n">2</span><b>Contenido</b><span class="q">Una lección corta y su evaluación. Publicar.</span></div>
+    <div class="paso manual"><span class="n">3</span><b>Quiénes</b><span class="q">Elegir a quién: un cargo, un área, una regional, un servicio, o personas.</span></div>
+    <div class="paso auto"><span class="n">4</span><b>Convocatoria</b><span class="q">Se abre sola al publicar, sin sesión.</span></div>
+    <div class="paso auto"><span class="n">5</span><b>La persona</b><span class="q">La hace en una pausa, desde el celular.</span></div>
+  </div>
+  <div class="nota"><strong>Nunca necesita jornada con fecha.</strong> Si es de temporada («octubre, mes de la seguridad vial»), en la pestaña «Convocatorias» → tarjeta «Disponibilidad» → «Definir periodo». Ver abajo cuándo se usa.</div>
+</div>
+
+<!-- ───────────────────────── Recertificación ───────────────────────── -->
+<div class="tipo">
+  <div class="cab"><h3>Recertificación</h3><div class="chips"><span class="c-fecha">JORNADA CON FECHA</span><span class="c-auto">QUIÉNES POR CARGO</span><span class="c-auto">SE REPITE</span></div></div>
+  <p class="para">La habilitación que caduca: montacargas, alturas, manipulación de alimentos.</p>
+  <div class="flujo">
+    <div class="paso manual"><span class="n">1</span><b>Crear</b><span class="q">Tipo «Recertificación».</span></div>
+    <div class="paso manual"><span class="n">2</span><b>Quiénes</b><span class="q">Marcar los cargos que la necesitan (matriz).</span></div>
+    <div class="paso manual"><span class="n">3</span><b>Contenido</b><span class="q">Cargar y publicar.</span></div>
+    <div class="paso manual"><span class="n">4</span><b>Programar</b><span class="q">Jornada con fecha, instructor, cupo. «Crear y publicar» cita a quienes la deben.</span></div>
+    <div class="paso auto"><span class="n">5</span><b>Al vencer</b><span class="q">A cada uno le vuelve a nacer en su aniversario.</span></div>
+  </div>
+  <div class="nota">Se toma la lista el día de la jornada. Si la emite un tercero (la ARL), se registra el número de su certificado y la vigencia del papel manda.</div>
+</div>
+
+<!-- ───────────────────────── Plan y extraordinaria ───────────────────────── -->
+<div class="tipo salto">
+  <div class="cab"><h3>Capacitación del plan</h3><div class="chips"><span class="c-fecha">JORNADA CON FECHA</span><span class="c-auto">OBLIGA EL PLAN</span></div></div>
+  <p class="para">Lo programado en el plan anual: PESV, BPM, brigadas, SARLAFT anual.</p>
+  <div class="flujo">
+    <div class="paso manual"><span class="n">1</span><b>Crear</b><span class="q">Tipo «Capacitación del plan».</span></div>
+    <div class="paso manual"><span class="n">2</span><b>Quiénes</b><span class="q">Marcar a quién va. Todavía no obliga a nadie.</span></div>
+    <div class="paso manual"><span class="n">3</span><b>Programar</b><span class="q">Jornada con fecha; entra sola al plan de su año en su mes.</span></div>
+    <div class="paso manual"><span class="n">4</span><b>Aprobar el plan</b><span class="q">Ahí nacen las obligaciones y se congelan los proyectados.</span></div>
+    <div class="paso auto"><span class="n">5</span><b>Medir</b><span class="q">Cumplimiento y cobertura del plan, por persona.</span></div>
+  </div>
+  <div class="nota">Si es totalmente virtual y sin instructor, puede ir como «Disponible: sin sesión»: consta por el contenido completado.</div>
+</div>
+
+<div class="tipo">
+  <div class="cab"><h3>Capacitación extraordinaria</h3><div class="chips"><span class="c-fecha">JORNADA CON FECHA</span><span class="c-fecha">QUIÉNES A MANO</span></div></div>
+  <p class="para">Lo que surge fuera del plan: un cambio normativo, un incidente, un cliente que lo pide.</p>
+  <div class="flujo">
+    <div class="paso manual"><span class="n">1</span><b>Crear</b><span class="q">Tipo «Capacitación extraordinaria».</span></div>
+    <div class="paso manual"><span class="n">2</span><b>Contenido</b><span class="q">Cargar y publicar.</span></div>
+    <div class="paso manual"><span class="n">3</span><b>Quiénes</b><span class="q">Un grupo, o directamente desde la convocatoria con «Convocar a otra persona».</span></div>
+    <div class="paso manual"><span class="n">4</span><b>Programar</b><span class="q">Una o varias jornadas; citación o inscripción abierta.</span></div>
+    <div class="paso auto"><span class="n">5</span><b>Seguimiento</b><span class="q">Quién asistió, quién falta, quién no la cumplió.</span></div>
+  </div>
+</div>
+
+<h2>¿Y si una formación «sin sesión» necesita una jornada con fecha?</h2>
+<p>La convocatoria sin sesión sigue abierta; se <strong>agrega</strong> una jornada con fecha desde la pestaña «Convocatorias» → «Agregar una jornada con fecha». Quien va a la jornada la cumple ahí; quien no, en la plataforma.</p>
+<table>
+  <tr><th style="width:32%">Caso</th><th>Qué se hace</th></tr>
+  <tr><td>Inducción específica de bodega con práctica en equipos</td><td>Agregar una jornada con fecha (presencial, con instructor). Si siempre es así, cambiar el tipo a «Jornada con fecha».</td></tr>
+  <tr><td>Bienvenida presencial a 30 conductores que entran el mismo lunes</td><td>Agregar una jornada con fecha con citación. Los que entran otros días la hacen en la plataforma.</td></tr>
+  <tr><td>Reinducción anual en un auditorio</td><td>Agregar las jornadas con fecha (inscripción abierta por turnos), o configurar el tipo como «Jornada con fecha».</td></tr>
+  <tr><td>Píldora de temporada</td><td>No es una jornada: «Definir periodo» en la tarjeta de disponibilidad.</td></tr>
+</table>
+
+<h2>¿Cuándo se le pone periodo (desde / hasta) a una «sin sesión»?</h2>
+<p>Casi nunca. Sin periodo queda <strong>abierta siempre</strong>, y lo que vence a cada persona es <strong>su propio plazo</strong>. El periodo es para cuando la formación solo tiene sentido en unas fechas. Se define en la pestaña «Convocatorias» → tarjeta «Disponibilidad», antes o después de publicar, y la convocatoria lo muestra: «Sin sesión · del 1 oct. al 31 oct.».</p>
+<table>
+  <tr><th style="width:34%">Caso</th><th style="width:30%">Periodo</th><th>Por qué</th></tr>
+  <tr><td>Inducción general, específica, reinducción</td><td>Ninguno: abierta siempre</td><td>Siempre entra alguien nuevo o le toca a alguien; cerrarla dejaría gente sin poder cumplir.</td></tr>
+  <tr><td>Campaña del mes («octubre, mes de la seguridad vial»)</td><td>Del 1 al 31 de octubre</td><td>Es una campaña: después del mes ya no se ofrece.</td></tr>
+  <tr><td>Contenido que deja de valer en una fecha (cambia una norma el 1 de enero)</td><td>Hasta el 31 de diciembre</td><td>La versión nueva se abre desde el 1 de enero; nadie hace la vieja por error.</td></tr>
+  <tr><td>Se lanza en una fecha (presentación de un sistema nuevo el lunes)</td><td>Desde ese lunes</td><td>Queda lista antes, pero nadie la ve hasta el lanzamiento.</td></tr>
+</table>
+<div class="nota amb"><strong>Ojo:</strong> al cerrar el periodo, quien no la hizo ya no puede hacerla y su obligación vence. El periodo no reemplaza el plazo de cada persona: si va a ser exigida, el cierre debe ser después del vencimiento de todos.</div>
+
+<h2>Preguntas frecuentes</h2>
+<table>
+  <tr><th style="width:38%">Pregunta</th><th>Respuesta</th></tr>
+  <tr><td>¿Qué pasa si publico y no hay nada en «Quiénes»?</td><td>La convocatoria se abre, pero no se le exige a nadie: nadie la ve en pendientes. En la inducción general y la reinducción no pasa, porque «Quiénes» se llena solo.</td></tr>
+  <tr><td>¿Puedo marcar cargos antes de publicar?</td><td>Sí. La obligación nace de inmediato; la persona la ve pendiente pero «todavía no está abierta» hasta que se publique.</td></tr>
+  <tr><td>¿La matriz por cargo y «Quiénes» se pueden contradecir?</td><td>No: son la misma regla. Cambiar una cambia la otra.</td></tr>
+  <tr><td>Cerraron la convocatoria sin sesión, ¿qué hago?</td><td>En la pestaña «Convocatorias», «Dejarla disponible». Mientras esté cerrada, nadie puede hacerla.</td></tr>
+  <tr><td>¿Una inducción o reinducción se puede exigir distinto que su tipo?</td><td>Sí: «Quiénes» → «Ajustar para esta formación» (a quién alcanza, plazo, repetición), antes de publicar; al publicar se aplica eso. La gracia, el aviso antes de vencer y qué pasa si no la hizo son de la empresa y se cambian en Tipos de formación.</td></tr>
+  <tr><td>Entra alguien nuevo y la jornada con citación ya está publicada, ¿lo cito a mano?</td><td>Aparece en «Faltan por convocar» de la jornada que lo atiende. Si la jornada tiene <strong>«Citar automáticamente»</strong>, se le cita sola (si no ha pasado y hay cupo); si no, se pulsa «Convocar a los que faltan». En inscripción abierta o sin sesión no hace falta nada.</td></tr>
+  <tr><td>Alguien la debe y no tiene jornada a la que ir</td><td>Desde su tarjeta puede <strong>«Avisar que no tengo jornada»</strong>: le llega al responsable de la formación y lo lleva a sus convocatorias.</td></tr>
+  <tr><td>¿Dónde veo cómo va?</td><td>En la pestaña «Convocatorias» de la formación, arriba: «Cómo va esta formación». El detalle por persona, en Seguimiento.</td></tr>
+</table>
+
+<div class="pie">NEO IO · ASCENT para TRANSPRENSA · Guía de uso para administradores. Cada empresa puede configurar sus tipos de otra forma en Configuración → Tipos de formación; esta guía describe la configuración recomendada.</div>
+</body>
+</html>

@@ -106,13 +106,13 @@ test.describe('Quiénes, desde la ficha de la formacion', () => {
     await page.getByRole('tab', { name: 'Quiénes', exact: true }).click();
 
     // No hay listas que marcar: marcar a mano a la empresa entera solo puede salir mal.
-    await expect(page.getByText('Es para toda la empresa')).toBeVisible();
+    await expect(page.getByText('Al publicar se exigirá sola')).toBeVisible();
     await expect(page.locator('#q-jobs')).toHaveCount(0);
 
     // Y todavia NO se exige: sin contenido publicado no se obliga a nadie. Ademas, siendo una
     // induccion de INGRESO, la pantalla dice a quien alcanzara —a los que entren, no a los que
     // ya estan— para que nadie se entere despues.
-    await expect(page.getByText(/se exigira a quien entre desde ahora/)).toBeVisible();
+    await expect(page.getByText(/Solo a quien ingrese desde entonces · vence a los \d+ días de su ingreso/)).toBeVisible();
   });
 
   test('publicar una induccion general la EXIGE sola, sin que nadie pulse nada', async ({ page }) => {

@@ -112,6 +112,16 @@ como 30 de noviembre. Hay dos funciones separadas a propósito en `due-date.ts`.
 | Al aprobar | se emite la constancia con su código |
 | La ronda siguiente | no existe: este tipo **no se repite** |
 
+## 8 bis. Ajustarla antes de publicar (2026-12-16, Decisión #199)
+
+Si una inducción necesita algo distinto de su tipo —a todos y no solo a quien ingresa, otro plazo—
+se dice en «Quiénes» → «Ajustar para esta formación» antes de publicar, y al publicar se aplica
+eso. Las demás inducciones siguen con lo del tipo. Recorrido: `exigencia-al-publicar.mjs`.
+
+**En la producción de TRANSPRENSA** (revisada el 2026-12-16) este tipo está configurado como «La
+elige quien crea la formación» (`MANUAL`) y con plazo de 2 días: hoy NO se exige sola. Lo que se
+describe arriba es el comportamiento con `ON_HIRE`.
+
 ## 9. Lo que falta
 
 Nada abierto de este tipo. Los pendientes que lo tocan son del motor

@@ -688,6 +688,14 @@ obligaba a marcar a mano a las 116 personas de la empresa. Ahora lo lee un solo 
 Al elegir el tipo, el alta ENUMERA lo que implica. La primera señal de que "induccion general"
 obliga a la empresa entera no puede ser que ya la obligo.
 
+**Lo que pasa al publicar el contenido, en los tipos que se exigen solos** (`versioning.publish`):
+`aplicarExigenciaAutomatica` crea la regla de toda la empresa con lo del tipo **o, si la formacion
+lo tiene, con su ajuste** (`activities.exigencia_al_publicar`, que se vacia al aplicarse, #199); y
+`offerings.abrirlaSiEsDisponible` abre la convocatoria permanente —publica la que estaba en
+borrador si la hay, en vez de crear otra—. Las dos son solo si todavia no hay regla viva ni
+convocatoria abierta. «Cuenta para el plan anual» solo se cambia en un tipo sin historia
+(`catalogs.service`, `tiposConHistoria`, #200).
+
 **La trampa del anclaje, que la pantalla ahora avisa:** `ON_HIRE` cuenta desde la fecha de ingreso
 de cada persona. Para quien lleva cuatro años en la empresa esa fecha ya paso y **la obligacion
 nace VENCIDA**. Es lo correcto para quien entra mañana y un desastre para estrenar un requisito con

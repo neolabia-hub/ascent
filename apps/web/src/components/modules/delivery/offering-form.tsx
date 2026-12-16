@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react';
 import { esJornada, type ActivityTypeConfig } from '@/lib/activity-type';
 import { nombreConRama, type CatalogRow, type PickableUser } from '@/lib/admin-api';
 import type { Modality } from '@/lib/catalog-api';
-import { AYUDA_DE_LA_FORMA, NOMBRE_DE_LA_FORMA } from '@/lib/offering-kind';
+import { AYUDA_DE_LA_FORMA } from '@/lib/offering-kind';
+import { GuiaComoSeHace } from './guia-como-se-hace';
+import { QuienesEnVentana } from '@/components/modules/authoring/quienes-en-ventana';
 import {
   EMPTY_RULE,
   previewProjected,
@@ -17,6 +19,10 @@ import {
   type OfferingKind,
   type ProjectedPreview,
 } from '@/lib/delivery-api';
+import { AlertTriangle, CalendarPlus, Check, CheckCircle2, Circle, CircleDashed, Pencil, Trash2 } from 'lucide-react';
+import { Ayuda } from '@/components/ui/ayuda';
+import { Button } from '@/components/ui/button';
+import { Modal } from '@/components/ui/modal';
 import { cn } from '@/components/ui/cn';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -77,6 +83,12 @@ export interface OfferingFormValue {
   observations: string;
   /** La TAJADA: a que parte de los obligados atiende. Sin facetas = a todos. */
   scope: AudienceRule;
+  /** Mas fechas para elegir, creadas con la principal (solo al crear y solo si cada quien elige). */
+  otrasFechas: OtraFecha[];
+  /** Varias jornadas: todas cierran la inscripcion en `windowEnd` (fecha fija) o cada una en su dia. */
+  hastaFechaFija: boolean;
+  /** Citacion: convocar tambien a quien llegue a deberla despues (Decision #202). */
+  convocaANuevos: boolean;
 }
 
 /**
@@ -115,20 +127,32 @@ function ejemploDe(executedBy: ExecutedBy): string {
  * el sistema ya tiene tres lineas mas arriba.
  */
 export function quienDictoLaAnterior(
-  previas: { scheduledDate: string | null; executedBy?: string; executedByOther?: string | null }[],
-): { executedBy: string; executedByOther: string } | null {
+  previas: {
+    scheduledDate: string | null;
+    executedBy?: string;
+    executedByOther?: string | null;
+    instructorUserId?: string | null;
+    instructorExternalName?: string | null;
+  }[],
+): { executedBy: string; executedByOther: string; instructorUserId: string; instructorExternalName: string } | null {
   const conEjecutor = previas.filter((o) => o.executedBy);
   if (conEjecutor.length === 0) return null;
   // La mas reciente por fecha; las que no tienen fecha van al final.
   const ultima = [...conEjecutor].sort((a, b) => (b.scheduledDate ?? '').localeCompare(a.scheduledDate ?? ''))[0];
   if (!ultima?.executedBy) return null;
-  return { executedBy: ultima.executedBy, executedByOther: ultima.executedByOther ?? '' };
+  // Y QUIEN LA DICTO (2026-12-14, pedido del cliente): casi siempre es el mismo; se puede cambiar.
+  return {
+    executedBy: ultima.executedBy,
+    executedByOther: ultima.executedByOther ?? '',
+    instructorUserId: ultima.instructorUserId ?? '',
+    instructorExternalName: ultima.instructorExternalName ?? '',
+  };
 }
 
 export function nuevaConvocatoria(
   config: ActivityTypeConfig,
   modality: Modality,
-  heredado?: { executedBy: string; executedByOther: string } | null,
+  heredado?: { executedBy: string; executedByOther: string; instructorUserId?: string; instructorExternalName?: string } | null,
 ): OfferingFormValue {
   const conFecha = esJornada(config);
   return {
@@ -144,8 +168,8 @@ export function nuevaConvocatoria(
     windowEnd: '',
     intensityTheoryHours: '',
     intensityPracticeHours: '',
-    instructorUserId: '',
-    instructorExternalName: '',
+    instructorUserId: heredado?.instructorUserId ?? '',
+    instructorExternalName: heredado?.instructorExternalName ?? '',
     // Se hereda de la jornada anterior de esta formacion; 'PROPIOS' solo cuando no hay ninguna.
     executedBy: (heredado?.executedBy as ExecutedBy) ?? 'PROPIOS',
     executedByOther: heredado?.executedByOther ?? '',
@@ -154,6 +178,9 @@ export function nuevaConvocatoria(
     capacity: '',
     observations: '',
     scope: { ...EMPTY_RULE },
+    otrasFechas: [],
+    hastaFechaFija: false,
+    convocaANuevos: false,
   };
 }
 
@@ -182,6 +209,9 @@ export function convocatoriaExistente(offering: OfferingDetail): OfferingFormVal
     capacity: offering.capacity === null ? '' : String(offering.capacity),
     observations: offering.observations ?? '',
     scope: offering.audience?.rule ?? { ...EMPTY_RULE },
+    otrasFechas: [],
+    hastaFechaFija: Boolean(offering.windowEnd && fecha(offering.windowEnd) !== fecha(offering.scheduledDate)),
+    convocaANuevos: offering.convocaANuevos === true,
   };
 }
 
@@ -219,11 +249,17 @@ export function cuerpoDeConvocatoria(value: OfferingFormValue, activityVersionId
       ignora acaba leyendose algun dia. `null` = que lo deduzca quien sabe la regla.
     */
     takesAttendance: soloContenido(value) ? value.takesAttendance : null,
+    convocaANuevos: value.kind === 'EVENT' ? value.convocaANuevos : false,
     scheduledDate: conFecha && value.scheduledDate ? value.scheduledDate : null,
     startTime: conFecha && value.startTime ? value.startTime : null,
     endTime: conFecha && value.endTime ? value.endTime : null,
     windowStart: permanente && value.windowStart ? value.windowStart : null,
-    windowEnd: permanente && value.windowEnd ? value.windowEnd : null,
+    windowEnd:
+      value.kind === 'HYBRID'
+        ? (value.hastaFechaFija && value.windowEnd ? value.windowEnd : value.scheduledDate) || null
+        : permanente && value.windowEnd
+          ? value.windowEnd
+          : null,
     intensityTheoryHours: conFecha ? numero(value.intensityTheoryHours) : null,
     intensityPracticeHours: conFecha ? numero(value.intensityPracticeHours) : null,
     instructorUserId: conFecha && value.instructorUserId ? value.instructorUserId : null,
@@ -271,6 +307,583 @@ export function loQueFaltaEnLaConvocatoria(value: OfferingFormValue): string[] {
   return falta;
 }
 
+/**
+ * EL ASISTENTE DE LA CONVOCATORIA (2026-12-14, pedido del cliente: «asistir y evitar errores»).
+ *
+ * Reemplaza los recuadros sueltos —«La sesión necesita fecha.» en ambar, «Los proyectados NO se
+ * escriben a mano» en azul, «Para publicar falta»— por UNA lista de pasos que se marca sola mientras
+ * se llena, cambia con «Cómo se hace», y lleva al campo al pulsar lo que falta. Tres niveles:
+ *   - `guardar`: sin esto no se puede ni guardar (lo exige el servidor).
+ *   - `publicar`: se puede guardar en borrador, pero no publicar: publicar cita a gente real.
+ *   - `recomendado`: se dice y no impide, porque hay casos legitimos.
+ */
+export interface PasoDeLaConvocatoria {
+  texto: string;
+  /** Detalle corto cuando falta o cuando ya esta (p. ej. «Sin tope»). */
+  detalle?: string;
+  listo: boolean;
+  nivel: 'guardar' | 'publicar' | 'recomendado';
+  /** El id del campo al que lleva. */
+  campo?: string;
+}
+
+export function pasosDeLaConvocatoria(value: OfferingFormValue, hoy: string): PasoDeLaConvocatoria[] {
+  const pasos: PasoDeLaConvocatoria[] = [];
+  if (value.kind !== 'PERMANENT') {
+    const fechaPasada = Boolean(value.scheduledDate && value.scheduledDate < hoy);
+    pasos.push({
+      texto: 'Fecha de la jornada',
+      listo: Boolean(value.scheduledDate),
+      nivel: 'guardar',
+      campo: 'o-date',
+      detalle: fechaPasada ? 'Ya pasó: sirve para registrar una jornada que ya se dictó' : undefined,
+    });
+    const horarioBien = Boolean(value.startTime && value.endTime && value.startTime < value.endTime);
+    pasos.push({
+      texto: 'Hora de inicio y de fin',
+      listo: horarioBien,
+      nivel: value.startTime && value.endTime && value.startTime >= value.endTime ? 'guardar' : 'publicar',
+      campo: 'o-start',
+      detalle: value.startTime && value.endTime && !horarioBien ? 'La de fin debe ser posterior a la de inicio' : undefined,
+    });
+    if (value.modality !== 'VIRTUAL') {
+      pasos.push({ texto: 'Lugar', listo: Boolean(value.location.trim()), nivel: 'guardar', campo: 'o-location' });
+    }
+    if (esExterna(value.executedBy)) {
+      pasos.push({
+        texto: 'Qué entidad la imparte',
+        listo: Boolean(value.executedByOther.trim()),
+        nivel: 'guardar',
+        campo: 'o-executed-other',
+        detalle: '«La ARL» sin decir cuál no se puede medir después',
+      });
+    }
+    pasos.push({
+      texto: 'Quién la dicta',
+      listo: Boolean(value.instructorUserId || value.instructorExternalName.trim()),
+      nivel: 'recomendado',
+      campo: 'o-instructor',
+      detalle: 'Recibe el aviso para tomar la lista',
+    });
+    const horas = (Number(value.intensityTheoryHours) || 0) + (Number(value.intensityPracticeHours) || 0);
+    pasos.push({
+      texto: 'Horas teóricas o prácticas',
+      listo: horas > 0,
+      nivel: 'recomendado',
+      campo: 'o-theory',
+      detalle: 'Van en la constancia y las exige el PESV',
+    });
+    const cupoCero = value.capacity.trim() !== '' && Number(value.capacity) <= 0;
+    pasos.push({
+      texto: 'Cupo',
+      listo: !cupoCero,
+      nivel: 'publicar',
+      campo: 'o-capacity',
+      detalle: cupoCero ? 'Tiene que ser mayor que cero' : value.capacity.trim() === '' ? 'Sin tope' : undefined,
+    });
+  }
+  if (value.kind === 'HYBRID' && value.otrasFechas.length > 0) {
+    const incompletas = value.otrasFechas.filter((otra) => !otra.fecha || !otra.inicio || !otra.fin || otra.inicio >= otra.fin);
+    const repetidas = new Set(value.otrasFechas.map((otra) => `${otra.fecha} ${otra.inicio}`)).size < value.otrasFechas.length;
+    pasos.push({
+      texto: `Las otras ${value.otrasFechas.length === 1 ? 'jornada' : `${value.otrasFechas.length} jornadas`}`,
+      listo: incompletas.length === 0 && !repetidas,
+      nivel: 'guardar',
+      detalle:
+        incompletas.length > 0
+          ? 'Cada una necesita fecha, y hora de fin posterior a la de inicio'
+          : repetidas
+            ? 'Hay dos con la misma fecha y hora'
+            : `Se crearán ${value.otrasFechas.length + 1} jornadas para elegir`,
+    });
+  }
+  if (value.kind === 'HYBRID') {
+    pasos.push({
+      texto: 'Hasta cuándo pueden apuntarse',
+      listo: !(value.windowEnd && value.windowEnd < hoy),
+      nivel: 'publicar',
+      campo: 'o-wend',
+      detalle:
+        value.windowEnd && value.windowEnd < hoy
+          ? 'Esa fecha ya pasó'
+          : !value.windowEnd
+            ? 'El día de cada jornada'
+            : value.scheduledDate && value.windowEnd > value.scheduledDate
+              ? 'Podrán apuntarse después del día de la jornada'
+              : undefined,
+    });
+  }
+  if (value.kind === 'PERMANENT') {
+    const cruzada = Boolean(value.windowStart && value.windowEnd && value.windowStart > value.windowEnd);
+    const vencida = Boolean(value.windowEnd && value.windowEnd < hoy);
+    pasos.push({
+      texto: 'Fechas en que está disponible',
+      listo: !cruzada && !vencida,
+      nivel: cruzada ? 'guardar' : 'publicar',
+      campo: 'o-wend',
+      detalle: cruzada ? 'Se cierra antes de abrirse' : vencida ? '«Disponible hasta» ya pasó' : !value.windowEnd ? 'Sin cierre' : undefined,
+    });
+  }
+  return pasos;
+}
+
+/** Lo que impide guardar y lo que impide publicar, para apagar los botones con el mismo criterio. */
+export function bloqueosDeLaConvocatoria(value: OfferingFormValue, hoy: string) {
+  const pasos = pasosDeLaConvocatoria(value, hoy);
+  return {
+    impideGuardar: pasos.some((paso) => !paso.listo && paso.nivel === 'guardar'),
+    impidePublicar: pasos.some((paso) => !paso.listo && paso.nivel !== 'recomendado'),
+  };
+}
+
+export function hoyEnBogota(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+}
+
+export function AsistenteDeConvocatoria({ value, titulo = 'Antes de publicar' }: { value: OfferingFormValue; titulo?: string }) {
+  const pasos = pasosDeLaConvocatoria(value, hoyEnBogota());
+  const necesarios = pasos.filter((paso) => paso.nivel !== 'recomendado');
+  const listos = necesarios.filter((paso) => paso.listo).length;
+  const ir = (campo?: string) => {
+    if (!campo) return;
+    const el = document.getElementById(campo);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el?.focus();
+  };
+  return (
+    <section className="rounded-xl border border-line bg-surface px-4 py-3">
+      <div className="flex items-center justify-between gap-3">
+        <p className="flex items-center gap-1.5 text-sm font-medium text-ink-900">
+          {titulo}
+          <Ayuda sobre="los proyectados">
+            Los proyectados no se escriben: se calculan solos con quienes la deben y atiende esta jornada, y se
+            congelan al publicar. Si después entra gente nueva, se ajustan con motivo desde la convocatoria.
+          </Ayuda>
+        </p>
+        <span className="text-xs tabular-nums text-ink-500">
+          {listos} de {necesarios.length} listos
+        </span>
+      </div>
+      <div className="mt-2 h-1 overflow-hidden rounded-full bg-paper">
+        <span
+          className="block h-full rounded-full transition-all duration-300"
+          style={{ width: `${necesarios.length ? (listos / necesarios.length) * 100 : 100}%`, backgroundColor: 'var(--brand-primary)' }}
+        />
+      </div>
+      <ul className="mt-2 divide-y divide-line">
+        {pasos.map((paso) => {
+          const Icono = paso.listo ? CheckCircle2 : paso.nivel === 'recomendado' ? CircleDashed : Circle;
+          return (
+            <li key={paso.texto}>
+              <button
+                type="button"
+                onClick={() => (paso.listo ? undefined : ir(paso.campo))}
+                className={cn(
+                  'focus-ring flex w-full items-start gap-2.5 rounded-md py-2 text-left',
+                  paso.listo ? 'cursor-default' : 'hover:bg-paper',
+                )}
+              >
+                <Icono
+                  size={16}
+                  className={cn('mt-0.5 shrink-0', paso.listo ? 'text-ok' : 'text-ink-300')}
+                  aria-hidden="true"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className={cn('block text-sm', paso.listo ? 'text-ink-500' : 'text-ink-900')}>{paso.texto}</span>
+                  {paso.detalle ? <span className="block text-xs text-ink-500">{paso.detalle}</span> : null}
+                </span>
+                {!paso.listo ? (
+                  <span className="shrink-0 rounded-full bg-paper px-2 py-0.5 text-[11px] text-ink-500">
+                    {paso.nivel === 'guardar' ? 'Para guardar' : paso.nivel === 'publicar' ? 'Para publicar' : 'Recomendado'}
+                  </span>
+                ) : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * VARIAS FECHAS DE UNA VEZ (2026-12-14, pedido del cliente). Cuando cada persona elige su jornada,
+ * se crean todas las fechas en un paso en vez de duplicar. Cada fecha lleva lo que de verdad cambia
+ * entre turnos —fecha, hora, cupo, lugar, quien la dicta y un nombre opcional («Turno noche»)— y
+ * comparte lo demas. Sede y alcance son SIEMPRE los de la principal: si cambiaran, ya no seria el
+ * mismo grupo y el plan las sumaria por separado (Decision #194).
+ */
+export interface OtraFecha {
+  nombre: string;
+  fecha: string;
+  inicio: string;
+  fin: string;
+  cupo: string;
+  lugar: string;
+  instructorUserId: string;
+  /** Si la imparte un tercero: la persona que vino a dictarla. */
+  instructorExterno: string;
+}
+
+export function nuevaOtraFecha(value: OfferingFormValue): OtraFecha {
+  // Copia la fila anterior: lo comun es el mismo dia en otro turno, y se cambia solo lo que difiere.
+  const anterior = value.otrasFechas[value.otrasFechas.length - 1];
+  return {
+    nombre: '',
+    fecha: anterior?.fecha || value.scheduledDate,
+    inicio: anterior?.inicio || value.startTime || '08:00',
+    fin: anterior?.fin || value.endTime || '12:00',
+    cupo: anterior?.cupo ?? value.capacity,
+    // Trae lo de la anterior, o lo de la principal: casi siempre es lo mismo, y se cambia si no.
+    lugar: anterior?.lugar ?? value.location,
+    instructorUserId: anterior?.instructorUserId ?? value.instructorUserId,
+    instructorExterno: anterior?.instructorExterno ?? value.instructorExternalName,
+  };
+}
+
+/**
+ * Las convocatorias que salen de las otras fechas, listas para crear con `cuerpoDeConvocatoria`.
+ * «Pueden apuntarse hasta» sigue a SU fecha si la principal lo tenia en su propio dia.
+ */
+export function convocatoriasDeLasOtrasFechas(value: OfferingFormValue): OfferingFormValue[] {
+  if (value.kind !== 'HYBRID') return [];
+  const hastaSuDia = !value.hastaFechaFija || !value.windowEnd;
+  return value.otrasFechas
+    .filter((otra) => otra.fecha)
+    .map((otra) => ({
+      ...value,
+      otrasFechas: [],
+      name: otra.nombre.trim(),
+      scheduledDate: otra.fecha,
+      startTime: otra.inicio,
+      endTime: otra.fin,
+      capacity: otra.cupo,
+      location: otra.lugar.trim() || value.location,
+      instructorUserId: otra.instructorUserId || value.instructorUserId,
+      instructorExternalName: otra.instructorExterno.trim() || value.instructorExternalName,
+      windowStart: '',
+      windowEnd: hastaSuDia ? otra.fecha : value.windowEnd,
+    }));
+}
+
+/**
+ * MAS JORNADAS, AL FINAL (2026-12-14, pedido del cliente). Primero se configura la jornada entera
+ * —fecha, lugar, quien la dicta, alcance— y al final se decide si hay otras. Cada una nueva TRAE lo
+ * de la anterior (fecha, horas, cupo, lugar y quien la dicta) para cambiar solo lo que difiere;
+ * solo el nombre va vacio. Con una o mas, cada persona elige la suya (se guarda como HYBRID); sin
+ * ninguna, se cita como siempre. No va en una ventana aparte: verlas todas juntas es lo que evita
+ * que una quede distinta por error.
+ */
+function MasJornadas({
+  value,
+  set,
+  people,
+  disabled,
+  esEdicion,
+}: {
+  value: OfferingFormValue;
+  set: (patch: Partial<OfferingFormValue>) => void;
+  people: PickableUser[];
+  disabled: boolean;
+  esEdicion: boolean;
+}) {
+  const fechaFija = value.hastaFechaFija;
+  /*
+    CADA JORNADA SE AGREGA O EDITA EN UNA VENTANA (2026-12-14, pedido del cliente). La lista solo
+    muestra resumenes; la ventana trae los campos ya llenos con lo de la anterior, y al guardar la
+    jornada pasa a la lista. `indice` null = una nueva todavia sin agregar: cancelar no deja nada.
+  */
+  const [editor, setEditor] = useState<{ indice: number | null; borrador: OtraFecha } | null>(null);
+  const dma = (iso: string) => (iso ? iso.split('-').reverse().join('/') : 'sin fecha');
+  /** Hasta cuando se apunta la gente a una jornada: la fecha fija, o su propio dia. Nunca en blanco. */
+  const cierre = (fechaDeLaJornada: string) =>
+    fechaFija ? (value.windowEnd ? dma(value.windowEnd) : 'la fecha fija') : fechaDeLaJornada ? dma(fechaDeLaJornada) : 'su día';
+  const quitar = (indice: number) => set({ otrasFechas: value.otrasFechas.filter((_, i) => i !== indice) });
+  const completa = (otra: OtraFecha) => Boolean(otra.fecha && otra.inicio && otra.fin && otra.inicio < otra.fin);
+  const externa = esExterna(value.executedBy);
+  const presencial = value.modality !== 'VIRTUAL';
+  const hay = value.kind === 'HYBRID';
+  const quienDicta = (otra: OtraFecha) =>
+    externa ? otra.instructorExterno : (people.find((p) => p.id === otra.instructorUserId)?.fullName ?? '');
+  const iconoBoton = 'focus-ring inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-500 hover:bg-surface hover:text-ink-900';
+  const guardar = () => {
+    if (!editor) return;
+    if (editor.indice === -1) {
+      // La principal: lo que se cambie aqui cambia en los campos de arriba (es la misma jornada).
+      const p = editor.borrador;
+      set({
+        name: p.nombre,
+        scheduledDate: p.fecha,
+        startTime: p.inicio,
+        endTime: p.fin,
+        capacity: p.cupo,
+        location: p.lugar,
+        instructorUserId: p.instructorUserId,
+        instructorExternalName: p.instructorExterno,
+      });
+    } else if (editor.indice === null) {
+      set(
+        hay
+          ? { otrasFechas: [...value.otrasFechas, editor.borrador] }
+          : { kind: 'HYBRID', windowStart: '', windowEnd: '', otrasFechas: [editor.borrador] },
+      );
+    } else {
+      set({ otrasFechas: value.otrasFechas.map((otra, i) => (i === editor.indice ? editor.borrador : otra)) });
+    }
+    setEditor(null);
+  };
+  const b = editor?.borrador;
+  const cambiarBorrador = (parcial: Partial<OtraFecha>) =>
+    setEditor((previo) => (previo ? { ...previo, borrador: { ...previo.borrador, ...parcial } } : previo));
+  const numero = editor ? (editor.indice === null ? value.otrasFechas.length + 2 : editor.indice + 2) : 0;
+  const esPrincipal = editor?.indice === -1;
+
+  return (
+    <section className="rounded-xl border border-line px-4 py-3">
+      {/*
+        QUIEN INSCRIBE (2026-12-14, pedido del cliente). Volvio la sesion UNICA en la que cada uno se
+        apunta («primeros auxilios: 20 cupos para 80 personas»), como una eleccion clara y no como una
+        tercera forma. Con varias jornadas siempre se apunta cada uno: citar a todos a la vez no tiene
+        a cual jornada mandarlos.
+      */}
+      <p className="flex items-center gap-1 text-[13px] font-medium text-ink-900">
+        Cómo se inscribe la gente
+        <GuiaComoSeHace inicial={value.otrasFechas.length > 0 ? 2 : hay ? 1 : 0} />
+      </p>
+      <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-ink-700">
+        <label className={cn('flex items-center gap-1.5', value.otrasFechas.length > 0 && 'opacity-50')}>
+          <input
+            type="radio"
+            name="o-inscribe"
+            className="accent-[var(--brand-primary)]"
+            disabled={disabled || value.otrasFechas.length > 0}
+            checked={!hay}
+            onChange={() => set({ kind: 'EVENT', windowEnd: '', windowStart: '', hastaFechaFija: false })}
+          />
+          <span>
+            <span className="font-medium text-ink-900">Citación</span>: se cita a quienes la deben
+          </span>
+        </label>
+        <label className="flex items-center gap-1.5">
+          <input
+            type="radio"
+            name="o-inscribe"
+            className="accent-[var(--brand-primary)]"
+            disabled={disabled}
+            checked={hay}
+            onChange={() => set({ kind: 'HYBRID', windowEnd: '', windowStart: '', hastaFechaFija: false })}
+          />
+          <span>
+            <span className="font-medium text-ink-900">Inscripción abierta</span>: cada uno se apunta
+          </span>
+        </label>
+      </div>
+      <p className="mt-1 text-xs text-ink-500">
+        {value.otrasFechas.length > 0
+          ? 'Con varias jornadas, cada persona que la debe ve todas en sus pendientes y se apunta a la que le sirva.'
+          : hay
+            ? 'Nadie queda citado: quienes la deben la ven en sus pendientes y se apuntan, hasta llenar el cupo.'
+            : 'Al publicar se cita a quienes la deben, hasta llenar el cupo. Para repartir a la gente en varias jornadas (por ejemplo, por regional), crea otra convocatoria con su alcance.'}
+      </p>
+      {/*
+        CONVOCAR TAMBIEN A QUIEN LLEGUE DESPUES (2026-12-16, Decision #202). Solo en citacion: en
+        inscripcion abierta la persona nueva ya se apunta sola. Nace apagada: con cupo justo o una
+        jornada muy cercana, puede no quererse.
+      */}
+      {!hay ? (
+        <label className="mt-2 flex cursor-pointer items-start gap-2 text-sm text-ink-900">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 accent-[var(--brand-primary)]"
+            disabled={disabled}
+            checked={value.convocaANuevos}
+            onChange={(e) => set({ convocaANuevos: e.target.checked })}
+          />
+          <span>
+            Citar automáticamente a quien llegue a deberla después
+            <span className="block text-xs text-ink-500">
+              Un ingreso nuevo o un cambio de cargo que esta jornada atiende queda citado solo, mientras no haya pasado y haya cupo. Si otra jornada también lo atiende, lo cita la más cercana.
+            </span>
+          </span>
+        </label>
+      ) : null}
+
+      {value.otrasFechas.length > 0 && !esEdicion ? (
+        <div className="mt-3 space-y-2">
+          <p className="text-[13px] font-medium text-ink-900">Jornadas</p>
+          {[
+            {
+              indice: -1,
+              otra: {
+                nombre: value.name,
+                fecha: value.scheduledDate,
+                inicio: value.startTime,
+                fin: value.endTime,
+                cupo: value.capacity,
+                lugar: value.location,
+                instructorUserId: value.instructorUserId,
+                instructorExterno: value.instructorExternalName,
+              },
+            },
+            ...value.otrasFechas.map((otra, indice) => ({ indice, otra })),
+          ].map(({ indice, otra }) => (
+            <div key={indice} className="flex items-start gap-3 rounded-lg bg-paper px-3 py-2 text-xs">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="font-medium text-ink-900">
+                  Jornada {indice + 2}
+                  {otra.nombre ? ` · ${otra.nombre}` : ''}
+                </p>
+                <p className="text-ink-700">
+                  {dma(otra.fecha)}
+                  {otra.inicio ? ` · ${otra.inicio}${otra.fin ? `–${otra.fin}` : ''}` : ''}
+                  {otra.cupo ? ` · cupo ${otra.cupo}` : ' · sin tope'}
+                </p>
+                <p className="truncate text-ink-500">
+                  {[presencial ? otra.lugar : null, quienDicta(otra) || 'sin quién la dicta', `inscripción hasta ${cierre(otra.fecha)}`]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center">
+                <button
+                  type="button"
+                  disabled={disabled}
+                  className={iconoBoton}
+                  aria-label={`Editar la jornada ${indice + 2}`}
+                  title="Editar"
+                  onClick={() => setEditor({ indice: indice === -1 ? -1 : indice, borrador: { ...otra } })}
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                </button>
+                {indice === -1 ? (
+                  <span className="inline-flex h-7 w-7" aria-hidden="true" />
+                ) : (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    className={cn(iconoBoton, 'hover:text-danger')}
+                    aria-label={`Quitar la jornada ${indice + 2}`}
+                    title="Quitar"
+                    onClick={() => quitar(indice)}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {/* Mas jornadas solo con inscripcion abierta: con citacion no hay a cual mandar a cada quien. */}
+      {!esEdicion && !disabled && hay ? (
+        <button
+          type="button"
+          onClick={() => setEditor({ indice: null, borrador: nuevaOtraFecha(value) })}
+          className="focus-ring mt-3 w-full rounded-lg border border-dashed border-line-strong px-3 py-2 text-sm font-medium text-ink-700 hover:bg-paper"
+        >
+          + Agregar otra jornada
+          <span className="ml-1 font-normal text-ink-500">(otro día u otro turno; cada uno elige la suya)</span>
+        </button>
+      ) : null}
+
+      {hay ? (
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink-700">
+          <span className="text-[13px] font-medium text-ink-900">
+            Pueden apuntarse hasta
+            <span className="block text-xs font-normal text-ink-500">El último día para apuntarse; no cambia el día de las jornadas.</span>
+          </span>
+          <label className="flex items-center gap-1.5">
+            <input type="radio" name="o-hasta" className="accent-[var(--brand-primary)]" disabled={disabled} checked={!fechaFija} onChange={() => set({ hastaFechaFija: false, windowEnd: '', windowStart: '' })} />
+            El día de cada jornada
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input
+              type="radio"
+              name="o-hasta"
+              className="accent-[var(--brand-primary)]"
+              disabled={disabled}
+              checked={fechaFija}
+              onChange={() => set({ hastaFechaFija: true, windowEnd: value.windowEnd || value.scheduledDate || '', windowStart: '' })}
+            />
+            Una fecha fija
+          </label>
+          {fechaFija ? (
+            <Input id="o-wend" type="date" className="h-9 w-44 text-sm" disabled={disabled} value={value.windowEnd} onChange={(e) => set({ windowEnd: e.target.value, windowStart: '' })} />
+          ) : null}
+        </div>
+      ) : null}
+
+      <Modal
+        open={editor !== null}
+        onOpenChange={(abierta) => {
+          if (!abierta) setEditor(null);
+        }}
+        title={editor?.indice === null ? `Agregar la jornada ${numero}` : `Editar la jornada ${numero}`}
+        description={
+          esPrincipal
+            ? 'Es la jornada de arriba: lo que cambies aquí cambia también en el formulario.'
+            : 'Viene con lo de la jornada anterior: cambia solo lo que sea distinto (la hora del turno, el lugar, quién la dicta).'
+        }
+        icon={CalendarPlus}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            {b && !completa(b) ? (
+              <span className="mr-auto text-xs text-ink-500">Falta la fecha, o la hora de fin es anterior a la de inicio</span>
+            ) : null}
+            <Button variant="ghost" onClick={() => setEditor(null)}>
+              Cancelar
+            </Button>
+            <Button onClick={guardar} disabled={!b || !completa(b)}>
+              <Check size={16} aria-hidden="true" />
+              Guardar
+            </Button>
+          </div>
+        }
+      >
+        {b ? (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
+            <Field htmlFor="o-of-nombre" label="Nombre" hint="Opcional: Turno noche." className="col-span-2 sm:col-span-6">
+              <Input id="o-of-nombre" value={b.nombre} maxLength={80} onChange={(e) => cambiarBorrador({ nombre: e.target.value })} />
+            </Field>
+            <Field htmlFor="o-of-fecha" label="Fecha" required className="sm:col-span-2">
+              <Input id="o-of-fecha" type="date" value={b.fecha} onChange={(e) => cambiarBorrador({ fecha: e.target.value })} />
+            </Field>
+            <Field htmlFor="o-of-inicio" label="Inicio" className="sm:col-span-2">
+              <Input id="o-of-inicio" type="time" value={b.inicio} onChange={(e) => cambiarBorrador({ inicio: e.target.value })} />
+            </Field>
+            <Field htmlFor="o-of-fin" label="Fin" className="sm:col-span-2">
+              <Input id="o-of-fin" type="time" value={b.fin} onChange={(e) => cambiarBorrador({ fin: e.target.value })} />
+            </Field>
+            <Field htmlFor="o-of-cupo" label="Cupo" hint="Vacío: sin tope." className="sm:col-span-2">
+              <Input id="o-of-cupo" type="number" min={1} value={b.cupo} onChange={(e) => cambiarBorrador({ cupo: e.target.value })} />
+            </Field>
+            {presencial ? (
+              <Field htmlFor="o-of-lugar" label="Lugar" className="col-span-2 sm:col-span-4">
+                <Input id="o-of-lugar" value={b.lugar} onChange={(e) => cambiarBorrador({ lugar: e.target.value })} />
+              </Field>
+            ) : null}
+            <Field
+              htmlFor="o-of-dicta"
+              label={externa ? 'Quién vino a dictarla' : 'Quién la dicta'}
+              className={cn('col-span-2', presencial ? 'sm:col-span-6' : 'sm:col-span-4')}
+            >
+              {externa ? (
+                <Input id="o-of-dicta" placeholder="Nombre y apellido" value={b.instructorExterno} onChange={(e) => cambiarBorrador({ instructorExterno: e.target.value })} />
+              ) : (
+                <PersonPicker id="o-of-dicta" people={people} value={b.instructorUserId || null} onChange={(personId) => cambiarBorrador({ instructorUserId: personId ?? '' })} placeholder="Quién la dicta" />
+              )}
+            </Field>
+            <p className="col-span-2 text-xs text-ink-500 sm:col-span-6">
+              Inscripción hasta {cierre(b.fecha)}. Modalidad, horas, sede y alcance son {esPrincipal ? 'los de arriba' : 'los de la jornada 1'}.
+            </p>
+          </div>
+        ) : null}
+      </Modal>
+    </section>
+  );
+}
+
 export interface OfferingFormCatalogs {
   regionals: CatalogRow[];
   jobTitles: CatalogRow[];
@@ -289,6 +902,12 @@ export function OfferingForm({
   soloLogistica = false,
   /** La version que se va a convocar: sin ella no se pueden previsualizar los proyectados. */
   activityVersionId = null,
+  /** Editando una que ya existe: no se ofrecen «más fechas» (eso es al crear). */
+  esEdicion = false,
+  /** La formacion ya tiene su convocatoria «sin sesion» (la crea la plataforma): no se ofrece otra. */
+  sinOpcionSinSesion = false,
+  /** Con ella, «A quién va» abre «Quiénes» en una ventana sin salir del formulario (#204). */
+  activityId = null,
 }: {
   value: OfferingFormValue;
   onChange: (value: OfferingFormValue) => void;
@@ -297,9 +916,15 @@ export function OfferingForm({
   suggestedAreaId?: string | null;
   soloLogistica?: boolean;
   activityVersionId?: string | null;
+  esEdicion?: boolean;
+  sinOpcionSinSesion?: boolean;
+  activityId?: string | null;
 }) {
   /** La tajada arranca plegada: en la mayoria de las jornadas no se toca. */
   const [tajadaAbierta, setTajadaAbierta] = useState(tieneFacetas(value.scope));
+  const [quienesAbierto, setQuienesAbierto] = useState(false);
+  /** Sube al cerrar «Quiénes»: vuelve a pedir los proyectados con lo que se acaba de marcar. */
+  const [recargarProyectados, setRecargarProyectados] = useState(0);
 
   /**
    * A CUANTOS OBLIGADOS ALCANZA EL CORTE, mientras se marca.
@@ -351,7 +976,7 @@ export function OfferingForm({
       cancelado = true;
       clearTimeout(timer);
     };
-  }, [value.scope, value.regionalId, activityVersionId, hasta]);
+  }, [value.scope, value.regionalId, activityVersionId, hasta, recargarProyectados]);
 
   /**
    * LOS SELECTORES, ACOTADOS A LO QUE HAY DENTRO.
@@ -380,33 +1005,23 @@ export function OfferingForm({
   };
   const set = (parcial: Partial<OfferingFormValue>) => onChange({ ...value, ...parcial });
   const conFecha = value.kind !== 'PERMANENT';
-  const permanente = value.kind !== 'EVENT';
 
   return (
     <div className="space-y-4">
-      {/*
-        EL NOMBRE, OPCIONAL Y ARRIBA (2026-12-14, Decision #187): es lo primero que se lee de la
-        jornada en las listas. Vacio, se sigue viendo por su codigo.
-      */}
-      <Field
-        htmlFor="o-name"
-        label="Nombre de la jornada"
-        hint="Opcional. Para distinguirla de otras de la misma formación: «Regional Antioquia, turno mañana»."
-      >
-        <Input id="o-name" value={value.name} maxLength={80} onChange={(event) => set({ name: event.target.value })} />
-      </Field>
       {/*
         COMO SE HACE, EN TARJETAS QUE SE EXPLICAN SOLAS (2026-12-14). Era un desplegable con tres
         rotulos que nadie distinguia; la tercera opcion se uso con una ventana de un dia creyendo que
         «abierta» era el dia de la sesion. Cada tarjeta dice cuando usarla y que pide.
       */}
       <div>
-        <p className="mb-1.5 text-[13px] font-medium text-ink-900">
+        <p className="mb-1.5 flex items-center gap-1 text-[13px] font-medium text-ink-900">
           Cómo se hace <span className="text-danger">*</span>
+          <GuiaComoSeHace />
         </p>
-        <div role="radiogroup" aria-label="Cómo se hace" className="grid gap-2 sm:grid-cols-3">
-          {(['EVENT', 'PERMANENT', 'HYBRID'] as const).map((forma) => {
-            const elegida = value.kind === forma;
+        <div role="radiogroup" aria-label="Cómo se hace" className="grid gap-2 sm:grid-cols-2">
+          {(sinOpcionSinSesion ? (['EVENT'] as const) : (['EVENT', 'PERMANENT'] as const)).map((forma) => {
+            // La jornada que cada quien elige sigue siendo una jornada con fecha: se marca con la casilla de abajo.
+            const elegida = forma === 'EVENT' ? value.kind !== 'PERMANENT' : value.kind === 'PERMANENT';
             return (
               <button
                 key={forma}
@@ -414,7 +1029,15 @@ export function OfferingForm({
                 role="radio"
                 aria-checked={elegida}
                 disabled={soloLogistica}
-                onClick={() => set({ kind: forma })}
+                onClick={() => {
+                  if (forma === 'EVENT' && value.kind === 'HYBRID') return;
+                  // Con fecha: la hora se propone, como al crear una de ese tipo. Una jornada sin hora no se puede citar.
+                  set(
+                    forma === 'EVENT'
+                      ? { kind: forma, startTime: value.startTime || '08:00', endTime: value.endTime || '12:00' }
+                      : { kind: forma },
+                  );
+                }}
                 className={cn(
                   'focus-ring rounded-xl border p-3 text-left transition-colors duration-150 disabled:opacity-60',
                   elegida
@@ -422,7 +1045,7 @@ export function OfferingForm({
                     : 'border-line-strong bg-surface hover:bg-paper',
                 )}
               >
-                <span className="block text-sm font-semibold text-ink-900">{NOMBRE_DE_LA_FORMA[forma]}</span>
+                <span className="block text-sm font-semibold text-ink-900">{AYUDA_DE_LA_FORMA[forma].titulo}</span>
                 <span className="mt-1 block text-xs text-ink-700">{AYUDA_DE_LA_FORMA[forma].cuando}</span>
                 <span className="mt-1 block text-xs text-ink-500">Pide: {AYUDA_DE_LA_FORMA[forma].pide}</span>
               </button>
@@ -431,6 +1054,10 @@ export function OfferingForm({
         </div>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
+        {/* El nombre junto a la modalidad: es corto y opcional, y arriba solo ocupaba una fila entera. */}
+        <Field htmlFor="o-name" label="Nombre de la jornada" hint="Opcional: «Turno mañana», «Regional Antioquia».">
+          <Input id="o-name" value={value.name} maxLength={80} onChange={(event) => set({ name: event.target.value })} />
+        </Field>
         <Field htmlFor="o-modality" label="Modalidad" required hint="Viene de la ficha; cada jornada puede cambiarla.">
           <Select
             id="o-modality"
@@ -564,6 +1191,7 @@ export function OfferingForm({
             </Field>
           </div>
 
+
           {value.modality !== 'VIRTUAL' ? (
             <Field
               htmlFor="o-location"
@@ -630,7 +1258,7 @@ export function OfferingForm({
           ) : (
             // La persona propia se elige como el responsable del proceso: sugiriendo su area,
             // porque un desplegable con las 116 obliga a saberse de memoria quien dicta que.
-            <Field htmlFor="o-instructor" label="Quien la dicta" hint="Personas de la empresa. Recibe el aviso al publicarla.">
+            <Field htmlFor="o-instructor" label="Quien la dicta" hint="Se propone quien dictó la última jornada de esta formación; cámbialo si esta vez es otro. Recibe el aviso al publicarla.">
               <PersonPicker
                 id="o-instructor"
                 people={people}
@@ -675,9 +1303,22 @@ export function OfferingForm({
         </>
       ) : null}
 
-      {permanente ? (
+      {/*
+        SIN SESION, LO QUE NO APLICA SE DICE (2026-12-14, pedido del cliente). Aqui no se pregunta «que
+        se exige» ni la lista: sin sesion no hay a quien tomarle asistencia, y se da por cumplida al
+        completar el contenido (lo fuerza el servidor, `cierre-de-la-jornada.ts`). Decirlo evita que
+        el administrador busque opciones que no existen para esta forma.
+      */}
+      {value.kind === 'PERMANENT' ? (
+        <p className="rounded-lg bg-paper px-3 py-2 text-xs text-ink-700">
+          <span className="font-medium text-ink-900">Se da por cumplida al completar el contenido</span> en la plataforma
+          (lecciones, videos y evaluación). Sin lista de asistencia, sin fecha, sin cupo. Lo que la vence es el plazo de cada
+          persona, que sale de «Quiénes».
+        </p>
+      ) : null}
+      {value.kind === 'PERMANENT' ? (
         <div className="grid grid-cols-2 gap-3">
-          <Field htmlFor="o-wstart" label="Disponible desde" hint="Vacio: desde ya.">
+          <Field htmlFor="o-wstart" label="Disponible desde" hint="Vacío: desde que se publica. Casi nunca se usa.">
             <Input
               id="o-wstart"
               type="date"
@@ -686,7 +1327,7 @@ export function OfferingForm({
               onChange={(event) => set({ windowStart: event.target.value })}
             />
           </Field>
-          <Field htmlFor="o-wend" label="Disponible hasta" hint="Vacio: sin cierre.">
+          <Field htmlFor="o-wend" label="Disponible hasta" hint="Vacío: abierta siempre. Solo para campañas con periodo.">
             <Input
               id="o-wend"
               type="date"
@@ -705,9 +1346,12 @@ export function OfferingForm({
         Se avisa aqui, mientras se eligen las fechas, que es cuando se puede corregir.
       */}
       {proyectados?.vencimientos && proyectados.vencimientos.antes > 0 && hasta ? (
-        <div role="status" className="rounded-lg border border-warn/30 bg-warn-soft px-3.5 py-3 text-sm text-ink-700">
+        // Tono neutro con el icono de aviso (2026-12-14): avisa sin gritar; el color fuerte se reserva.
+        <div role="status" className="flex items-start gap-2.5 rounded-lg border border-line bg-surface px-3.5 py-3 text-sm text-ink-700">
+          <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden="true" />
+          <div>
           <p>
-            <strong className="font-medium text-warn">
+            <strong className="font-medium text-ink-900">
               {proyectados.vencimientos.antes === 1
                 ? '1 persona vence'
                 : `${proyectados.vencimientos.antes} personas vencen`}{' '}
@@ -721,6 +1365,7 @@ export function OfferingForm({
           <p className="mt-1 text-xs text-ink-500">
             Adelanta la fecha, abre otra convocatoria antes para ellas, o ajusta su plazo en «Quiénes».
           </p>
+          </div>
         </div>
       ) : null}
 
@@ -779,12 +1424,55 @@ export function OfferingForm({
         Ademas resuelve la confusion de "dos regionales": arriba se elige la sede, y esa misma
         regional se propone aqui sin que haya que elegirla otra vez.
       */}
+      {/*
+        «A QUIÉN VA», EN UN SOLO SITIO Y CON DOS LINEAS (2026-12-16, Decision #204). Son dos preguntas
+        distintas y se guardan aparte, como en los LMS: QUIEN LA DEBE es la obligacion (Quiénes:
+        dura, alcanza a quien llegue y es lo que mide el auditor) y A QUIEN ATIENDE ESTA JORNADA es
+        logistica (el acotamiento). Juntarlas en un campo haria que la obligacion siguiera a la
+        logistica: partir Antioquia y Cundinamarca dejaria sin obligacion a un conductor del Valle.
+        Pero se ven y se tocan aqui juntas, sin salir del formulario.
+      */}
       <div className="rounded-lg border border-line px-4 py-3">
-        <div className="flex items-start justify-between gap-3">
+        <p className="text-sm font-medium text-ink-900">A quién va</p>
+        {activityId ? (
+          <QuienesEnVentana
+            activityId={activityId}
+            open={quienesAbierto}
+            onOpenChange={(abierto) => {
+              setQuienesAbierto(abierto);
+              if (!abierto) setRecargarProyectados((n) => n + 1);
+            }}
+          />
+        ) : null}
+        <div className="mt-2 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-sm font-medium text-ink-900">Alcance especifico</p>
-            <p className="mt-0.5 text-sm text-ink-500">{resumenDeTajada(value.scope, catalogs)}</p>
-            {proyectados !== null ? (
+            <p className="text-xs font-medium uppercase tracking-[0.08em] text-ink-500">La deben</p>
+            <p className="mt-0.5 text-sm text-ink-700">
+              {proyectados === null
+                ? '...'
+                : proyectados.source === 'NONE'
+                  ? 'Nadie todavía.'
+                  : `${proyectados.total} ${proyectados.total === 1 ? 'persona' : 'personas'}, según «Quiénes»${proyectados.source === 'RULES' ? ' (sus obligaciones nacen al publicar o al aprobar el plan)' : ''}.`}
+            </p>
+          </div>
+          {activityId && !soloLogistica ? (
+            <button
+              type="button"
+              onClick={() => setQuienesAbierto(true)}
+              className={cn(
+                'focus-ring shrink-0 rounded text-sm font-medium hover:underline',
+                proyectados?.source === 'NONE' ? 'text-[var(--brand-primary)]' : 'text-info',
+              )}
+            >
+              {proyectados?.source === 'NONE' ? 'Decir a quién va' : 'Ver o cambiar'}
+            </button>
+          ) : null}
+        </div>
+        <div className="mt-3 flex items-start justify-between gap-3 border-t border-line pt-3">
+          <div className="min-w-0">
+            <p className="text-xs font-medium uppercase tracking-[0.08em] text-ink-500">Esta jornada atiende a</p>
+            <p className="mt-0.5 text-sm text-ink-700">{resumenDeTajada(value.scope, catalogs)}</p>
+            {proyectados !== null && proyectados.source !== 'NONE' ? (
               <p className="mt-0.5 text-xs text-ink-500">{loQueProyecta(proyectados)}</p>
             ) : null}
           </div>
@@ -849,6 +1537,10 @@ export function OfferingForm({
           </fieldset>
         ) : null}
       </div>
+
+      {value.kind !== 'PERMANENT' ? (
+        <MasJornadas value={value} set={set} people={people} disabled={soloLogistica} esEdicion={esEdicion} />
+      ) : null}
 
       <Field htmlFor="o-observations" label="Observaciones">
         <Textarea

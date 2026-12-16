@@ -230,6 +230,13 @@ export const setActivityRequirementSchema = z
      */
     soloNuevos: z.boolean().default(false),
     /**
+     * A QUIEN ALCANZA, dicho a proposito (2026-12-14). Sin el, al cambiar una regla que ya existe
+     * se conserva su alcance (y el cambio de disparador a «desde ahora» lo abre a todos, como antes).
+     * Con el, se pone tal cual y en los dos sentidos: NUEVOS restaura el corte (el de su creacion) y
+     * retira lo pendiente de los antiguos; TODOS lo quita y se la exige tambien a quien ya estaba.
+     */
+    alcance: z.enum(['NUEVOS', 'TODOS']).optional(),
+    /**
      * La NOVEDAD: por que se cambia a quien se le exige.
      *
      * La pide la induccion especifica, donde el alcance lo dicta la matriz de cargos y apartarse
@@ -240,6 +247,26 @@ export const setActivityRequirementSchema = z
   })
   .superRefine(plazoDeIngreso);
 export type SetActivityRequirementInput = z.infer<typeof setActivityRequirementSchema>;
+
+/**
+ * COMO SE EXIGIRA AL PUBLICAR, ajustado para UNA formacion (2026-12-16, Decision #199).
+ *
+ * En los tipos que se exigen solos (inducciones, reinduccion) la regla la crea el servidor al
+ * publicar el contenido, con lo que diga el tipo. Si una formacion necesita otra cosa —a todos y
+ * no solo a los nuevos, otro plazo, otra repeticion— se dice ANTES de publicar y se guarda aqui;
+ * al publicar se aplica esto en vez de lo del tipo. No se crea la regla antes porque obligaria a
+ * la gente a algo sin contenido (Decision #69). El alcance sigue siendo toda la empresa.
+ */
+export const exigenciaAlPublicarSchema = z.object({
+  trigger: z.enum(['ON_HIRE', 'ON_JOIN']),
+  dueDaysAfterTrigger: z.number().int().min(-365).max(3650),
+  everyMonths: z.number().int().min(1).max(120).nullable().default(null),
+  fixedDate: fixedDateSchema.nullable().default(null),
+  recurrenceAnchor: z.enum(['COMPLETED', 'HIRE', 'INDUCTION']).optional(),
+  alcance: z.enum(['NUEVOS', 'TODOS']),
+}).superRefine(plazoDeIngreso);
+export type ExigenciaAlPublicar = z.infer<typeof exigenciaAlPublicarSchema>;
+export const guardarExigenciaAlPublicarSchema = z.object({ exigencia: exigenciaAlPublicarSchema.nullable() });
 
 /**
  * EXIGIR UN PROGRAMA COMPLETO, en un solo boton (2026-09-14, PENDIENTES 11.3).

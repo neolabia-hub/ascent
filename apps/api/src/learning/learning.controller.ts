@@ -6,6 +6,7 @@ import { EngagementService } from '../engagement/engagement.service.js';
 import { ProgramsService } from '../programs/programs.service.js';
 import { AttemptsService } from './attempts.service.js';
 import { LearnerService } from './learner.service.js';
+import { AvisoSinJornadaService } from './aviso-sin-jornada.service.js';
 import { PlayerService } from './player.service.js';
 
 /**
@@ -21,6 +22,7 @@ export class LearningController {
     private readonly attempts: AttemptsService,
     private readonly engagement: EngagementService,
     private readonly programs: ProgramsService,
+    private readonly avisoSinJornada: AvisoSinJornadaService,
   ) {}
 
   // ─────────────────────────── Mis pendientes e historial ───────────────────────────
@@ -55,6 +57,13 @@ export class LearningController {
   }
 
   /** Empezar por cuenta propia una formacion de autoservicio. */
+  /** «Avisar que no tengo jornada»: al responsable de la formacion (Decision #203). */
+  @Post('pendientes/:activityId/avisar-sin-jornada')
+  @RequirePermissions('enrollments:read_own')
+  avisarSinJornada(@CurrentUser() actor: AuthUser, @Param('activityId', ParseUUIDPipe) activityId: string) {
+    return this.avisoSinJornada.avisar(actor, activityId);
+  }
+
   @Post('enroll')
   @RequirePermissions('enrollments:read_own')
   selfEnroll(@CurrentUser() actor: AuthUser, @Body() body: unknown) {

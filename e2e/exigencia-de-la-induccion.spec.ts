@@ -49,7 +49,7 @@ test.describe('Exigencia de la inducción', () => {
     await expect(tarjeta).toContainText('La decide quien la crea');
 
     await tarjeta.getByRole('button', { name: 'Configurar' }).click();
-    const quien = page.getByLabel('Quién decide');
+    const quien = page.getByLabel('Cómo se decide');
     await expect(quien).toHaveValue('MANUAL');
     // Sin «sola al publicar» no hay nada que preguntar sobre a quien alcanza.
     await expect(page.getByLabel('Al publicar, a quién alcanza')).toHaveCount(0);
@@ -419,7 +419,8 @@ test.describe('Exigencia de la inducción', () => {
         modality: 'VIRTUAL',
       });
       await page.goto(`/contenido-formativo/${ficha.id}?tab=quienes`);
-      await expect(page.getByText(/quien ya cumplió los meses/).first()).toBeVisible({ timeout: 20_000 });
+      // Antes de publicar, «Quiénes» lo dice en UNA linea (2026-12-16); el porque va detras del icono.
+      await expect(page.getByText(/A toda la plantilla · vuelve cada/).first()).toBeVisible({ timeout: 20_000 });
       await expect(page.getByText(/personas? activas? sin fecha de ingreso/)).toBeVisible({ timeout: 20_000 });
       await page.getByRole('link', { name: 'Ver en Usuarios' }).click();
       await page.waitForURL('**/usuarios?sinIngreso=1', { timeout: 20_000 });

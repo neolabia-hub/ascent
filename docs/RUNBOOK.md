@@ -4454,3 +4454,50 @@ Antes de buscar el fallo en el codigo, mirar el contador:
 ```
 pnpm --filter @neo-pulse/api dev:limpiar-reglas        # dice cuantas hay
 ```
+
+## Lo aprendido entre el 2026-12-14 y el 2026-12-16
+
+**Leer la configuración de producción sin tocar nada.** Una consulta de solo lectura:
+
+```
+ssh -i C:/Users/Prueba/.ssh/ascent linuxuser@45.63.107.34 "docker exec neo-pulse-postgres-1 psql -U neopulse -d neopulse -tAc \"select code, config from activity_types order by display_order\""
+```
+
+Dev y producción NO tienen la misma configuración de tipos (la inducción general es `ON_HIRE` en
+dev y `MANUAL` en producción). Antes de explicarle al cliente cómo se comporta un tipo, mirar la
+de producción: es la suya.
+
+**`prisma generate` da `EPERM` con el stack levantado.** El motor de consultas está en uso y no se
+puede reemplazar; los TIPOS sí se generan, así que `typecheck` pasa. `scripts/mirar.ps1` para el
+stack y lo regenera bien.
+
+**Los recorridos ven los errores de validación como 422, no 400.** Un `comprobar(estado === 400)`
+falla aunque el servidor rechace bien.
+
+**Lo que una pantalla anuncia tiene que calcularse igual que lo que hace el servidor.** El resumen
+de «Quiénes» y el cajón de publicar usaban una regla distinta de `aplicarExigenciaAutomatica` y
+el cajón llegó a decir «vencerá el día antes del ingreso» cuando eran 8 días después. Ahora las dos
+pantallas leen `apps/web/src/lib/exigencia.ts`, escrito a la par del servidor.
+
+**Los tipos de prueba se acumulan en dev** (327 el 2026-12-16) y hacen crecer los recorridos que
+recorren todos los tipos. Ver `scripts/recorridos/LEEME.md`. Limpiarlos es un borrado: se pregunta.
+
+**Nunca `rm` con una variable en la ruta.** `rm -f "$S"/*.log` dispara el aviso de seguridad (con
+`S` vacía sería `rm -f /*.log`). Para no mezclar corridas, una carpeta nueva con la hora en el
+nombre; no se borra nada.
+
+**La suite de pantalla entera en rojo suele ser UNA causa, no 36** (2026-12-16, dos veces el mismo dia):
+
+1. *Un listado lento.* Calcular «tipos con historia» trayendo a memoria las 2 millones de obligaciones
+   de dev dejo el listado de tipos en 5 s: los selectores de dev vacios y la suite agotando tiempos.
+   Con el aislamiento por empresa (RLS), un `EXISTS` por fila tampoco usa el indice (11 s): hay que
+   medir con el rol de la app (`SET LOCAL ROLE neopulse_app` + `set_config('app.tenant_id', ...)`), no
+   con el superusuario, que se salta RLS y miente sobre la velocidad.
+2. *El usuario de pruebas bloqueado.* `capacitacion-del-plan.mjs` le restablecia la contrasena a la
+   primera persona obligada que encontrara; un dia fue 888888888 y la suite dejo de poder entrar. Si
+   todo falla en `waitForURL('**/inicio')`, probar su ingreso a mano:
+   `curl -X POST localhost:3012/v1/auth/login -d '{"tenantSlug":"transprensa","identifier":"888888888","password":"PruebaE2E2026*"}'`.
+   Se repara dejandolo como la semilla (`seedE2EUser`): su clave, sin «debe cambiarla», desbloqueado.
+   Regla para los recorridos: **solo se restablece la clave de una persona creada por el propio recorrido.**
+3. *Dos suites a la vez.* Lanzar una verificacion sin detener la anterior las pone a competir por
+   la misma base y el mismo usuario: los resultados de las dos dejan de valer.

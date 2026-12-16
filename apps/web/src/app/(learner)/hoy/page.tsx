@@ -18,6 +18,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ApiError } from '@/lib/api';
 import { getPending, getTodayReview, selfEnroll, type PendingItem, type TodayReview } from '@/lib/learner-api';
+import { ElegirJornada } from '@/components/modules/learner/elegir-jornada';
 import { getMyPrograms, type MyProgram } from '@/lib/programs-api';
 import { ActivityCover } from '@/components/modules/activity-cover';
 import { ProgressRing } from '@/components/ui/progress-ring';
@@ -203,11 +204,19 @@ export default function TodayPage() {
     Solo ACCIONABLES: un heroe a pantalla completa con un boton que no se puede pulsar es la peor
     pieza posible, y ese era justo el caso de "vencio hace 3 dias / deben convocarte".
   */
+  /*
+    ELEGIR JORNADA TAMBIEN APREMIA (2026-12-14): los cupos se acaban y la inscripcion se cierra el
+    dia de la jornada. Va despues de lo empezado y antes de lo que vence: si no elige, se queda sin fecha.
+  */
+  const porElegir = pending.filter(
+    (item) => item.state === 'ABIERTA' && !item.enrollmentId && (item.jornadasParaElegir ?? []).length > 0,
+  );
   const apremiantes = [
     ...pending.filter((item) => item.state === 'EN_CURSO'),
+    ...porElegir,
     ...pending.filter((item) => item.state === 'ATRASADA' || item.state === 'PRONTO'),
   ];
-  const unaAbierta = pending.find((item) => item.state === 'ABIERTA');
+  const unaAbierta = pending.find((item) => item.state === 'ABIERTA' && !porElegir.includes(item));
   const protagonistas = [...apremiantes, ...(unaAbierta ? [unaAbierta] : [])].slice(0, 5);
 
   const hayRepaso = review !== null && review.total > 0;
@@ -438,7 +447,7 @@ function Protagonista({ items }: { items: PendingItem[] }) {
 }
 
 function Heroe({ item }: { item: PendingItem }) {
-  const { abrir, cargando } = useAbrir(item);
+  const { abrir, cargando, elegirJornada } = useAbrir(item);
   const visual = estadoVisual(item);
 
   return (
@@ -550,8 +559,9 @@ function Heroe({ item }: { item: PendingItem }) {
             className="btn-glow focus-ring inline-flex h-12 items-center gap-2 rounded-xl bg-surface px-6 text-base font-semibold text-ink-900 transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60"
           >
             <Play className="h-4 w-4 fill-current" strokeWidth={0} aria-hidden="true" />
-            {item.state === 'EN_CURSO' ? 'Continuar' : 'Empezar ahora'}
+            {item.state === 'EN_CURSO' ? 'Continuar' : elegirJornada ? 'Elegir jornada' : 'Empezar ahora'}
           </button>
+          {elegirJornada}
           <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-white/80">
             <Sparkles className="h-4 w-4" strokeWidth={2} aria-hidden="true" />+{item.pointsOnComplete} pts
           </span>
@@ -729,7 +739,7 @@ function TarjetaPrograma({ item, indice }: { item: MyProgram; indice: number }) 
  * formacion de otra— sino por lo que dice al lado.
  */
 function Tarjeta({ item, indice }: { item: PendingItem; indice: number }) {
-  const { abrir, cargando } = useAbrir(item);
+  const { abrir, cargando, elegirJornada } = useAbrir(item);
   const visual = estadoVisual(item);
 
   return (
@@ -839,7 +849,7 @@ function Tarjeta({ item, indice }: { item: PendingItem; indice: number }) {
               */
               className="focus-ring inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-line-strong bg-surface text-sm font-semibold text-ink-900 transition-colors duration-200 disabled:opacity-60 group-hover/t:border-transparent group-hover/t:bg-[var(--brand-primary)] group-hover/t:text-white"
             >
-              {item.state === 'EN_CURSO' ? 'Continuar' : 'Empezar'}
+              {item.state === 'EN_CURSO' ? 'Continuar' : elegirJornada ? 'Elegir jornada' : 'Empezar'}
               <ArrowRight className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
             </button>
           ) : (
@@ -849,6 +859,7 @@ function Tarjeta({ item, indice }: { item: PendingItem; indice: number }) {
               {item.aviso ?? 'Te avisamos cuando la abran'}
             </p>
           )}
+          {elegirJornada}
         </div>
       </div>
     </article>
@@ -865,10 +876,27 @@ function useAbrir(item: PendingItem) {
   const router = useRouter();
   const { showToast } = useToast();
   const [cargando, setCargando] = useState(false);
+  const [eligiendo, setEligiendo] = useState(false);
+  const jornadas = item.enrollmentId ? [] : (item.jornadasParaElegir ?? []);
+  // Con jornadas para elegir y sin permanente, se elige la fecha en vez de empezar.
+  const elegirJornada =
+    !item.enrollmentId && !item.selfServiceOfferingId && jornadas.length > 0 ? (
+      <ElegirJornada
+        open={eligiendo}
+        onOpenChange={setEligiendo}
+        titulo={item.title}
+        jornadas={jornadas}
+        onElegida={(enrollmentId) => router.push(`/aprender/${enrollmentId}`)}
+      />
+    ) : null;
 
   async function abrir() {
     if (item.enrollmentId) {
       router.push(`/aprender/${item.enrollmentId}`);
+      return;
+    }
+    if (elegirJornada) {
+      setEligiendo(true);
       return;
     }
     if (!item.selfServiceOfferingId) {
@@ -895,7 +923,7 @@ function useAbrir(item: PendingItem) {
     }
   }
 
-  return { abrir, cargando };
+  return { abrir, cargando, elegirJornada };
 }
 
 /**

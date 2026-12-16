@@ -44,6 +44,8 @@ const KIND_BY_EVENT: Record<string, NotificationKind> = {
   ATTEMPTS_EXHAUSTED: 'gestion',
   // El instructor no se esta formando: le encargan dictar.
   OFFERING_PUBLISHED: 'gestion',
+  // Alguien la debe y no tiene jornada (Decision #203): te toca convocarlo o programar otra.
+  SIN_JORNADA: 'gestion',
 };
 
 export function notificationKind(eventType: string): NotificationKind | null {
@@ -113,6 +115,10 @@ export function notificationHref(item: {
     eventType === 'PERFORMANCE_NOMINATION_PENDING'
   )
     return '/mi-desempeno';
+  // Directo a las convocatorias de esa formacion: es donde se convoca o se programa otra.
+  if (eventType === 'SIN_JORNADA' && referenceType === 'activities' && referenceId) {
+    return `/contenido-formativo/${referenceId}?tab=programacion`;
+  }
   if (eventType === 'OFFERING_PUBLISHED' && referenceType === 'offerings' && referenceId) {
     return `/convocatorias/${referenceId}`;
   }

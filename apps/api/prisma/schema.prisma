@@ -861,6 +861,10 @@ model Activity {
   /// bloquear la publicacion de una capacitacion obligatoria por una foto seria absurdo.
   coverKey String? @map("cover_key")
 
+  /// COMO SE EXIGIRA AL PUBLICAR, ajustado para esta formacion (Decision #199). Solo en los tipos
+  /// que se exigen solos: NULL = lo que diga el tipo. Se vacia al aplicarse en la publicacion.
+  exigenciaAlPublicar Json? @map("exigencia_al_publicar")
+
   /// ¿ESTA FORMACION ENTREGA CONSTANCIA? (Decision #110). Editable aqui y CONGELADO al publicar en
   /// `ActivityVersion.issuesCertificate`: desmarcarlo manana no puede dejar sin explicacion las
   /// constancias ya emitidas.
@@ -1175,6 +1179,9 @@ model Offering {
   /// y acta. Tambien admite lo contrario —acredita la lista y no se toma con estos mecanismos— pero
   /// eso no tiene uso hoy y la pantalla no lo ofrece.
   takesAttendance         Boolean?   @map("takes_attendance")
+  /// CONVOCAR TAMBIEN A QUIEN LLEGUE A DEBERLA DESPUES (Decision #202). Solo en citacion: cada hora
+  /// se convoca a quien aparezca en «Faltan por convocar», si la jornada no ha pasado y hay cupo.
+  convocaANuevos          Boolean    @default(false) @map("convoca_a_nuevos")
   /// EL ACTA ESCANEADA de la jornada: UN documento para todos los que asistieron, no uno por
   /// persona. Es como se hace de verdad —una hoja que circula y se firma— y pedirla por cabeza
   /// obligaria a subir veinte veces el mismo escaneo.

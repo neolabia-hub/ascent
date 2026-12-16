@@ -5,11 +5,16 @@ import { ApiError } from '@/lib/api';
 import { readTypeConfig, type ActivityTypeConfig } from '@/lib/activity-type';
 import { listCatalog, listPickableUsers, type PickableUser } from '@/lib/admin-api';
 import { listActivities, type ActivityListItem, type Modality } from '@/lib/catalog-api';
-import { addPlanItem, createOffering, listPlans, type OfferingDetail } from '@/lib/delivery-api';
+import { addPlanItem, createOffering, enrollOffering, listPlans, publishOffering, type OfferingDetail } from '@/lib/delivery-api';
+import { useToast } from '@/components/ui/toast';
 import { MONTHS } from '@/lib/format';
 import {
   cuerpoDeConvocatoria,
   loQueFaltaEnLaConvocatoria,
+  convocatoriasDeLasOtrasFechas,
+  AsistenteDeConvocatoria,
+  bloqueosDeLaConvocatoria,
+  hoyEnBogota,
   nuevaConvocatoria,
   OfferingForm,
   type OfferingFormCatalogs,
@@ -43,6 +48,7 @@ import { Textarea } from '@/components/ui/textarea';
 
 interface PublishedVersionOption {
   versionId: string;
+  activityId: string;
   label: string;
   /** El tipo manda: decide si esta convocatoria pregunta por fecha, instructor y lugar. */
   config: ActivityTypeConfig;
@@ -77,6 +83,7 @@ function publishedVersions(activities: ActivityListItem[]): PublishedVersionOpti
       ? [
           {
             versionId: usable.id,
+            activityId: activity.id,
             label: published
               ? `${activity.name} (v${usable.versionNumber})`
               : `${activity.name} (v${usable.versionNumber} — contenido en borrador)`,
@@ -135,6 +142,8 @@ export interface NewOfferingDrawerProps {
   autoPlan?: boolean;
   /** Se llama con la convocatoria ya creada. El mes viene null si no se pidio. */
   onCreated: (offering: OfferingDetail, plannedMonth: number | null, justification?: string) => Promise<void> | void;
+  /** Las otras fechas para elegir creadas con la principal. Sin esto, solo se avisa de la principal. */
+  onOtraCreada?: (offering: OfferingDetail, plannedMonth: number | null, justification?: string) => Promise<void> | void;
 }
 
 export function NewOfferingDrawer({
@@ -146,6 +155,7 @@ export function NewOfferingDrawer({
   askJustification = false,
   autoPlan = false,
   onCreated,
+  onOtraCreada,
 }: NewOfferingDrawerProps) {
   const [justification, setJustification] = useState('');
   /** Los planes abiertos. Solo se buscan cuando `autoPlan`; el de la jornada sale de SU fecha. */
@@ -297,11 +307,24 @@ export function NewOfferingDrawer({
     // El servidor exige 10 caracteres; el boton se apaga aqui para no enterarse al enviar.
     (!pideMotivo || justification.trim().length >= 10);
 
-  const submit = async () => {
+  const { showToast } = useToast();
+  /*
+    CREAR, PUBLICAR Y CONVOCAR EN UN PASO (2026-12-14, pedido del cliente: «muchos pasos»). Antes:
+    crear en borrador, entrar, publicar y confirmar, y convocar y confirmar. «Guardar borrador» se
+    queda para quien la deja lista sin publicar (planear el año, contenido aun en borrador).
+  */
+  const [publicando, setPublicando] = useState(false);
+  const submit = async (publicar = false) => {
     setCreating(true);
+    setPublicando(publicar);
     setFormError(null);
     try {
       const offering = await createOffering(cuerpoDeConvocatoria(form, activityVersionId));
+      // Las otras fechas para elegir: mismo todo, salvo lo de cada turno.
+      const otras: Array<{ oferta: OfferingDetail; mes: number }> = [];
+      for (const valor of convocatoriasDeLasOtrasFechas(form)) {
+        otras.push({ oferta: await createOffering(cuerpoDeConvocatoria(valor, activityVersionId)), mes: Number(valor.scheduledDate.slice(5, 7)) });
+      }
       /*
         EL RENGLON, cuando esta pantalla lo gestiona y el plan ya esta aprobado. Va ANTES de avisar
         al padre para que "creada y agregada al plan" sea cierto cuando se diga.
@@ -312,6 +335,40 @@ export function NewOfferingDrawer({
           plannedMonth: Number(plannedMonth),
           justification: justification.trim(),
         });
+        for (const { oferta, mes } of otras) {
+          await addPlanItem(planAprobado.id, { offeringId: oferta.id, plannedMonth: mes, justification: justification.trim() });
+        }
+      }
+      if (publicar) {
+        for (const oferta of [offering, ...otras.map((otra) => otra.oferta)]) {
+          try {
+            const pub = await publishOffering(oferta.id, {});
+            if (!pub.executed) {
+              showToast({ kind: 'info', title: 'Creada y enviada a aprobación', description: 'Un administrador debe autorizar la publicación.' });
+            } else if (oferta.kind === 'EVENT' && !esDelPlan) {
+              // Del plan: las obligaciones las crea el plan al aprobarse; se convoca despues.
+              const r = await enrollOffering(oferta.id, { allAssigned: true });
+              showToast({
+                kind: r.sinCupo > 0 ? 'warning' : 'success',
+                title: `Publicada: ${r.enrolled} ${r.enrolled === 1 ? 'persona convocada' : 'personas convocadas'}`,
+                description: r.sinCupo > 0 ? `Faltan ${r.sinCupo} por cupo: programa otra jornada.` : undefined,
+              });
+            }
+          } catch (error) {
+            // Creada si quedo: lo que fallo es publicar (p. ej. el contenido sigue en borrador).
+            showToast({ kind: 'warning', title: 'Creada en borrador, sin publicar', description: error instanceof ApiError ? error.message : undefined });
+          }
+        }
+        if (offering.kind === 'HYBRID') {
+          showToast({
+            kind: 'success',
+            title: otras.length > 0 ? `${otras.length + 1} fechas publicadas` : 'Publicada',
+            description: 'Quienes la deben ya pueden elegir su fecha.',
+          });
+        }
+      }
+      for (const { oferta, mes } of otras) {
+        await onOtraCreada?.(oferta, askPlanMonth ? mes : null, pideMotivo ? justification.trim() : undefined);
       }
       await onCreated(offering, askPlanMonth ? Number(plannedMonth) : null, pideMotivo ? justification.trim() : undefined);
       onOpenChange(false);
@@ -330,16 +387,32 @@ export function NewOfferingDrawer({
       description={
         askPlanMonth
           ? 'Se crea en borrador y entra al plan como renglon. Al publicarla se congelan los proyectados.'
-          : 'Queda en borrador. Al publicarla se congelan los proyectados y se puede convocar gente.'
+          : 'Guárdala en borrador, o créala, publícala y convoca en un solo paso.'
       }
       footer={
+        <div className="space-y-2">
+          <p className="text-right text-xs text-ink-500">
+            {form.kind === 'EVENT' && !esDelPlan
+              ? 'Publicar también cita a quienes la deben y no están en otra jornada, hasta llenar el cupo.'
+              : form.kind === 'HYBRID'
+                ? 'Al publicar, quienes la deben pueden elegirla en sus pendientes.'
+                : 'Al publicar se congelan los proyectados.'}
+          </p>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancelar
           </Button>
-          <Button onClick={() => void submit()} loading={creating} disabled={!valid}>
-            {askPlanMonth ? 'Crear y agregar al plan' : 'Crear convocatoria'}
+          <Button variant="outline" onClick={() => void submit(false)} loading={creating && !publicando} disabled={!valid || creating}>
+            Crear y guardar
           </Button>
+          <Button
+            onClick={() => void submit(true)}
+            loading={creating && publicando}
+            disabled={!valid || creating || bloqueosDeLaConvocatoria(form, hoyEnBogota()).impidePublicar}
+          >
+            Crear y publicar
+          </Button>
+        </div>
         </div>
       }
     >
@@ -456,17 +529,10 @@ export function NewOfferingDrawer({
           catalogs={catalogs}
           people={people}
           activityVersionId={activityVersionId || null}
+          activityId={versions.find((version) => version.versionId === activityVersionId)?.activityId ?? null}
         />
 
-        {falta.length > 0 ? (
-          <ul className="space-y-1 rounded-md bg-warn-soft px-3 py-2">
-            {falta.map((linea) => (
-              <li key={linea} className="text-sm text-warn">
-                {linea}
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        <AsistenteDeConvocatoria value={form} />
 
         {formError ? <p className="text-sm text-danger">{formError}</p> : null}
       </div>

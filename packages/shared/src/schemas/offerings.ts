@@ -57,6 +57,8 @@ const offeringBaseSchema = z.object({
    * persona estuvo. Esa evidencia va al expediente y no cierra nada.
    */
   takesAttendance: z.boolean().nullable().optional(),
+  /** Convocar tambien a quien llegue a deberla despues (solo citacion, Decision #202). */
+  convocaANuevos: z.boolean().optional(),
 
   scheduledDate: dateOnly.nullable().optional(),
   startTime: timeOfDay.nullable().optional(),

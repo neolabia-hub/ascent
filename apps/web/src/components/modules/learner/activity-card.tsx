@@ -1,14 +1,16 @@
 'use client';
 
-import { Clock, Lock } from 'lucide-react';
+import { BellRing, Clock, Lock } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { ApiError } from '@/lib/api';
 import { describeDueDate } from '@/lib/format';
-import { selfEnroll, type PendingItem } from '@/lib/learner-api';
+import { avisarSinJornada, selfEnroll, type PendingItem } from '@/lib/learner-api';
+import { motivoDelError } from '@/lib/api';
 import { cn } from '@/components/ui/cn';
 import { useToast } from '@/components/ui/toast';
 import { ActivityCover } from '../activity-cover';
+import { ElegirJornada } from './elegir-jornada';
 
 /**
  * Tarjeta de formacion del catalogo: portada, titulo, cuanto cuesta y cuando vence.
@@ -23,15 +25,46 @@ export function ActivityCard({ item, index = 0 }: { item: PendingItem; index?: n
   const router = useRouter();
   const { showToast } = useToast();
   const [starting, setStarting] = useState(false);
+  const [eligiendo, setEligiendo] = useState(false);
+  /** Lo que dice el boton de avisar despues de pulsarlo: no se vuelve a ofrecer. */
+  const [avisado, setAvisado] = useState<string | null>(null);
+  const [avisando, setAvisando] = useState(false);
+  /*
+    «AVISAR QUE NO TENGO JORNADA» (2026-12-16, Decision #203). Quien la debe y no tiene por donde
+    entrar solo podia esperar. Ahora avisa: le llega al responsable de la formacion y lo lleva a
+    sus convocatorias. El servidor comprueba que de verdad no tiene jornada y no deja avisar mas de
+    una vez cada tres dias.
+  */
+  const avisar = async () => {
+    setAvisando(true);
+    try {
+      const r = await avisarSinJornada(item.activityId);
+      setAvisado(
+        r.yaAvisadoEl
+          ? `Ya avisaste el ${new Date(r.yaAvisadoEl).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })}.`
+          : 'Listo: le avisamos al responsable.',
+      );
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo avisar', description: motivoDelError(error) });
+    } finally {
+      setAvisando(false);
+    }
+  };
 
   const canEnter = item.enrollmentId !== null;
   const canSelfStart = !canEnter && item.selfServiceOfferingId !== null;
-  const blocked = !canEnter && !canSelfStart;
+  const jornadas = canEnter ? [] : (item.jornadasParaElegir ?? []);
+  const canChoose = !canEnter && !canSelfStart && jornadas.length > 0;
+  const blocked = !canEnter && !canSelfStart && !canChoose;
 
   const open = async () => {
     if (blocked || starting) return;
     if (canEnter) {
       router.push(`/aprender/${item.enrollmentId}`);
+      return;
+    }
+    if (canChoose) {
+      setEligiendo(true);
       return;
     }
     if (!item.selfServiceOfferingId) return;
@@ -97,11 +130,37 @@ export function ActivityCard({ item, index = 0 }: { item: PendingItem; index?: n
             </p>
           ) : (
             <p className="mt-3 text-sm font-medium" style={{ color: 'var(--brand-primary)' }}>
-              {starting ? 'Abriendo...' : item.started ? 'Continuar' : 'Empezar'}
+              {starting ? 'Abriendo...' : item.started ? 'Continuar' : canChoose ? 'Elegir jornada' : 'Empezar'}
             </p>
           )}
         </div>
       </button>
+      {blocked ? (
+        <div className="mt-1.5 px-1">
+          {avisado ? (
+            <p className="text-xs text-ink-500">{avisado}</p>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void avisar()}
+              disabled={avisando}
+              className="focus-ring inline-flex items-center gap-1.5 rounded text-xs font-medium text-ink-700 hover:text-ink-900 hover:underline disabled:opacity-60"
+            >
+              <BellRing className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              {avisando ? 'Avisando...' : 'Avisar que no tengo jornada'}
+            </button>
+          )}
+        </div>
+      ) : null}
+      {canChoose ? (
+        <ElegirJornada
+          open={eligiendo}
+          onOpenChange={setEligiendo}
+          titulo={item.title}
+          jornadas={jornadas}
+          onElegida={(enrollmentId) => router.push(`/aprender/${enrollmentId}`)}
+        />
+      ) : null}
     </article>
   );
 }

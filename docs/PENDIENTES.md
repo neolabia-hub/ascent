@@ -310,6 +310,30 @@ Programas le da 403 **al administrador incluido** sin ningún error que lo delat
 - **Nada más de 13.1**: la ficha de la formación ya trae los botones —«Enviar a revisión» a quien
   escribe, «Devolver» (con motivo) y «Aprobar» a quien publica— y el distintivo del estado.
 
+## 14. Convocatorias, «Quiénes» y tipos — trabajado del 2026-12-14 al 2026-12-16, **SIN DESPLEGAR**
+
+Decisiones #191 a #204. Lo hecho está en `docs/HANDOFF.md` (2026-12-16). Lo que queda:
+
+- **Desplegar.** Más de 55 archivos desde `b6d18f2` y dos migraciones (`20261216120000_exigencia_al_publicar`, `20261216150000_convoca_a_nuevos`,
+  solo agregan columnas, la segunda apagada). No reescribe ningún dato al desplegar. Con copia de respaldo antes.
+- **Configuración de producción, revisada el 2026-12-16 (solo lectura), a decidir con el cliente:**
+  - **Inducción general está en «La elige quien crea la formación» (`MANUAL`) con plazo de 2 días:**
+    hoy NO se exige sola a quien ingresa. En dev está en «Sola al publicar». ¿Es a propósito?
+  - **Capacitación extraordinaria tiene plazo por defecto de 1 día.** Lo normal son 30. ¿A propósito?
+  - **Píldora puede formar parte de un programa** (sin marcar = sí). Normalmente una píldora va suelta.
+- **Renombrar «Normalmente la acredita un tercero»** a algo que diga lo que hace (propuesta:
+  «Pide el certificado del tercero que la dicta»), en el tipo y en la ficha. Esperando el sí.
+- **Revisar el acotamiento de la convocatoria** con las jornadas varias (pedido el 2026-12-16).
+- **Limpiar los tipos de prueba de dev** (320 de 327). Es un borrado: se decide antes con el usuario.
+- **Quitarle al administrador de dev el permiso `catalog:force_delete`** que dejó puesto `eliminar-prueba.mjs` al
+  detener la verificación a mitad de ese recorrido (2026-12-16). Es una excepción de prueba; se pregunta antes.
+- **Volver a revisar la queja «Quiénes y luego convocar es doble trabajo»** (pedido el 2026-12-16).
+  Lo atendido: #192 (publicar y convocar en un solo botón, con «Convocar ya a quienes la deben»),
+  #195 (crear y publicar desde el formulario) y, en los tipos sin sesión, que la convocatoria se
+  cree sola (#199). El 2026-12-16 se agregó: «Quiénes» en una ventana desde la convocatoria (#204), la
+  casilla de convocar a quien llegue después (#202) y el aviso del aprendiz sin jornada (#203). Falta
+  comprobar con los administradores si queda algún paso repetido.
+
 ## Lo que NO está pendiente, para no volver a abrirlo
 
 Cosas que se decidieron y conviene no reabrir sin motivo nuevo:

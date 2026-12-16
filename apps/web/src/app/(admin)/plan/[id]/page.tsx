@@ -1036,6 +1036,9 @@ export default function PlanDetallePage() {
         askPlanMonth
         defaultMonth={defaultMonth}
         askJustification={needsReason}
+        onOtraCreada={async (offering, plannedMonth, justification) => {
+          await addPlanItem(id, { offeringId: offering.id, plannedMonth: plannedMonth ?? new Date().getMonth() + 1, justification });
+        }}
         onCreated={async (offering, plannedMonth, justification) => {
           await addPlanItem(id, {
             offeringId: offering.id,

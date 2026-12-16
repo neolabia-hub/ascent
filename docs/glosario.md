@@ -100,7 +100,7 @@ ingresar, si se repite cada año, si emite certificado, si cuenta para el plan a
 **Como se llama:** "Tipo de actividad" (en Configuracion); en la base `activity_types`. Es un
 catalogo **por empresa**: otro cliente puede inventar los suyos sin que se toque codigo.
 
-Los seis tipos de Transprensa:
+Los siete tipos de Transprensa:
 
 | Tipo | Que significa | Como se asigna | Cuenta para el plan? |
 |---|---|---|---|
@@ -109,7 +109,8 @@ Los seis tipos de Transprensa:
 | **Reinduccion** | Repaso periodico de lo anterior | Automatica cada N meses (Transprensa: 12) | No |
 | **Capacitacion del plan** | Lo que se planeo para el año | Desde el plan anual | **Si** |
 | **Capacitacion extraordinaria** | Lo que surge durante el año y no estaba planeado | Manual: a una persona, cargo, area o regional | **No** |
-| **Pildora** (microlearning) | Pieza corta de 3 a 7 minutos para reforzar | Manual o por regla; alimenta el repaso espaciado | No |
+| **Pildora** (microlearning) | Pieza corta de 3 a 7 minutos para reforzar | Manual o por regla; se le recuerda en su horario a quien la deja pendiente | No |
+| **Recertificacion** | La habilitacion del puesto que caduca (montacargas, alturas) | Automatica por cargo; vuelve cada 12 meses desde que se cumplio | No |
 
 **Ejemplo de por que importa la ultima columna:** si en agosto se detecta un problema y se dicta
 una capacitacion extraordinaria, esa ejecucion **no debe mejorar ni empeorar** el indicador de
@@ -123,6 +124,20 @@ en el plan del año, esa capacitacion no cuenta ni para el cumplimiento ni para 
 ficha de la formacion lo dice y ofrece programarla ahi mismo; el mes lo decide el analista, que es
 la unica parte que el sistema no puede adivinar.
 
+**Que tipos cuentan para el plan lo dice una CASILLA del tipo, no su nombre** («Cuenta para el plan
+anual», `participatesInPlan`). Varios tipos pueden tenerla —«Capacitacion SST», «Capacitacion
+PESV»— y todos van al **mismo** plan anual, que es uno por año y se ve por proceso para cada
+auditor. Es la casilla que hace que programar una jornada la meta sola en el plan de su año, en su
+mes. Solo se cambia mientras ninguna formacion del tipo haya obligado a alguien ni este en un plan
+(Decision #200): despues mezclaria reglas que ya obligaron a gente con la logica del plan.
+
+**Lo del tipo es el DEFECTO; cada formacion puede ajustarlo.** En los tipos que se exigen solos
+(induccion general, reinduccion), «Quienes» dice en una linea como se exigira al publicar y ofrece
+«Ajustar para esta formacion» —a quien alcanza, plazo, repeticion— antes de publicar; al publicar
+se aplica eso (Decision #199). Lo que NO se ajusta por formacion son las POLITICAS: dias de
+gracia, aviso antes de vencer, que pasa si no hizo la anterior y quien queda fuera por ingreso
+reciente. Son reglas de cumplimiento de la empresa y valen para todo el tipo.
+
 #### Que pregunta cada tipo, y que numeros le aplican
 
 Esta es la tabla que responde *"¿esto aplica a todas las formaciones o solo a algunas?"*. **El
@@ -132,7 +147,7 @@ instructor y la induccion general no deja marcar a nadie.
 | | Induccion general | Induccion especifica | Reinduccion | Capacitacion del plan | Extraordinaria | Pildora |
 |---|---|---|---|---|---|---|
 | **Quien decide a quien se le exige** | nadie: **toda la empresa** | la **matriz de cargos** | toda la empresa | **el analista** | el analista | el analista |
-| **Se puede editar a quien** | no | si, **con novedad justificada** | no | si | si | si |
+| **Se puede editar a quien** | su alcance y plazo, con **«Ajustar»** (antes o despues de publicar) | si, **con novedad justificada** | su alcance y plazo, con **«Ajustar»** | si | si | si |
 | **Se repite** | no | no | **cada 12 meses** | no | no | no |
 | **Vence contando desde** | el **ingreso** (antes de empezar a trabajar) | el ingreso al cargo | la ultima vez que se hizo | la fecha de la jornada | cuando se asigna | cuando se asigna |
 | **Forma por defecto** | permanente | permanente | permanente | **jornada con fecha** | jornada con fecha | permanente |
@@ -340,14 +355,15 @@ jornada: **permanente** (se apunta sola) o **con fecha** (alguien la convoca).
 
 #### La FORMA: como entra la gente
 
-Es el campo que mas decide, y en pantalla se pregunta con las palabras de la pregunta real:
-**"¿Como la hace la gente?"**.
+Es el campo que mas decide, y en pantalla se pregunta como **«Como se hace»**, con dos opciones:
+**«Jornada con fecha»** y **«Disponible: sin sesion»**. La jornada con fecha pregunta ademas **«Como
+se inscribe la gente»**: citacion o inscripcion abierta (Decision #198).
 
 | Forma | Como entra la gente | Pide fecha | Autoservicio | Ejemplo de Transprensa |
 |---|---|---|---|---|
-| **Se convoca a una sesion** (`EVENT`) | **la citan**: alguien la inscribe | Si, y lugar si no es virtual | **No** | Manejo defensivo, 12 de marzo, 8 a. m., Auditorio Norte |
-| **Disponible** (`PERMANENT`) | **entra sola** cuando puede | No; ventana opcional | **Si** | Induccion general: cada quien la hace su primer dia |
-| **Las dos** (`HYBRID`) | hay sesion y ademas contenido en linea | Si | Si | Taller presencial con una parte virtual previa |
+| **Jornada con fecha · citacion** (`EVENT`) | **la citan**: alguien la inscribe | Si, y lugar si no es virtual | **No** | Manejo defensivo, 12 de marzo, 8 a. m., Auditorio Norte |
+| **Disponible: sin sesion** (`PERMANENT`) | **entra sola** cuando puede, y se cumple al completar el contenido | No; periodo opcional | **Si** | Induccion general: cada quien la hace su primer dia |
+| **Jornada con fecha · inscripcion abierta** (`HYBRID`) | hay una o varias jornadas y **cada persona elige la suya** | Si | Elige jornada | Reinduccion en auditorio, por turnos de mañana, tarde y noche |
 
 **Y decide QUE se pregunta.** No es una etiqueta: al elegirla, el formulario cambia.
 
@@ -364,8 +380,37 @@ Es el campo que mas decide, y en pantalla se pregunta con las palabras de la pre
 Por eso crear una pildora ya no pregunta por instructor —no lo tiene— y una capacitacion del plan
 si. El **tipo propone la forma** (`defaultOfferingKind`): inducciones, reinduccion y pildora nacen
 *disponibles*; capacitacion del plan y extraordinaria nacen *con fecha*. **Se puede cambiar**: si
-alguien decide dictar una pildora en una sesion presencial, marca "se convoca a una sesion" y los
+alguien decide dictar una pildora en una sesion presencial, elige «Jornada con fecha» y los
 campos aparecen. Manda lo elegido, no lo que el tipo suponia.
+
+**A quien va una jornada: dos lineas, que se guardan aparte** (Decision #204). En el formulario de
+la convocatoria la seccion «A quien va» dice **«La deben»** —lo que dice «Quienes», con un boton
+que lo abre en una ventana sin salir del formulario— y **«Esta jornada atiende a»** —el acotamiento:
+a que parte de los que la deben atiende esta jornada—. Son dos cosas: quien la debe es la
+OBLIGACION (dura, alcanza a quien llegue despues, es lo que mide el auditor); a quien atiende la
+jornada es LOGISTICA. Juntarlas haria que la obligacion siguiera a la logistica.
+
+**Quien llega a deberla despues de convocar.** Al ingreso nuevo la obligacion le nace sola si
+«Quienes» es por criterio (cargo, area, regional). Lo que cambia es la jornada:
+
+| Forma | Que pasa con quien llega despues |
+|---|---|
+| Disponible: sin sesion | Nada que hacer: la ve en sus pendientes y la empieza |
+| Inscripcion abierta | Nada que hacer: ve las jornadas que le corresponden y se apunta |
+| Citacion | Queda en «Faltan por convocar». Con la casilla **«Citar automaticamente» (a quien llegue a deberla despues)** se le cita solo cada hora, si la jornada no ha pasado y hay cupo (Decision #202) |
+
+Si no tiene ninguna jornada a la que ir, el aprendiz puede **«Avisar que no tengo jornada»**: le
+llega al responsable de la formacion y lo lleva a sus convocatorias (Decision #203).
+
+**En los tipos «sin sesion» la convocatoria la crea la plataforma al publicar** (Decision #199). En
+su pestaña Convocatorias no hay boton «Programar»: hay una tarjeta **«Disponibilidad»** que dice
+el estado en una frase («Abierta: disponible siempre», «del 1 al 31 de octubre», «Se abrira sola
+al publicar el contenido», «Cerrada») y permite **definir un periodo** —antes o despues de
+publicar— o **dejarla disponible** si alguien la cerro. Ademas se puede **agregar una jornada con
+fecha**, presencial o en vivo, para el grupo que la haga en sesion; los demas la siguen haciendo en
+la plataforma. El periodo casi nunca hace falta: sirve para una campaña («octubre, mes de la
+seguridad vial»), para contenido que deja de valer en una fecha o para un lanzamiento. Al cerrar el
+periodo, quien no la hizo ya no puede hacerla: no reemplaza el plazo de cada persona.
 
 ##### Los dos casos completos, de punta a punta
 
@@ -526,21 +571,30 @@ fueran lo mismo, ese estado no existiria.
 
 Nunca se borra ninguna: un cumplimiento del que se puede borrar evidencia no es evidencia.
 
-#### "Se le exige": desde ahora, o al ingresar
+#### A quien alcanza, y desde cuando cuenta el plazo: DOS preguntas
 
-Es **desde cuando se cuenta el plazo**, y cambia por completo a quien afecta:
+Hasta el 2026-12-14 era una sola —«Se le exige: desde ahora / al ingresar»— y mezclaba dos cosas:
+cambiar una cambiaba la otra sin decirlo, y una induccion quedaba para toda la empresa diciendo «al
+ingresar». Ahora «Quienes» las pregunta aparte:
 
-| Opcion | Cuenta desde | Ejemplo |
+| Pregunta | Opciones | Ejemplo |
 |---|---|---|
-| **Desde ahora** | el momento en que se le empieza a exigir | Se marca SARLAFT para Comercial hoy: los 12 comerciales actuales tienen 30 dias **desde hoy**; quien entre en marzo, 30 dias desde su alta |
-| **Al ingresar a la empresa** | la **fecha de ingreso** de cada persona | Induccion general: quien entra el 3 de febrero la debe tener **antes** de ese dia (D1072) |
+| **A quien alcanza** | **Solo a los nuevos**: a quien ingrese (o entre al grupo) desde que se empezo a exigir; a los antiguos no. **A todos**: tambien a quienes ya estan | La induccion de ingreso: solo nuevos. La reinduccion o SARLAFT para Comercial: a todos |
+| **Desde cuando cuenta el plazo** | **Desde la fecha de ingreso** de cada persona. **Desde que se le exige** | Induccion: 8 dias desde su ingreso. SARLAFT: los 12 comerciales actuales, 30 dias desde hoy |
 
-**Los dias, y el negativo.** Es el plazo contado desde ese ancla, y **negativo significa antes**:
+Cambiar «a quien alcanza» en una regla viva funciona en los dos sentidos y lo dice antes de
+guardar: a **solo nuevos** retira lo pendiente de los antiguos (lo cumplido no se toca); a **todos**
+se la vuelve a exigir a quien sigue en la audiencia y no la debe por otro lado. Queda en la
+auditoria (`ACTIVITY_REQUIREMENT_SCOPE_CHANGED`). El **corte** de «solo nuevos» se dice con su fecha
+y se compara con la **fecha de ingreso**, no con el dia en que se cargo a la persona (Decision #191).
 
-- `30` con *desde ahora* → vence en 30 dias.
-- `0` con *al ingresar* → vence **el mismo dia** que entra.
-- `-1` con *al ingresar* → vence **el dia antes** de empezar a trabajar. Es literal en la norma: la
-  induccion es PREVIA al inicio de labores.
+**Los dias.** Es el plazo contado desde ese ancla:
+
+- `30` desde que se le exige → vence en 30 dias.
+- `8` desde la fecha de ingreso → vence 8 dias despues de entrar.
+- **El minimo desde el ingreso es 1 dia despues** (2026-10-01, decision del cliente: «dejar siempre
+  despues, que no haya forma de que falle»). Con -1 o 0 le nacia VENCIDA a quien se creaba la
+  vispera o la tarde de su ingreso. Lo valida el esquema, en pantalla y en la API.
 
 **La gracia, que evita el desastre.** Si la fecha calculada cae antes del momento en que la
 obligacion nace —quien entro en 2019 y hoy se estrena el requisito— se sustituye por **"desde hoy,
@@ -1006,6 +1060,14 @@ ritmo diario—. Un tope que admite excepciones no es un tope.
 
 **Por que tanto cuidado:** el limite entre recordar y hostigar es el que decide si la aplicacion
 se abre o se silencia.
+
+**Donde se enciende:** por tipo, con la casilla **«Recordarla en su horario»** (`isMicro`, antes
+sin pantalla y llamada «Microaprendizaje»). Es distinto del aviso de vencimiento —ese llega cuando
+se acerca el plazo; este recuerda antes, para crear el habito— y **no tiene nada que ver con el
+repaso espaciado**, que se alimenta de cualquier evaluacion. Ejemplo: la pildora «Uso del
+extintor» se asigna el lunes a bodega con 30 dias; un auxiliar que suele entrar a las 6:30 no la
+abre; el miercoles a las 6:30 le llega el recordatorio. No le llega si ese dia ya entro, ni mas de
+los que permite el tope semanal de la empresa.
 
 ---
 

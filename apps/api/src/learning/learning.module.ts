@@ -6,6 +6,7 @@ import { ProgramsModule } from '../programs/programs.module.js';
 import { AttemptsService } from './attempts.service.js';
 import { CompletionService } from './completion.service.js';
 import { LearnerService } from './learner.service.js';
+import { AvisoSinJornadaService } from './aviso-sin-jornada.service.js';
 import { IntentosController } from './intentos.controller.js';
 import { LearningController } from './learning.controller.js';
 import { PlayerService } from './player.service.js';
@@ -22,7 +23,7 @@ import { PlayerService } from './player.service.js';
 @Module({
   imports: [CertificatesModule, ProgramsModule],
   controllers: [LearningController, IntentosController],
-  providers: [LearnerService, PlayerService, AttemptsService, CompletionService, EngagementService, AuditService],
+  providers: [LearnerService, AvisoSinJornadaService, PlayerService, AttemptsService, CompletionService, EngagementService, AuditService],
   exports: [CompletionService, EngagementService],
 })
 export class LearningModule {}

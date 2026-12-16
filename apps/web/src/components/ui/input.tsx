@@ -6,7 +6,7 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
-  { className, invalid = false, ...props },
+  { className, invalid = false, onClick, ...props },
   ref,
 ) {
   return (
@@ -43,6 +43,22 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         className,
       )}
       {...props}
+      /*
+        FECHA Y HORA SE ABREN CON UN CLIC EN EL CAMPO (2026-12-14, pedido del cliente): antes habia que
+        atinarle al iconito. Se sigue pudiendo escribir con el teclado; `showPicker` no existe en todos
+        los navegadores, y donde falte el campo se comporta como siempre.
+      */
+      onClick={(event) => {
+        onClick?.(event);
+        const tipo = props.type;
+        if (!event.defaultPrevented && (tipo === 'date' || tipo === 'time' || tipo === 'datetime-local' || tipo === 'month')) {
+          try {
+            event.currentTarget.showPicker?.();
+          } catch {
+            // Sin permiso (campo deshabilitado o fuera de un gesto): se queda como estaba.
+          }
+        }
+      }}
     />
   );
 });

@@ -96,6 +96,17 @@ export class OfferingsController {
    * ya publicado, asi que pasa por la misma compuerta que cancelar: quien no tiene
    * `offerings:publish` lo PROPONE con su motivo.
    */
+  /**
+   * «CONVOCAR TAMBIEN A QUIEN LLEGUE A DEBERLA DESPUES» (Decision #202). Se cambia tambien con la
+   * jornada publicada: es una decision de logistica que no mueve indicadores ni lo ya convocado.
+   */
+  @Patch(':id/convoca-a-nuevos')
+  @RequirePermissions('offerings:manage')
+  convocaANuevos(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const valor = (body as { valor?: unknown } | null)?.valor === true;
+    return this.offerings.cambiarConvocaANuevos(actor, id, valor);
+  }
+
   @Post(':id/reprogramar')
   @RequirePermissions('offerings:manage')
   reprogram(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {

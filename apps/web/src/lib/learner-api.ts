@@ -58,6 +58,8 @@ export interface PendingItem {
   started: boolean;
   /** Convocatoria de autoservicio donde puede empezarla por su cuenta. */
   selfServiceOfferingId: string | null;
+  /** Jornadas con fecha que puede elegir por su cuenta (2026-12-14), de la mas proxima a la mas lejana. */
+  jornadasParaElegir?: JornadaParaElegir[];
   /**
    * EL ESTADO YA RESUELTO POR EL SERVIDOR (Decision #101).
    *
@@ -115,6 +117,21 @@ export function getHistory(): Promise<{ items: HistoryItem[] }> {
 
 export function getMyProgress(): Promise<MyProgress> {
   return apiFetch<MyProgress>('/me/progress', { method: 'GET' });
+}
+
+export interface JornadaParaElegir {
+  offeringId: string;
+  nombre: string | null;
+  fecha: string | null;
+  inicio: string | null;
+  fin: string | null;
+  lugar: string | null;
+  cuposLibres: number | null;
+}
+
+/** «Avisar que no tengo jornada»: al responsable de la formacion (Decision #203). */
+export function avisarSinJornada(activityId: string): Promise<{ avisados: number; yaAvisadoEl?: string }> {
+  return apiFetch(`/me/pendientes/${activityId}/avisar-sin-jornada`, { method: 'POST', body: {} });
 }
 
 export function selfEnroll(offeringId: string): Promise<{ enrollmentId: string; created: boolean }> {

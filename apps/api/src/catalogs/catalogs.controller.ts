@@ -16,6 +16,12 @@ import { CatalogsService } from './catalogs.service.js';
 export class CatalogsController {
   constructor(private readonly catalogs: CatalogsService) {}
 
+  /** Los tipos con historia: solo los pide la pantalla de Tipos de formacion (#200). */
+  @Get('activity-types/con-historia')
+  tiposConHistoria() {
+    return this.catalogs.tiposConHistoria();
+  }
+
   @Get(':catalog')
   list(@Param('catalog') catalog: string) {
     return this.catalogs.list(catalog);

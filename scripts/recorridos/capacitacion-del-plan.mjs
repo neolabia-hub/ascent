@@ -475,10 +475,17 @@ comprobar(
 );
 
 paso(16, 'EL APRENDIZ: uno de los que SI quedaron obligados');
-const obligado = items[0];
+/*
+  SOLO A ALGUIEN CREADO POR ESTE RECORRIDO (2026-12-16). Tomaba `items[0]` —la primera persona
+  obligada, quien fuera— y le restablecia la contrasena. Un dia fue el usuario de las pruebas de
+  pantalla (888888888): la suite entera dejo de poder entrar y la cuenta quedo bloqueada. Otro dia,
+  «Jefe de demostracion». Restablecerle la clave a una persona ajena nunca es aceptable.
+*/
+const obligado = items.find((fila) => (fila.user?.fullName ?? '').includes(SUFIJO)) ?? null;
+if (!obligado) mal('ninguna persona creada por el recorrido quedo obligada: no se entra como aprendiz (no se toca a nadie ajeno)');
 console.log(`   ... se usa a ${obligado?.user?.fullName} (${obligado?.user?.documentNumber})`);
 // Se le regenera la contrasena para poder entrar como esa persona.
-const reset = await admin.post(`/users/${obligado?.user?.id}/reset-password`, {});
+const reset = obligado ? await admin.post(`/users/${obligado.user.id}/reset-password`, {}) : { estado: 0, cuerpo: null };
 const claveObligado = reset.cuerpo?.generatedPassword ?? reset.cuerpo?.password;
 comprobar(!!claveObligado, 'se le regenera la contrasena para el recorrido', `reset: ${reset.estado} ${JSON.stringify(reset.cuerpo).slice(0, 200)}`);
 

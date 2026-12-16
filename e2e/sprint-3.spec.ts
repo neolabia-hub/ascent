@@ -211,7 +211,7 @@ test.describe('Sprint 3 — convocatorias, asignaciones y plan', () => {
     await page.goto('/convocatorias');
     await page.getByRole('button', { name: 'Nueva convocatoria' }).click();
     await elegirEnCombo(page, 'o-version', activityName);
-    await page.getByRole('radio', { name: /^Jornada con fecha Se cita/ }).click();
+    await page.getByRole('radio', { name: /^Jornada con fecha/ }).click();
     await page.locator('#o-modality').selectOption('PRESENCIAL');
     await page.locator('#o-date').fill(`${ANO_PLAN_DOD}-03-10`);
     await page.locator('#o-location').fill('Auditorio principal');
@@ -234,13 +234,15 @@ test.describe('Sprint 3 — convocatorias, asignaciones y plan', () => {
       await motivo.fill('Jornada de la prueba de punta a punta: se programa dentro del año en curso.');
     }
 
-    await page.getByRole('button', { name: /^Crear (convocatoria|y agregar al plan)$/ }).click();
+    await page.getByRole('button', { name: 'Crear y guardar' }).click();
     await page.waitForURL('**/convocatorias/**', { timeout: 20_000 });
     await expect(page.getByText('BORRADOR', { exact: true })).toBeVisible();
 
     // 2. Publicar congela los proyectados.
     await page.getByRole('button', { name: 'Publicar', exact: true }).click();
     await expect(page.getByText(/Proyectados derivados/)).toBeVisible();
+    // Sin convocar al publicar: esta prueba mide los proyectados congelados, no la citacion.
+    await page.getByRole('dialog').getByLabel(/Convocar ya a quienes la deben/).uncheck();
     await page.getByRole('dialog').getByRole('button', { name: 'Publicar', exact: true }).click();
     await expect(page.getByText('Convocatoria publicada')).toBeVisible();
     await expect(page.getByText('PUBLICADA', { exact: true })).toBeVisible();
@@ -285,7 +287,7 @@ test.describe('Sprint 3 — convocatorias, asignaciones y plan', () => {
     await page.locator('#o-month').selectOption('9');
     // El formulario nace con lo que propone el TIPO —una induccion queda disponible, no se cita a
     // una sesion—, asi que aqui se cambia a proposito: esta jornada si tiene fecha y sede.
-    await page.getByRole('radio', { name: /^Jornada con fecha Se cita/ }).click();
+    await page.getByRole('radio', { name: /^Jornada con fecha/ }).click();
     // Y a presencial: la modalidad ahora se HEREDA de la ficha (esta formacion es virtual), asi
     // que el lugar solo se pide cuando de verdad hay donde presentarse.
     await page.locator('#o-modality').selectOption('PRESENCIAL');
@@ -293,7 +295,7 @@ test.describe('Sprint 3 — convocatorias, asignaciones y plan', () => {
     await page.locator('#o-location').fill('Sede Neiva');
 
     // Y no se agrega a la ligera: sin motivo el boton no deja.
-    const agregar = page.getByRole('button', { name: 'Crear y agregar al plan' });
+    const agregar = page.getByRole('button', { name: 'Crear y guardar' });
     await expect(agregar).toBeDisabled();
     await page.locator('#o-justification').fill('Se abrio la regional de Neiva en agosto y hay que cubrirla.');
     await agregar.click();

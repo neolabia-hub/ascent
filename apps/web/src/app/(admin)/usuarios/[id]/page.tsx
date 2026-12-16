@@ -19,11 +19,13 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  ShieldOff,
 } from 'lucide-react';
 import { getUser, type UserDetail } from '@/lib/admin-api';
 import { abrirPdfEnPestana, descargarPdf, getCertificatesOf, type CertificateRow } from '@/lib/certificates-api';
 import {
   darIntentoExtra,
+  waiveAssignment,
   papelesDePersona,
   todasLasObligacionesDe,
   type AssignmentRow,
@@ -165,6 +167,7 @@ export default function PerfilDePersonaPage() {
     void me()
       .then((sesion) => {
         setPuedeDesbloquear(sesion.permissions.includes('enrollments:unblock'));
+        setPuedeEximir(sesion.permissions.includes('assignments:manage'));
         setPuedeVerDesempeno(sesion.permissions.includes('performance:read_all'));
       })
       .catch(() => undefined);
@@ -184,6 +187,48 @@ export default function PerfilDePersonaPage() {
     const quitar = window.setTimeout(() => fila.classList.remove('ring-2', 'ring-ink-300'), 2600);
     return () => window.clearTimeout(quitar);
   }, [obligaciones]);
+
+  /*
+    EXIMIR VARIAS DE UNA VEZ (2026-12-14). El caso: alguien que ingreso despues del corte y ya hizo
+    su induccion por fuera de la plataforma; al cargarlo le nacen las ocho. Eximirlas una por una
+    era escribir ocho veces el mismo motivo. Cada una queda eximida por separado, con el mismo
+    motivo y tu nombre en la auditoria: es la misma operacion de siempre, hecha en bloque.
+  */
+  const [puedeEximir, setPuedeEximir] = useState(false);
+  const [eximirAbierto, setEximirAbierto] = useState(false);
+  const [aEximir, setAEximir] = useState<Set<string>>(new Set());
+  const [motivoEximir, setMotivoEximir] = useState('');
+  const [eximiendo, setEximiendo] = useState(false);
+  const abrirEximir = (ids: string[]) => {
+    setAEximir(new Set(ids));
+    setMotivoEximir('');
+    setEximirAbierto(true);
+  };
+  const confirmarEximir = async () => {
+    setEximiendo(true);
+    let hechas = 0;
+    const fallidas: string[] = [];
+    for (const assignmentId of aEximir) {
+      try {
+        await waiveAssignment(assignmentId, motivoEximir.trim());
+        hechas += 1;
+      } catch (error) {
+        fallidas.push(motivoDelError(error) ?? 'No se pudo eximir.');
+      }
+    }
+    setEximiendo(false);
+    setEximirAbierto(false);
+    showToast(
+      fallidas.length === 0
+        ? {
+            kind: 'success',
+            title: hechas === 1 ? 'Formación eximida' : `${hechas} formaciones eximidas`,
+            description: 'Quedan en su trayectoria con el motivo.',
+          }
+        : { kind: 'danger', title: `Se eximieron ${hechas}; ${fallidas.length} no`, description: fallidas[0] ?? '' },
+    );
+    cargarObligaciones();
+  };
 
   const confirmarIntento = async () => {
     const enrollmentId = aDesbloquear?.bloqueada?.enrollmentId;
@@ -545,7 +590,19 @@ export default function PerfilDePersonaPage() {
           ) : null}
 
           {abiertasVistas.length > 0 ? (
-            <Bloque titulo="Lo que le falta" cuantos={abiertasVistas.length} resaltado>
+            <Bloque
+              titulo="Lo que le falta"
+              cuantos={abiertasVistas.length}
+              resaltado
+              accion={
+                puedeEximir ? (
+                  <Button variant="ghost" size="sm" onClick={() => abrirEximir(abiertasVistas.map((fila) => fila.id))}>
+                    <ShieldOff size={15} />
+                    Eximir…
+                  </Button>
+                ) : null
+              }
+            >
               {abiertasVistas.map((fila) => (
                 <Obligacion
                   key={fila.id}
@@ -722,6 +779,93 @@ export default function PerfilDePersonaPage() {
             .catch(() => undefined);
         }}
       />
+
+      {/* EXIMIR VARIAS: se eligen cuales, un motivo para todas. */}
+      <Drawer
+        open={eximirAbierto}
+        onOpenChange={(abierto) => {
+          if (!abierto) setEximirAbierto(false);
+        }}
+        title="Eximir formaciones"
+        description={persona?.fullName ?? ''}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setEximirAbierto(false)}>
+              Cancelar
+            </Button>
+            <Button
+              onClick={() => void confirmarEximir()}
+              disabled={aEximir.size === 0 || motivoEximir.trim().length < 10}
+              loading={eximiendo}
+            >
+              <ShieldOff size={15} />
+              {aEximir.size === 1 ? 'Eximir 1' : `Eximir ${aEximir.size}`}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-5 text-sm text-ink-700">
+          <p>
+            Dejan de exigírsele y salen de sus pendientes. Cada una queda en su trayectoria como{' '}
+            <strong className="font-medium text-ink-900">eximida</strong>, con el motivo y tu nombre en la auditoría.
+          </p>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-ink-500">
+              <span>
+                {aEximir.size} de {abiertas.length} marcadas
+              </span>
+              <button
+                type="button"
+                className="focus-ring rounded font-medium text-ink-700 hover:underline"
+                onClick={() =>
+                  setAEximir(aEximir.size === abiertas.length ? new Set() : new Set(abiertas.map((fila) => fila.id)))
+                }
+              >
+                {aEximir.size === abiertas.length ? 'Desmarcar todas' : 'Marcar todas'}
+              </button>
+            </div>
+            {abiertas.map((fila) => (
+              <label
+                key={fila.id}
+                className="flex cursor-pointer items-start gap-3 rounded-lg border border-line px-3 py-2 hover:bg-paper"
+              >
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 accent-[var(--brand-primary)]"
+                  checked={aEximir.has(fila.id)}
+                  onChange={(event) => {
+                    const siguiente = new Set(aEximir);
+                    if (event.target.checked) siguiente.add(fila.id);
+                    else siguiente.delete(fila.id);
+                    setAEximir(siguiente);
+                  }}
+                />
+                <span>
+                  <span className="block text-ink-900">{fila.targetName ?? 'Formación'}</span>
+                  {fila.dueAt ? <span className="block text-xs text-ink-500">Vence el {formatDate(fila.dueAt)}</span> : null}
+                </span>
+              </label>
+            ))}
+          </div>
+          <Field
+            htmlFor="ex-motivo"
+            label="Motivo"
+            required
+            hint="Por ejemplo: hizo la inducción presencial el 5 de noviembre, acta 123, antes de cargarlo a la plataforma."
+          >
+            <Textarea
+              id="ex-motivo"
+              rows={3}
+              maxLength={500}
+              value={motivoEximir}
+              onChange={(event) => setMotivoEximir(event.target.value)}
+            />
+          </Field>
+          {motivoEximir.trim().length > 0 && motivoEximir.trim().length < 10 ? (
+            <p className="-mt-3 text-xs text-ink-500">Faltan {10 - motivoEximir.trim().length} caracteres.</p>
+          ) : null}
+        </div>
+      </Drawer>
 
       {/* DAR UN INTENTO MAS: solo a esta persona, en esta formacion, y con motivo. */}
       <Drawer
@@ -996,8 +1140,10 @@ function Bloque({
   vacio,
   cargando = false,
   resaltado = false,
+  accion,
   children,
 }: {
+  accion?: React.ReactNode;
   titulo: string;
   cuantos: number;
   vacio?: string;
@@ -1007,6 +1153,7 @@ function Bloque({
 }) {
   return (
     <section className="card p-5">
+      <div className="flex items-center justify-between gap-3">
       <h2
         className={cn(
           'text-[11px] font-semibold uppercase tracking-[0.12em]',
@@ -1017,6 +1164,8 @@ function Bloque({
         {titulo}
         {cuantos > 0 ? <span className="ml-1.5 tabular-nums">{cuantos}</span> : ''}
       </h2>
+      {accion}
+      </div>
       {cargando ? (
         <Skeleton className="mt-3 h-12 w-full" />
       ) : cuantos === 0 ? (

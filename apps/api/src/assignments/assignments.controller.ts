@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import {
   audienceRuleSchema,
   createAssignmentRuleSchema,
@@ -118,6 +118,25 @@ export class AssignmentsController {
   async activityRequirements(@CurrentUser() actor: AuthUser, @Param('activityId', ParseUUIDPipe) activityId: string) {
     await this.assignments.exigirAlcance(actor, { activityId });
     return this.assignments.activityRequirements(activityId);
+  }
+
+  /** Como se exigira al publicar, ajustado para esta formacion (Decision #199). */
+  @Get('activities/:activityId/requirements/al-publicar')
+  @RequirePermissions('assignments:manage')
+  async exigenciaAlPublicar(@CurrentUser() actor: AuthUser, @Param('activityId', ParseUUIDPipe) activityId: string) {
+    await this.assignments.exigirAlcance(actor, { activityId });
+    return this.assignments.exigenciaAlPublicar(activityId);
+  }
+
+  @Put('activities/:activityId/requirements/al-publicar')
+  @RequirePermissions('assignments:manage')
+  async guardarExigenciaAlPublicar(
+    @CurrentUser() actor: AuthUser,
+    @Param('activityId', ParseUUIDPipe) activityId: string,
+    @Body() body: unknown,
+  ) {
+    await this.assignments.exigirAlcance(actor, { activityId });
+    return this.assignments.guardarExigenciaAlPublicar(actor, activityId, body);
   }
 
   @Post('activities/:activityId/requirements')

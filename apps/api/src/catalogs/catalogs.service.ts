@@ -565,6 +565,41 @@ export class CatalogsService {
     return created;
   }
 
+  /**
+   * LOS TIPOS CON HISTORIA (2026-12-16, #200): los que tienen alguna formacion que ya obligo a alguien
+   * (una regla, una obligacion) o que ya esta en un plan. En ellos «Cuenta para el plan anual» no se
+   * cambia: mezclaria lo que ya obligo a gente con la otra logica. Una formacion de prueba que nunca
+   * obligo a nadie —activa, desactivada o en la papelera— no cuenta.
+   *
+   * APARTE DEL LISTADO GENERAL Y SIN RECORRER TODAS LAS OBLIGACIONES. La primera version traia a
+   * memoria las 2 millones de obligaciones de dev para quitar repetidas: el listado de tipos —que usan
+   * muchas pantallas— tardaba 5 s y dejo los selectores vacios. Con EXISTS por formacion, el
+   * aislamiento por empresa (RLS) impedia usar el indice y tardaba 11 s. Las obligaciones que nacen de
+   * una regla ya cuentan por la REGLA y las del plan por su RENGLON: solo hay que mirar las SUELTAS
+   * (MANUAL). ~1 s en dev con RLS; solo la pide la pantalla de Tipos de formacion y el guardado.
+   */
+  async tiposConHistoria(soloTipo?: string): Promise<string[]> {
+    const filtroTipo = soloTipo ? Prisma.sql`AND a.activity_type_id = ${soloTipo}::uuid` : Prisma.empty;
+    const filas = await this.prisma.tx((tx) =>
+      tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        WITH con_historia AS (
+          SELECT target_id FROM assignment_rules WHERE target_type = 'ACTIVITY'
+          UNION
+          SELECT target_id FROM assignments WHERE target_type = 'ACTIVITY' AND source = 'MANUAL'
+          UNION
+          SELECT v.activity_id FROM plan_items p
+            JOIN offerings o ON o.id = p.offering_id
+            JOIN activity_versions v ON v.id = o.activity_version_id
+        )
+        SELECT DISTINCT a.activity_type_id::text AS id
+        FROM activities a
+        JOIN con_historia h ON h.target_id = a.id
+        WHERE a.tenant_id = ${this.prisma.currentTenantId}::uuid ${filtroTipo}
+      `),
+    );
+    return filas.map((fila) => fila.id);
+  }
+
   async update(catalog: string, id: string, body: unknown, user: AuthUser): Promise<CatalogRecord> {
     const key = this.assertCatalogKey(catalog);
     const descriptor = CATALOG_DESCRIPTORS[key];
@@ -572,6 +607,18 @@ export class CatalogsService {
 
     const existing = await descriptor.findById(prisma, id);
     if (!existing) throw new NotFoundException({ code: 'CATALOG_NOT_FOUND' });
+
+    // «Cuenta para el plan anual» solo se cambia en un tipo sin historia (#200; ver arriba).
+    if (key === 'activity-types' && (body as { config?: unknown } | null)?.config !== undefined) {
+      const antes = ((existing as { config?: { participatesInPlan?: boolean } }).config?.participatesInPlan ?? false) === true;
+      const despues = ((body as { config: { participatesInPlan?: boolean } }).config.participatesInPlan ?? false) === true;
+      if (antes !== despues && (await this.tiposConHistoria(id)).length > 0) {
+        throw new ConflictException({
+          code: 'PLAN_TIPO_EN_USO',
+          message: 'Este tipo ya tiene formaciones que obligaron a personas: no puede pasar a contar (o dejar de contar) para el plan anual. Si necesitas lo contrario, crea otro tipo.',
+        });
+      }
+    }
 
     let updated: CatalogRecord;
     try {

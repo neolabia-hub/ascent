@@ -44,13 +44,17 @@ async function loadLearnerCommands(): Promise<Command[]> {
     getHistory().catch(() => ({ items: [] })),
   ]);
   return [
+    /*
+      TODO LO PENDIENTE, no solo lo empezado (2026-12-14). Filtraba por `enrollmentId` y una
+      formacion sin inscripcion —la que se elige jornada o la que aun no abren— no se encontraba al
+      buscarla. Sin inscripcion lleva a su pagina, donde se empieza o se elige la jornada.
+    */
     ...pending.items
-      .filter((item) => item.enrollmentId)
       .map((item) => ({
         id: `p-${item.assignmentId}`,
         label: item.title,
-        hint: item.overdue ? 'Vencida' : 'Pendiente',
-        href: `/aprender/${item.enrollmentId}`,
+        hint: item.overdue ? 'Vencida' : item.stateLabel ?? 'Pendiente',
+        href: item.enrollmentId ? `/aprender/${item.enrollmentId}` : `/formacion/${item.activityId}`,
         icon: GraduationCap,
         group: 'Mis pendientes',
       })),

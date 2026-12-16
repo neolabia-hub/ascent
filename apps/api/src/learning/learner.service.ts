@@ -86,13 +86,42 @@ export class LearnerService {
           status: { in: ['PUBLISHED', 'IN_PROGRESS'] },
           kind: { in: ['PERMANENT', 'HYBRID'] },
           activityVersion: { activityId: { in: activityIds } },
+          /*
+            CADA QUIEN ELIGE SU JORNADA (2026-12-14): solo se le ofrecen las que la ATIENDEN. Con
+            tajada, si es miembro; sin tajada, la sede acota (Decision #68). A una permanente no le
+            afecta: no lleva ninguna de las dos.
+          */
+          AND: [
+            {
+              OR: [
+                { audienceId: null },
+                { audience: { members: { some: { userId: actor.id, leftAt: null } } } },
+              ],
+            },
+            {
+              OR: [
+                { audienceId: { not: null } },
+                { regionalId: null },
+                { regionalId: (await this.regionalDe(actor.id)) ?? undefined },
+              ],
+            },
+          ],
         },
         select: {
           id: true,
+          kind: true,
           windowStart: true,
           windowEnd: true,
+          scheduledDate: true,
+          startTime: true,
+          endTime: true,
+          location: true,
+          name: true,
+          capacity: true,
           activityVersion: { select: { activityId: true } },
+          _count: { select: { enrollments: { where: { status: { notIn: ['WITHDRAWN', 'EXPIRED'] } } } } },
         },
+        orderBy: { scheduledDate: 'asc' },
       }),
     ]);
 
@@ -133,17 +162,51 @@ export class LearnerService {
       if (motivo) perdidaPorActividad.set(actividad, { motivo, fecha });
       else enrollmentByActivity.set(actividad, row);
     }
+    const abiertas = offerings.filter((offering) => this.isOpenWindow(offering.windowStart, offering.windowEnd, today));
+    // La permanente se empieza sin elegir nada; las jornadas con fecha abiertas se ELIGEN.
     const offeringByActivity = new Map(
-      offerings
-        .filter((offering) => this.isOpenWindow(offering.windowStart, offering.windowEnd, today))
+      abiertas
+        .filter((offering) => offering.kind === 'PERMANENT')
         .map((offering) => [offering.activityVersion.activityId, offering.id]),
     );
+    const paraElegirPorActividad = new Map<
+      string,
+      Array<{
+        offeringId: string;
+        nombre: string | null;
+        fecha: string | null;
+        inicio: string | null;
+        fin: string | null;
+        lugar: string | null;
+        cuposLibres: number | null;
+      }>
+    >();
+    for (const offering of abiertas) {
+      if (offering.kind !== 'HYBRID') continue;
+      const fecha = offering.scheduledDate ? offering.scheduledDate.toISOString().slice(0, 10) : null;
+      // Una jornada que ya paso no se ofrece, aunque alguien dejara su ventana abierta.
+      if (fecha && fecha < hoyCivil) continue;
+      const cuposLibres = offering.capacity === null ? null : Math.max(0, offering.capacity - offering._count.enrollments);
+      if (cuposLibres === 0) continue;
+      const lista = paraElegirPorActividad.get(offering.activityVersion.activityId) ?? [];
+      lista.push({
+        offeringId: offering.id,
+        nombre: offering.name,
+        fecha,
+        inicio: offering.startTime,
+        fin: offering.endTime,
+        lugar: offering.location,
+        cuposLibres,
+      });
+      paraElegirPorActividad.set(offering.activityVersion.activityId, lista);
+    }
 
     return {
       items: assignments.map((assignment) => {
         const activity = activityById.get(assignment.targetId);
         const enrollment = enrollmentByActivity.get(assignment.targetId);
         const selfServiceOfferingId = enrollment ? null : (offeringByActivity.get(assignment.targetId) ?? null);
+        const jornadasParaElegir = enrollment ? [] : (paraElegirPorActividad.get(assignment.targetId) ?? []);
         return {
           assignmentId: assignment.id,
           activityId: assignment.targetId,
@@ -178,6 +241,8 @@ export class LearnerService {
           progressPct: porcentajeDe(enrollment),
           /** Convocatoria de autoservicio donde puede empezarla por su cuenta. */
           selfServiceOfferingId,
+          /** Jornadas con fecha abiertas que puede elegir, de la mas proxima a la mas lejana. */
+          jornadasParaElegir,
           /*
             EL ESTADO YA RESUELTO (Decision #101). La pantalla no reconcilia banderas: recibe UNO.
 
@@ -194,6 +259,7 @@ export class LearnerService {
               started: enrollment?.status === 'IN_PROGRESS',
               selfServiceOfferingId,
               jornadaPerdida: enrollment ? null : (perdidaPorActividad.get(assignment.targetId) ?? null),
+              jornadasParaElegir: jornadasParaElegir.length,
             },
             today,
           ),
@@ -261,6 +327,9 @@ export class LearnerService {
         capacity: true,
         windowStart: true,
         windowEnd: true,
+        scheduledDate: true,
+        audienceId: true,
+        regionalId: true,
         activityVersionId: true,
         activityVersion: {
           select: {
@@ -289,6 +358,23 @@ export class LearnerService {
     }
     if (!this.isOpenWindow(offering.windowStart, offering.windowEnd, new Date())) {
       throw new ConflictException({ code: 'OFFERING_WINDOW_CLOSED', message: 'Esta formación no esta disponible hoy.' });
+    }
+    /*
+      ELEGIR UNA JORNADA CON FECHA (2026-12-14): la misma regla con la que se le ofrecen. Una que ya
+      paso no se elige, y una que no la atiende (otra tajada u otra sede) tampoco: la lista del
+      aprendiz no las muestra, y una llamada directa no puede saltarselo.
+    */
+    if (offering.kind === 'HYBRID') {
+      const hoy = formatCalendarDate(toBogotaDate(new Date()));
+      if (offering.scheduledDate && offering.scheduledDate.toISOString().slice(0, 10) < hoy) {
+        throw new ConflictException({ code: 'OFFERING_WINDOW_CLOSED', message: 'Esa jornada ya pasó. Elige otra.' });
+      }
+      const atiende = offering.audienceId
+        ? (await this.prisma.scoped.audienceMember.count({ where: { audienceId: offering.audienceId, userId: actor.id, leftAt: null } })) > 0
+        : !offering.regionalId || offering.regionalId === (await this.regionalDe(actor.id));
+      if (!atiende) {
+        throw new ConflictException({ code: 'OFFERING_NOT_FOR_YOU', message: 'Esta jornada es para otro grupo o sede. Elige una de las que te aparecen.' });
+      }
     }
 
     /*
@@ -443,6 +529,11 @@ export class LearnerService {
 
   /** Una ventana vacia significa "siempre disponible". */
   /** Dia contra dia en hora de Colombia, ambos extremos incluidos. Ver `ventanaAbierta`. */
+  private async regionalDe(userId: string): Promise<string | null> {
+    const persona = await this.prisma.scoped.user.findUnique({ where: { id: userId }, select: { regionalId: true } });
+    return persona?.regionalId ?? null;
+  }
+
   private isOpenWindow(start: Date | null, end: Date | null, today: Date): boolean {
     return ventanaAbierta(start, end, today);
   }

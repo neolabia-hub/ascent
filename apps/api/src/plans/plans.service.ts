@@ -784,11 +784,41 @@ export class PlansService {
       }
     }
 
+    /*
+      MISMA FORMACION, MISMA GENTE (tajada, o sede si no hay tajada): fechas para elegir, o una
+      segunda jornada meses despues para el mismo grupo. Al aprobar, `repartirObligaciones` ya deja
+      a cada persona en UN renglon; esto cubre tambien el plan en BORRADOR, donde cada jornada
+      publicada trae el grupo entero y se sumaba.
+    */
+    const ofertas = await this.prisma.scoped.planItem.findMany({
+      where: { id: { in: itemIds } },
+      select: {
+        id: true,
+        plan: { select: { status: true } },
+        offering: { select: { audienceId: true, regionalId: true, activityVersion: { select: { activityId: true } } } },
+      },
+    });
+    const grupoDe = new Map(
+      ofertas.map((fila) => [
+        fila.id,
+        /*
+          SOLO EN BORRADOR. Aprobado, cada renglon ya congelo SOLO a la gente que el cuenta
+          (`congelarProyectados`): 30, 0 y 1 si la tercera jornada trajo a una persona nueva. Ahi
+          hay que SUMAR (31); tomar el mayor perderia a esa persona. En borrador cada renglon trae
+          el grupo entero (30, 30, 31) y el mayor es lo correcto.
+        */
+        fila.plan.status === 'DRAFT'
+          ? `${fila.offering.activityVersion.activityId}|${fila.offering.audienceId ?? `sede:${fila.offering.regionalId ?? 'todas'}`}`
+          : null,
+      ]),
+    );
+
     return items.map((item) => ({
       itemId: item.id,
       plannedMonth: item.plannedMonth,
       status: item.status,
       projectedSnapshot: item.projectedSnapshot,
+      grupoDeFechas: grupoDe.get(item.id) ?? null,
       assigned: assigned.get(item.id) ?? 0,
       enrolled: enrolled.get(item.id) ?? 0,
       trained: trained.get(item.id) ?? 0,

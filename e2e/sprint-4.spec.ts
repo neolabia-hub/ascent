@@ -100,9 +100,9 @@ test.describe('Sprint 4 — experiencia del aprendiz', () => {
     await page.reload();
     await page.getByRole('button', { name: 'Nueva convocatoria' }).click();
     await elegirEnCombo(page, 'o-version', pillName);
-    await page.getByRole('radio', { name: /^Cada quien cuando pueda/ }).click();
+    await page.getByRole('radio', { name: /^Disponible: sin sesión/ }).click();
     await page.locator('#o-modality').selectOption('VIRTUAL');
-    await page.getByRole('button', { name: 'Crear convocatoria' }).click();
+    await page.getByRole('button', { name: 'Crear y guardar' }).click();
     await page.waitForURL('**/convocatorias/**', { timeout: 20_000 });
     await page.getByRole('button', { name: 'Publicar', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Publicar', exact: true }).click();

@@ -93,7 +93,9 @@ function contratoDe(tipo) {
   };
 }
 
-const tiposAProbar = tipos.filter((t) => (soloEste ? t.code === soloEste : true));
+// Solo los ACTIVOS (2026-12-16): uno desactivado no se ofrece al crear formaciones, y dev acumula
+// cientos de tipos de prueba desactivados que hacian este recorrido imposible de terminar.
+const tiposAProbar = tipos.filter((t) => (soloEste ? t.code === soloEste : t.active !== false));
 comprobar(tiposAProbar.length > 0, `${tiposAProbar.length} tipo(s) a probar`, `no hay ningun tipo${soloEste ? ` con codigo ${soloEste}` : ''}`);
 if (tiposAProbar.length === 0) { resumen(); process.exit(1); }
 

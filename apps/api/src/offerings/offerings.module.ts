@@ -10,6 +10,7 @@ import { OfferingsController } from './offerings.controller.js';
 import { PapelDeTerceroController } from './papel-de-tercero.controller.js';
 import { PapelDeTerceroService } from './papel-de-tercero.service.js';
 import { OfferingsService } from './offerings.service.js';
+import { ConvocarANuevosWorker } from './convocar-a-nuevos.worker.js';
 import { ProjectedAudienceService } from './projected-audience.service.js';
 
 @Module({
@@ -22,6 +23,7 @@ import { ProjectedAudienceService } from './projected-audience.service.js';
   // publicacion de una convocatoria no publicaria nada.
   providers: [
     OfferingsService,
+    ConvocarANuevosWorker,
     ProjectedAudienceService,
     PapelDeTerceroService,
     AsistenciaEnSalaService,

@@ -1,6 +1,13 @@
+import { quedaFueraDelCorte, type Alcance } from './alcance.js';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { activityTypeConfigSchema, audienceRuleSchema, MENSAJE_PLAZO_DE_INGRESO, PLAZO_MINIMO_DE_INGRESO } from '@neo-pulse/shared';
+import {
+  activityTypeConfigSchema,
+  audienceRuleSchema,
+  guardarExigenciaAlPublicarSchema,
+  MENSAJE_PLAZO_DE_INGRESO,
+  PLAZO_MINIMO_DE_INGRESO,
+} from '@neo-pulse/shared';
 import type {
   AudienceRule,
   CreateAssignmentInput,
@@ -503,6 +510,66 @@ export class AssignmentsService {
    * ABRIRSE con lo que ya hay puesto en vez de en blanco.
    */
   async activityRequirements(activityId: string) {
+    return this.requisitosVivos(activityId);
+  }
+
+  /**
+   * COMO SE EXIGIRA AL PUBLICAR, ajustado para esta formacion (2026-12-16, Decision #199).
+   *
+   * Solo en los tipos que se exigen solos y mientras no se exige todavia: despues, lo que se ajusta
+   * es la regla viva («Ajustar»). Antes no se crea la regla porque obligaria a la gente a algo sin
+   * contenido (Decision #69); se guarda lo que se quiere y `versioning.publish` lo aplica.
+   */
+  async exigenciaAlPublicar(activityId: string) {
+    const activity = await this.prisma.scoped.activity.findUnique({
+      where: { id: activityId },
+      select: { exigenciaAlPublicar: true },
+    });
+    if (!activity) throw new NotFoundException({ code: 'ACTIVITY_NOT_FOUND', message: 'La formación no existe.' });
+    return { exigencia: activity.exigenciaAlPublicar ?? null };
+  }
+
+  async guardarExigenciaAlPublicar(actor: AuthUser, activityId: string, body: unknown) {
+    const { exigencia } = guardarExigenciaAlPublicarSchema.parse(body);
+    const activity = await this.prisma.scoped.activity.findUnique({
+      where: { id: activityId },
+      select: { exigenciaAlPublicar: true, activityType: { select: { config: true } } },
+    });
+    if (!activity) throw new NotFoundException({ code: 'ACTIVITY_NOT_FOUND', message: 'La formación no existe.' });
+    const config = activityTypeConfigSchema.partial().safeParse(activity.activityType.config ?? {});
+    if (!config.success || config.data.defaultAssignmentMode !== 'ON_HIRE') {
+      throw new ConflictException({
+        code: 'EXIGENCIA_NO_AUTOMATICA',
+        message: 'Este tipo de formación no se exige solo al publicar: a quién se le exige se marca en «Quiénes».',
+      });
+    }
+    const yaSeExige = await this.prisma.scoped.assignmentRule.findFirst({
+      where: { targetType: 'ACTIVITY', targetId: activityId, active: true },
+      select: { id: true },
+    });
+    if (yaSeExige) {
+      throw new ConflictException({
+        code: 'YA_SE_EXIGE',
+        message: 'Ya se le exige a alguien: ajusta la regla viva con «Ajustar».',
+      });
+    }
+    await this.prisma.scoped.activity.update({
+      where: { id: activityId },
+      data: { exigenciaAlPublicar: exigencia ?? Prisma.DbNull },
+    });
+    await this.audit.record({
+      tenantId: this.prisma.currentTenantId,
+      userId: actor.id,
+      action: 'ACTIVITY_REQUIREMENT_ON_PUBLISH_SET',
+      resourceType: 'activities',
+      resourceId: activityId,
+      oldValues: { exigencia: activity.exigenciaAlPublicar ?? null },
+      newValues: { exigencia },
+    });
+    return { exigencia };
+  }
+
+  private async requisitosVivos(activityId: string) {
     const rules = await this.prisma.scoped.assignmentRule.findMany({
       where: { targetType: 'ACTIVITY', targetId: activityId, active: true },
       orderBy: { createdAt: 'asc' },
@@ -535,6 +602,8 @@ export class AssignmentsService {
            * decir esto hace pensar que el sistema esta roto cuando esta haciendo justo lo pedido.
            */
           soloNuevos: rule.appliesFrom !== null,
+          /** La fecha del corte, para decirla en pantalla: en una regla de ingreso se compara con la FECHA DE INGRESO de cada persona. */
+          corte: rule.appliesFrom ? rule.appliesFrom.toISOString() : null,
           /** Cuanta gente alcanza HOY: es la cifra que evita crear un requisito a ciegas. */
           reach: (await this.audiences.preview(scope)).count,
         };
@@ -691,7 +760,10 @@ export class AssignmentsService {
         existing.active &&
         existing.trigger === trigger &&
         (existing.dueDaysAfterTrigger ?? 0) === dueDaysAfterTrigger &&
-        JSON.stringify(existing.recurrence ?? null) === JSON.stringify(recurrence ?? null);
+        JSON.stringify(existing.recurrence ?? null) === JSON.stringify(recurrence ?? null) &&
+        // El alcance, si se dijo, tambien cuenta: «a todos» -> «solo nuevos» es un cambio aunque
+        // el plazo sea el mismo (2026-12-14; sin esto se ignoraba en silencio).
+        (input.alcance === undefined || (input.alcance === 'NUEVOS') === (existing.appliesFrom !== null));
       if (igual) {
         return {
           ruleId: existing.id,
@@ -760,7 +832,8 @@ export class AssignmentsService {
         nada — se guardaba, no fallaba, y seguian siendo cero personas.
       */
       if (rule.trigger !== trigger) {
-        const levantaElCorte = trigger !== 'ON_HIRE' && rule.appliesFrom !== null;
+        // Solo si no se dijo el alcance: dicho a proposito, manda lo dicho (ver `aplicarAlcance`).
+        const levantaElCorte = input.alcance === undefined && trigger !== 'ON_HIRE' && rule.appliesFrom !== null;
         await this.prisma.scoped.assignmentRule.update({
           where: { id: rule.id },
           data: { trigger, ...(levantaElCorte ? { appliesFrom: null } : {}) },
@@ -777,6 +850,12 @@ export class AssignmentsService {
           nacidas = generado.created;
         }
       }
+      let retiradas = 0;
+      if (input.alcance) {
+        const resultado = await this.aplicarAlcance(rule.id, input.alcance, tenantId, actor);
+        nacidas += resultado.nacidas;
+        retiradas = resultado.retiradas;
+      }
       return {
         ruleId: rule.id,
         audienceId: audience.id,
@@ -784,6 +863,8 @@ export class AssignmentsService {
         // Las que nacieron al levantar el corte: decir 0 aqui hacia que la pantalla anunciara
         // "nadie nuevo quedo obligado" justo despues de obligar a setecientas personas.
         created: nacidas,
+        /** Lo pendiente que se retiro a los antiguos al volver a «solo nuevos». */
+        retiradas,
         updated: true as const,
       };
     }
@@ -809,7 +890,7 @@ export class AssignmentsService {
       recurrence,
       // "Solo a quien entre desde ahora" se traduce a la fecha de este momento: quien ya estaba
       // en la audiencia entro antes y no queda obligado.
-      appliesFrom: input.soloNuevos ? new Date() : null,
+      appliesFrom: (input.alcance ? input.alcance === 'NUEVOS' : input.soloNuevos) ? new Date() : null,
       // Solo al CREAR. Si la regla ya existia, mas arriba se actualiza sin tocar su origen: la
       // declaro alguien sobre la formacion y que un programa la reutilice no cambia ese hecho.
       sourcePathId: origen?.pathId ?? null,
@@ -819,8 +900,87 @@ export class AssignmentsService {
       audienceId: audience.id,
       audienceName: audience.name,
       created: outcome.generated,
+      retiradas: 0,
       updated: false as const,
     };
+  }
+
+  /**
+   * PONE EL ALCANCE DE UNA REGLA, en los dos sentidos (2026-12-14). Ver `alcance.ts`.
+   *
+   * NUEVOS: devuelve el corte —el que tenia, o el dia en que se creo la regla, que es cuando se
+   * empezo a exigir; nunca «hoy», porque dejaria fuera a quien ingreso entre medias— y retira lo
+   * PENDIENTE de quien queda fuera. Lo empezado, cumplido o eximido no se toca: ya es suyo.
+   * TODOS: quita el corte, devuelve lo que el corte habia retirado a quien sigue en el grupo y no la
+   * debe por otro lado, y genera lo que falte.
+   */
+  private async aplicarAlcance(ruleId: string, alcance: Alcance, tenantId: string, actor: AuthUser) {
+    const regla = await this.prisma.scoped.assignmentRule.findUniqueOrThrow({
+      where: { id: ruleId },
+      select: { id: true, trigger: true, appliesFrom: true, createdAt: true, audienceId: true, targetType: true, targetId: true },
+    });
+    let nacidas = 0;
+    let retiradas = 0;
+    if (alcance === 'NUEVOS') {
+      const corte = regla.appliesFrom ?? regla.createdAt;
+      if (!regla.appliesFrom) {
+        await this.prisma.scoped.assignmentRule.update({ where: { id: ruleId }, data: { appliesFrom: corte } });
+      }
+      const abiertas = await this.prisma.scoped.assignment.findMany({
+        where: { ruleId, status: { in: ['PENDING', 'OVERDUE'] } },
+        select: {
+          id: true,
+          user: {
+            select: {
+              hiredAt: true,
+              audienceMembers: { where: { audienceId: regla.audienceId, leftAt: null }, select: { joinedAt: true }, take: 1 },
+            },
+          },
+        },
+      });
+      const fuera = abiertas.filter((fila) =>
+        quedaFueraDelCorte({
+          trigger: regla.trigger,
+          corte,
+          hiredAt: fila.user.hiredAt,
+          joinedAt: fila.user.audienceMembers[0]?.joinedAt ?? null,
+        }),
+      );
+      if (fuera.length > 0) {
+        await this.prisma.scoped.assignment.updateMany({
+          where: { id: { in: fuera.map((fila) => fila.id) } },
+          data: { status: 'WITHDRAWN_LEFT_AUDIENCE' },
+        });
+      }
+      retiradas = fuera.length;
+    } else if (regla.appliesFrom !== null) {
+      await this.prisma.scoped.assignmentRule.update({ where: { id: ruleId }, data: { appliesFrom: null } });
+      const yaLaDeben = await this.prisma.scoped.assignment.findMany({
+        where: { targetType: regla.targetType, targetId: regla.targetId, status: { in: ['PENDING', 'IN_PROGRESS', 'OVERDUE'] } },
+        select: { userId: true },
+      });
+      const devueltas = await this.prisma.scoped.assignment.updateMany({
+        where: {
+          ruleId,
+          status: 'WITHDRAWN_LEFT_AUDIENCE',
+          userId: { notIn: [...new Set(yaLaDeben.map((fila) => fila.userId))] },
+          user: { active: true, deletedAt: null, audienceMembers: { some: { audienceId: regla.audienceId, leftAt: null } } },
+        },
+        data: { status: 'PENDING' },
+      });
+      const generado = await this.engine.generate(this.prisma.scoped, tenantId, { ruleId });
+      nacidas = devueltas.count + generado.created;
+    }
+    await this.audit.record({
+      tenantId,
+      userId: actor.id,
+      action: 'ACTIVITY_REQUIREMENT_SCOPE_CHANGED',
+      resourceType: 'activities',
+      resourceId: regla.targetId,
+      oldValues: { appliesFrom: regla.appliesFrom },
+      newValues: { alcance, nacidas, retiradas },
+    });
+    return { nacidas, retiradas };
   }
 
   /** Retirar un requisito desde la ficha. Lo pendiente queda RETIRADO; lo cumplido no se toca. */

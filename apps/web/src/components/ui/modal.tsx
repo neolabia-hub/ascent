@@ -27,7 +27,7 @@ export interface ModalProps {
    * vista previa al lado—: en 560 la vista previa habria que esconderla detras de un boton, y una
    * vista previa que hay que ir a buscar no se mira.
    */
-  size?: 'md' | 'lg';
+  size?: 'md' | 'lg' | 'xl';
   /**
    * ICONO de cabecera, en su pastilla de color de marca.
    *
@@ -100,7 +100,7 @@ export function Modal({
             // Centrada y con tope de alto: si el contenido crece, hace scroll DENTRO y no empuja
             // la ventana fuera de la pantalla, que es como se pierden los botones del pie.
             'fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[calc(100vw-2rem)]',
-            size === 'lg' ? 'max-w-[880px]' : 'max-w-[560px]',
+            size === 'xl' ? 'max-w-[1180px]' : size === 'lg' ? 'max-w-[880px]' : 'max-w-[560px]',
             '-translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl bg-surface shadow-card-hover focus:outline-none',
             'data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out',
           )}

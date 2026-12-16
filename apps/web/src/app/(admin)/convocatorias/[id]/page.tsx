@@ -45,13 +45,18 @@ import {
   type OfferingDetail,
   type OfferingStatus,
   type RosterRow,
+  cambiarConvocaANuevos,
 } from '@/lib/delivery-api';
+import { cuandoEsLaConvocatoria } from '@/lib/offering-kind';
 import { formatCalendarDate, formatDate } from '@/lib/format';
 import { listCatalog, listPickableUsers, type PickableUser } from '@/lib/admin-api';
 import {
   convocatoriaExistente,
   cuerpoDeConvocatoria,
   loQueFaltaEnLaConvocatoria,
+  AsistenteDeConvocatoria,
+  bloqueosDeLaConvocatoria,
+  hoyEnBogota,
   OfferingForm,
   type OfferingFormCatalogs,
   type OfferingFormValue,
@@ -556,6 +561,12 @@ export default function ConvocatoriaDetallePage() {
   const [busy, setBusy] = useState(false);
 
   const [publishOpen, setPublishOpen] = useState(false);
+  /*
+    PUBLICAR Y CONVOCAR EN UN PASO (2026-12-14). Publicar y despues «Convocar a todos» eran dos
+    acciones con dos confirmaciones para lo que casi siempre es lo mismo. Va marcado en las jornadas
+    con fecha; en las que cada quien elige, desmarcado: ahi la gente se apunta sola.
+  */
+  const [convocarAlPublicar, setConvocarAlPublicar] = useState(true);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [migrateOpen, setMigrateOpen] = useState(false);
@@ -591,6 +602,19 @@ export default function ConvocatoriaDetallePage() {
   const [aEximir, setAEximir] = useState<PersonaPorConvocar | null>(null);
   const can = useCan();
   const puedeEximir = can('assignments:manage');
+
+  /** Las que ya atiende la jornada (su acotamiento), en cualquier grupo. */
+  const yaAtiende = new Set<string>(
+    pendientes
+      ? [
+          ...pendientes.faltan,
+          ...(pendientes.noLaCumplieron ?? []),
+          ...(pendientes.citadasEnOtra ?? []),
+          ...(pendientes.citadasAqui ?? []),
+          ...(pendientes.yaLaCumplieron ?? []),
+        ].map((p) => p.id)
+      : [],
+  );
 
   /** «Convocar a otra persona»: la plantilla se pide al abrir el cajon, no al cargar la pagina. */
   const [otrasOpen, setOtrasOpen] = useState(false);
@@ -646,12 +670,17 @@ export default function ConvocatoriaDetallePage() {
       // su propio cajon (ver la nota de `ajusteOpen`). La API sigue admitiendo el override para no
       // romper a quien lo llame, pero la pantalla no lo manda.
       const result = await publishOffering(id, {});
+      setPublishOpen(false);
+      if (result.executed && convocarAlPublicar && offering?.kind !== 'PERMANENT') {
+        // Convoca con el mismo camino del boton «Convocar a todos»: mismos avisos de cupo.
+        await enrollObliged();
+        return;
+      }
       showToast(
         result.executed
           ? { kind: 'success', title: 'Convocatoria publicada', description: 'Los proyectados quedaron congelados.' }
           : { kind: 'info', title: 'Enviada a aprobación', description: 'Un administrador debe autorizar la publicación.' },
       );
-      setPublishOpen(false);
       await load();
     } catch (error) {
       showToast({ kind: 'danger', title: 'No se pudo publicar', description: motivoDelError(error) });
@@ -1022,9 +1051,33 @@ export default function ConvocatoriaDetallePage() {
    */
   /** Por que puerta se entro: la lista de Convocatorias, o la ficha de la formacion. */
   const desdeLaFormacion = searchParams.get('desde') === 'formacion';
-  const esAutoservicio = offering.kind !== 'EVENT';
+  // Solo la permanente es autoservicio puro. En la jornada que cada quien elige tambien se cita.
+  const esAutoservicio = offering.kind === 'PERMANENT';
+  const puedeGestionar = can('offerings:manage');
+  const faltanTotal = pendientes ? pendientes.faltan.length + pendientes.noLaCumplieron.length : 0;
+  /** La jornada ya paso (fecha de Colombia): convocar a ella ya no sirve, hay que programar otra. */
+  const jornadaPasada =
+    offering.kind !== 'PERMANENT' &&
+    offering.scheduledDate !== null &&
+    offering.scheduledDate.slice(0, 10) < new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const alternarConvocaANuevos = async (valor: boolean) => {
+    try {
+      await cambiarConvocaANuevos(offering.id, valor);
+      await load();
+      showToast({
+        kind: 'success',
+        title: valor ? 'Citar automáticamente: activado' : 'Citar automáticamente: desactivado',
+        description: valor ? 'Quien llegue a deberla se cita solo, si la jornada no ha pasado y hay cupo.' : 'Quien llegue a deberla quedará en «Faltan por convocar» para que lo cites tú.',
+      });
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo cambiar', description: motivoDelError(error) });
+    }
+  };
   /** Solo la capacitacion del plan participa del programa anual (Decision #78). */
   const entraAlPlan = offering.activityVersion.activity.activityType.config?.participatesInPlan === true;
+  /** Lo que se revisa antes de publicar, con el mismo criterio que al crearla. */
+  const comoQuedo = convocatoriaExistente(offering);
+  const bloqueosAlPublicar = bloqueosDeLaConvocatoria(comoQuedo, hoyEnBogota());
   const upgrade = offering.versionUpgrade;
 
   return (
@@ -1102,7 +1155,7 @@ export default function ConvocatoriaDetallePage() {
         </div>
         <div className="flex flex-wrap gap-2">
           {isDraft ? (
-            <Button onClick={() => setPublishOpen(true)} loading={busy}>
+            <Button onClick={() => { setConvocarAlPublicar(offering.kind === 'EVENT' && !entraAlPlan); setPublishOpen(true); }} loading={busy}>
               <Send size={16} />
               Publicar
             </Button>
@@ -1245,7 +1298,13 @@ export default function ConvocatoriaDetallePage() {
         <Stat
           label="Proyectados"
           value={offering.projectedCount ?? '—'}
-          hint={offering.projectedFrozenAt ? `Congelados el ${formatDate(offering.projectedFrozenAt)}` : offering.derivedProjected.detail}
+          hint={
+            offering.kind === 'HYBRID'
+              ? 'Todo el grupo: es una fecha para elegir. Cada persona cuenta una vez en el plan, sume las fechas que sume.'
+              : offering.projectedFrozenAt
+                ? `Congelados el ${formatDate(offering.projectedFrozenAt)}`
+                : offering.derivedProjected.detail
+          }
           // A quienes atiende y como van; el ajuste con motivo vive dentro de esa ventana.
           onAbrir={pendientes ? () => setAtiende('TODOS') : undefined}
           abrirEtiqueta="Ver a quiénes atiende esta jornada"
@@ -1280,12 +1339,14 @@ export default function ConvocatoriaDetallePage() {
             debiendo. Ahora suma los dos grupos y dice cuantos son de cada uno.
           */
           <Stat
-            label="Faltan por convocar"
-            value={pendientes ? pendientes.faltan.length + pendientes.noLaCumplieron.length : '—'}
+            label={jornadaPasada && faltanTotal > 0 ? 'Faltan por convocar · la jornada ya pasó' : 'Faltan por convocar'}
+            value={pendientes ? faltanTotal : '—'}
             hint={
               pendientes
-                ? pendientes.faltan.length + pendientes.noLaCumplieron.length === 0
+                ? faltanTotal === 0
                   ? 'Nadie: todos los que atiende ya estan citados'
+                  : jornadaPasada
+                    ? 'Prográmales otra jornada: «Duplicar» la copia con el mismo acotamiento'
                   : pendientes.noLaCumplieron.length > 0
                     ? `${pendientes.faltan.length} sin citar · ${pendientes.noLaCumplieron.length} no la cumplieron en una jornada anterior`
                     : 'Obligados de esta jornada sin citar en ninguna'
@@ -1335,11 +1396,8 @@ export default function ConvocatoriaDetallePage() {
           </div>
           <dl className="mt-3 grid gap-3 sm:grid-cols-2">
             <div>
-              <dt className="text-xs text-ink-500">Fecha</dt>
-              <dd className="text-sm text-ink-900">
-                {offering.scheduledDate ? formatCalendarDate(offering.scheduledDate) : 'Permanente'}
-                {offering.startTime ? ` · ${offering.startTime} a ${offering.endTime ?? ''}` : ''}
-              </dd>
+              <dt className="text-xs text-ink-500">{offering.kind === 'PERMANENT' ? 'Disponible' : 'Fecha'}</dt>
+              <dd className="text-sm text-ink-900">{cuandoEsLaConvocatoria(offering)}</dd>
             </div>
             {/*
               LA MODALIDAD YA NO SE REPITE AQUI (2026-09-07).
@@ -1383,6 +1441,40 @@ export default function ConvocatoriaDetallePage() {
               <dt className="text-xs text-ink-500">Cupo</dt>
               <dd className="text-sm text-ink-900">{offering.capacity ?? 'Sin limite'}</dd>
             </div>
+            {/*
+              CONVOCAR TAMBIEN A QUIEN LLEGUE DESPUES (Decision #202). Solo en citacion. Se cambia aqui
+              mismo, tambien publicada: es logistica, no mueve indicadores ni lo ya convocado.
+            */}
+            {offering.kind === 'EVENT' && offering.status !== 'CANCELLED' && offering.status !== 'COMPLETED' ? (
+              <div className="sm:col-span-2">
+                <dt className="text-xs text-ink-500">Quien llegue a deberla después</dt>
+                <dd className="mt-0.5">
+                  <label className="inline-flex cursor-pointer items-start gap-2 text-sm text-ink-900">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 accent-[var(--brand-primary)]"
+                      checked={offering.convocaANuevos === true}
+                      disabled={!puedeGestionar}
+                      onChange={(e) => void alternarConvocaANuevos(e.target.checked)}
+                    />
+                    <span>
+                      Citar automáticamente
+                      <span className="block text-xs text-ink-500">
+                        Se cita sola a quien aparezca en «Faltan por convocar» de esta jornada, si no ha pasado y hay cupo. Se revisa cada hora (o lo que diga Configuración → Preferencias). Le llega el aviso como a los demás.
+                      </span>
+                    </span>
+                  </label>
+                </dd>
+              </div>
+            ) : null}
+            {offering.kind === 'HYBRID' ? (
+              <div>
+                <dt className="text-xs text-ink-500">Inscripción</dt>
+                <dd className="text-sm text-ink-900">
+                  Cada persona la elige{offering.windowEnd ? `, hasta el ${formatCalendarDate(offering.windowEnd)}` : ''}
+                </dd>
+              </div>
+            ) : null}
             {/*
               LA INTENSIDAD, DESGLOSADA (Decision #30): el PESV la exige separada y BPM suma las
               10 h/año. Estaba en el formulario y no se veia en la ficha, que es donde la busca
@@ -1878,6 +1970,7 @@ export default function ConvocatoriaDetallePage() {
             people={gente}
             suggestedAreaId={null}
             activityVersionId={offering.activityVersion.id}
+            esEdicion
           />
           {loQueFaltaEnLaConvocatoria(formEditar).length > 0 ? (
             <ul className="mt-4 space-y-1 rounded-md bg-warn-soft px-3 py-2">
@@ -1940,7 +2033,12 @@ export default function ConvocatoriaDetallePage() {
               id="o-people"
               placeholder="Elige a quién convocar"
               options={(personas ?? [])
-                .filter((persona) => !roster.some((fila) => fila.user.id === persona.id))
+                /*
+                  «OTRA» PERSONA: fuera de las que ya atiende esta jornada (2026-12-14, pedido del
+                  cliente). Las del acotamiento salen en «Faltan por convocar» con su grupo; ofrecerlas
+                  aqui tambien era el mismo camino dos veces.
+                */
+                .filter((persona) => !roster.some((fila) => fila.user.id === persona.id) && !yaAtiende.has(persona.id))
                 .map((persona) => ({
                   id: persona.id,
                   label: persona.fullName,
@@ -2009,8 +2107,8 @@ export default function ConvocatoriaDetallePage() {
             <Button variant="ghost" onClick={() => setPublishOpen(false)}>
               Cancelar
             </Button>
-            <Button onClick={publish} loading={busy}>
-              Publicar
+            <Button onClick={publish} loading={busy} disabled={bloqueosAlPublicar.impidePublicar}>
+              {convocarAlPublicar && offering.kind !== 'PERMANENT' ? 'Publicar y convocar' : 'Publicar'}
             </Button>
           </div>
         }
@@ -2019,6 +2117,27 @@ export default function ConvocatoriaDetallePage() {
           <div className="rounded-md bg-info-soft px-3 py-2 text-sm text-info">
             Proyectados derivados: <strong>{offering.derivedProjected.count}</strong>. {offering.derivedProjected.detail}
           </div>
+          <AsistenteDeConvocatoria value={comoQuedo} />
+          {offering.kind !== 'PERMANENT' ? (
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-line px-3 py-2.5">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 accent-[var(--brand-primary)]"
+                checked={convocarAlPublicar}
+                onChange={(event) => setConvocarAlPublicar(event.target.checked)}
+              />
+              <span>
+                <span className="block text-sm font-medium text-ink-900">Convocar ya a quienes la deben</span>
+                <span className="block text-xs text-ink-500">
+                  {entraAlPlan
+                    ? 'Capacitación del plan: las obligaciones las crea el plan al aprobarse. Con el plan aún en borrador, no hay a quién convocar todavía.'
+                    : offering.kind === 'HYBRID'
+                    ? 'En esta jornada cada persona se apunta sola: no hace falta convocar, salvo que quieras citarlas tú.'
+                    : 'Cita a los que la deben y no están en otra jornada, hasta llenar el cupo. Es lo mismo que «Convocar a todos», sin el segundo paso.'}
+                </span>
+              </span>
+            </label>
+          ) : null}
           {/*
             AQUI SOLO SE ENSENA lo que se va a congelar; corregirlo se hace despues, sobre la cifra
             ya congelada (ver la nota de `ajusteOpen`). Publicar es una decision; corregir el

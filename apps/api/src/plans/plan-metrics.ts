@@ -24,6 +24,12 @@ export interface PlanItemFacts {
   enrolled: number;
   /** Cuantas terminaron la formacion (capacitados). */
   trained: number;
+  /**
+   * MISMA FORMACION, MISMA GENTE (2026-12-14, Decision #194): fechas para elegir o jornadas
+   * repetidas para el mismo grupo. Comparten los proyectados, asi que el plan los cuenta UNA vez.
+   * Grupos distintos (otra tajada, otra sede) se suman. Null = renglon suelto.
+   */
+  grupoDeFechas?: string | null;
 }
 
 export interface PlanMonthMetrics {
@@ -58,7 +64,29 @@ function percentage(numerator: number, denominator: number): number {
 export function computePlanMetrics(items: PlanItemFacts[]): PlanMetrics {
   const live = items.filter((item) => item.status !== 'CANCELLED');
   const executed = live.filter((item) => item.status === 'EXECUTED').length;
-  const projected = live.reduce((sum, item) => sum + (item.projectedSnapshot ?? 0), 0);
+  /*
+    LOS PROYECTADOS DE UN GRUPO DE FECHAS SE CUENTAN UNA VEZ. Tres fechas para elegir con el mismo
+    grupo de 30 personas son 30 proyectados, no 90: sumarlos dejaria la cobertura sin poder pasar
+    del 33% aunque se capacitara a todos. Se cuentan en el PRIMER renglon del grupo (por mes) y los
+    demas aportan 0; si sus congelados difieren, manda el mayor.
+  */
+  const proyectadosDe = new Map<string, number>();
+  const grupos = new Map<string, PlanItemFacts[]>();
+  for (const item of live) {
+    if (!item.grupoDeFechas) continue;
+    grupos.set(item.grupoDeFechas, [...(grupos.get(item.grupoDeFechas) ?? []), item]);
+  }
+  for (const item of live) {
+    if (!item.grupoDeFechas) {
+      proyectadosDe.set(item.itemId, item.projectedSnapshot ?? 0);
+      continue;
+    }
+    const delGrupo = [...(grupos.get(item.grupoDeFechas) ?? [])].sort((a, b) => a.plannedMonth - b.plannedMonth);
+    const cabeza = delGrupo[0];
+    const mayor = Math.max(...delGrupo.map((fila) => fila.projectedSnapshot ?? 0));
+    proyectadosDe.set(item.itemId, cabeza && cabeza.itemId === item.itemId ? mayor : 0);
+  }
+  const projected = live.reduce((sum, item) => sum + (proyectadosDe.get(item.itemId) ?? 0), 0);
   const trained = live.reduce((sum, item) => sum + item.trained, 0);
 
   const months = new Map<number, PlanMonthMetrics>();
@@ -72,7 +100,7 @@ export function computePlanMetrics(items: PlanItemFacts[]): PlanMetrics {
     };
     month.programmed += 1;
     month.executed += item.status === 'EXECUTED' ? 1 : 0;
-    month.projected += item.projectedSnapshot ?? 0;
+    month.projected += proyectadosDe.get(item.itemId) ?? 0;
     month.trained += item.trained;
     months.set(item.plannedMonth, month);
   }

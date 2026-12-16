@@ -24,6 +24,60 @@ abierto estaba repartido en siete documentos y saber que faltaba obligaba a leer
 
 ---
 
+## 2026-12-14 (tarde) a 2026-12-16 — CONVOCATORIAS, «QUIÉNES» Y TIPOS DE FORMACIÓN
+
+**SIN DESPLEGAR y sin guardar en git.** Todo está en dev. Producción sigue en `b6d18f2`. Dos
+migraciones pendientes: `20261216120000_exigencia_al_publicar` y `20261216150000_convoca_a_nuevos`
+(columnas nuevas, sin datos).
+Decisiones #191 a #204 en `CLAUDE.md`. Lo abierto, en `docs/PENDIENTES.md` §14.
+
+### Lo que se hizo
+
+- **Corte de «solo nuevos» con fecha** (#191) y **«A quién alcanza» / «Desde cuándo cuenta el
+  plazo» separados** (#201): cambiar el alcance de una regla viva funciona en los dos sentidos y
+  ya no se ignora en silencio. `alcance.ts`, `alcance-de-la-regla.mjs`.
+- **«Quiénes» y la convocatoria se mantienen separadas** (#192), con publicar y convocar en un botón.
+  Informe: `docs/informes/2026-12-14-quienes-y-convocatorias.pdf`.
+- **Convocatoria:** asistente que guía y no bloquea (#195), «Crear y guardar» / «Crear y
+  publicar»; «Cómo se hace»: «Jornada con fecha» o «Disponible: sin sesión», y dentro de la
+  jornada «Citación» o «Inscripción abierta» (#198, que corrige #193 y #197); varias jornadas
+  en una ventana; guía «¿Cuál elijo?». Guía PDF: `docs/informes/2026-12-15-guia-como-se-hace-una-convocatoria.pdf`.
+- **Aprendiz:** «Elige tu jornada» con las que le corresponden (#193) y el buscador encuentra todo
+  lo asignado (#196). **Plan en borrador:** proyectados de una misma gente contados una vez (#194).
+- **«Cómo va esta formación»** arriba de sus convocatorias (#196).
+- **Tipos «sin sesión»** (#199): tarjeta «Disponibilidad» (periodo, reabrir) en vez de «Programar»,
+  y «Agregar una jornada con fecha». La convocatoria en borrador ya no bloquea la apertura.
+- **«Quiénes» antes de publicar** (#199): una línea con lo que pasará y «Ajustar para esta
+  formación», que se guarda y se aplica al publicar. El cajón de publicar dice lo mismo (decía un
+  plazo falso) y solo pregunta por quienes la cursaban desde la versión 2.
+- **Configuración del tipo** (#200): ordenada como se hace una formación, nombres de la
+  convocatoria, «Cuenta para el plan anual» con pantalla (solo en tipos sin historia),
+  «Recordarla en su horario» (antes `isMicro` sin pantalla), sin «Cada cuánto vuelve» en el plan.
+- **Convocatoria sin sesión** muestra su periodo («Sin sesión · del 1 oct. al 31 oct.»).
+- **Quien llega después y quien no tiene jornada** (#202, #203, #204): casilla «Convocar también a quien
+  llegue a deberla después» en citación (tarea de cada hora), botón del aprendiz «Avisar que no tengo
+  jornada», «Faltan por convocar · la jornada ya pasó», y «A quién va» con «Quiénes» en una ventana.
+  Migración `20261216150000_convoca_a_nuevos` (columna apagada, sin datos).
+- **Guía para clientes por tipo:** `docs/informes/2026-12-16-guia-tipos-de-formacion.pdf` (HTML al lado).
+- **Documentos vivos puestos al día** para que no se contradigan: glosario (formas, alcance,
+  plazo mínimo, siete tipos, recordatorio), arquitectura, `modulos/formaciones/00, 01, 04, 06`,
+  LEEME de recorridos y guía de diseño.
+
+### Verificado
+
+- Unitarias 1.133/1.133. Recorridos nuevos en verde: `exigencia-al-publicar.mjs` (siete
+  situaciones), `tipo-del-plan.mjs`, `alcance-de-la-regla.mjs`. Vistos en pantalla: «Quiénes»,
+  cajón de publicar, tarjeta «Disponibilidad», configuración del tipo del plan y de la píldora.
+- La verificación completa (todos los recorridos + suite de pantalla) se lanzó sobre la versión
+  del 2026-12-16; ver su resultado en la sesión siguiente antes de desplegar.
+
+### Producción, revisada en solo lectura el 2026-12-16
+
+La inducción general está en `MANUAL` con plazo 2 (no se exige sola); la extraordinaria tiene
+plazo por defecto 1 día; la píldora admite programas. Ver PENDIENTES §14: se decide con el cliente.
+
+---
+
 ## 2026-12-14 — CONTRASEÑAS POR CÉDULA EN PRODUCCIÓN, ANTIGUOS CARGADOS TARDE Y CONVOCAR A OTRA PERSONA
 
 **Desplegado el mismo día** (ver el final de esta entrada). Una migración: `20261214120000_convocatoria_nombre` (columna nueva y opcional, sin datos).

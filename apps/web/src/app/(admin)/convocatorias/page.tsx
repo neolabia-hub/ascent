@@ -13,7 +13,6 @@ import {
   type OfferingStatus,
   type OfferingsPage,
 } from '@/lib/delivery-api';
-import { formatCalendarDate } from '@/lib/format';
 import { NewOfferingDrawer } from '@/components/modules/delivery/new-offering-drawer';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -24,7 +23,7 @@ import { StatusPill, type StatusPillKind } from '@/components/ui/status-pill';
 import { Table, TablePagination, TBody, Td, Th, THead, Tr } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
 import { motivoDelError } from '@/lib/api';
-import { NOMBRE_DE_LA_FORMA } from '@/lib/offering-kind';
+import { NOMBRE_DE_LA_FORMA, cuandoEsLaConvocatoria } from '@/lib/offering-kind';
 
 const STATUS_LABEL: Record<OfferingStatus, { kind: StatusPillKind; label: string }> = {
   DRAFT: { kind: 'neutral', label: 'BORRADOR' },
@@ -188,8 +187,7 @@ export default function ConvocatoriasPage() {
                       ) : null}
                     </Td>
                     <Td className="text-ink-700">
-                      {offering.scheduledDate ? formatCalendarDate(offering.scheduledDate) : 'Permanente'}
-                      {offering.startTime ? <span className="ml-1 text-xs text-ink-500">{offering.startTime}</span> : null}
+                      {cuandoEsLaConvocatoria(offering)}
                     </Td>
                     <Td className="text-ink-500">{offering.regional?.name ?? 'Todas'}</Td>
                     <Td className="text-right tabular-nums text-ink-700">{offering.projectedCount ?? '—'}</Td>
@@ -238,7 +236,7 @@ export default function ConvocatoriasPage() {
         onOpenChange={setDrawerOpen}
         autoPlan
         onCreated={(offering) => {
-          showToast({ kind: 'success', title: 'Convocatoria creada', description: `Quedo en borrador con el numero ${offering.code}.` });
+          showToast({ kind: 'success', title: 'Convocatoria creada', description: `Número ${offering.code}.` });
           router.push(`/convocatorias/${offering.id}`);
         }}
       />

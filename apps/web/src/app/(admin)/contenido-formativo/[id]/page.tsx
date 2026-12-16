@@ -46,6 +46,9 @@ import {
   uploadMedia,
 } from '@/lib/catalog-api';
 import { loQueExigeElTipo, quienDecide, readTypeConfig } from '@/lib/activity-type';
+import { getExigenciaAlPublicar, listActivityRequirements, type ExigenciaAlPublicar } from '@/lib/delivery-api';
+import { exigenciaDelTipo, resumenDeLaExigencia } from '@/lib/exigencia';
+import { Ayuda } from '@/components/ui/ayuda';
 import { ActivityCover } from '@/components/modules/activity-cover';
 import { ActivityPlanCard } from '@/components/modules/delivery/activity-plan-card';
 import { ActivityAudienceTab } from '@/components/modules/authoring/activity-audience-tab';
@@ -262,6 +265,23 @@ export default function ActividadDetallePage() {
   /** Una induccion de INGRESO no alcanza a quien ya lleva años: su induccion se hizo al entrar. */
   const esInduccionDeIngreso =
     activity !== null && readTypeConfig(activity.activityType.config).requiresBeforeHire;
+  /*
+    LO QUE PUBLICAR VA A EXIGIR, MIRADO Y NO SUPUESTO (2026-12-16). Antes se anunciaba siempre en
+    los tipos que se exigen solos, tambien al publicar la version 2 —cuando la regla ya existe y no
+    pasa nada— y con un plazo escrito a mano que no era el real. Ahora se mira si ya se exige y se
+    usa lo que de verdad aplicara el servidor: el ajuste de la formacion o lo del tipo.
+  */
+  const [alPublicar, setAlPublicar] = useState<{ yaSeExige: boolean; ajuste: ExigenciaAlPublicar | null } | null>(null);
+  const activityIdParaExigir = activity?.id ?? null;
+  useEffect(() => {
+    if (!publishOpen || !seExigiraSola || !activityIdParaExigir) {
+      setAlPublicar(null);
+      return;
+    }
+    void Promise.all([listActivityRequirements(activityIdParaExigir), getExigenciaAlPublicar(activityIdParaExigir)])
+      .then(([reglas, ajuste]) => setAlPublicar({ yaSeExige: reglas.length > 0, ajuste: ajuste.exigencia }))
+      .catch(() => setAlPublicar(null));
+  }, [publishOpen, seExigiraSola, activityIdParaExigir]);
 
   /** Lo que impide publicar HOY. Vacio = se puede publicar. */
   const faltaParaPublicar = version ? loQueFaltaParaPublicar(version.contents) : [];
@@ -1085,18 +1105,20 @@ export default function ActividadDetallePage() {
             lleva anos; una reinduccion es la obligacion anual de todos—, y pedirle al usuario que
             decida lo que el sistema ya sabe es una pregunta en la que se puede acertar mal.
           */}
-          {seExigiraSola ? (
-            <div className="rounded-lg border border-info bg-info-soft px-4 py-3">
-              <p className="text-sm font-medium text-info">
-                {esInduccionDeIngreso
-                  ? 'Al publicar se exigira a quien entre desde ahora'
-                  : 'Al publicar quedara exigida a toda la empresa'}
+          {seExigiraSola && alPublicar && !alPublicar.yaSeExige && activity ? (
+            <div className="rounded-lg border border-line bg-paper px-4 py-3">
+              <p className="flex items-center gap-1.5 text-sm font-medium text-ink-900">
+                Al publicar se exigirá sola
+                <Ayuda sobre="lo que se exigirá al publicar">
+                  {esInduccionDeIngreso
+                    ? 'Es una inducción de ingreso: se exige a quien ingrese a la empresa desde que se publica, según su fecha de ingreso. A quien ya estaba no se le exige, salvo que esta formación se haya ajustado a «todos».'
+                    : 'Se exige a toda la empresa y a quien entre después. No hay que marcar a nadie.'}{' '}
+                  Se puede ajustar antes de publicar, o después, en Quiénes.
+                </Ayuda>
               </p>
-              <p className="mt-1 text-sm text-ink-700">
-                {esInduccionDeIngreso
-                  ? 'Es una inducción de ingreso: cada persona que entre a partir de hoy la tendrá automaticamente, y vencerá el día antes de su fecha de ingreso. A quien ya lleva tiempo en la empresa NO se le exige, porque no esta ingresando: su inducción se hizo cuando entró. Lo que le toca cada año es la reinducción, que es otra formación.'
-                  : 'Se le exige a todo el mundo, también a quien ya esta, y a quien entre después. A la plantilla actual se le dan 30 días de plazo.'}{' '}
-                Se puede ajustar o retirar en Quiénes.
+              <p className="mt-0.5 text-sm text-ink-700">
+                {resumenDeLaExigencia(alPublicar.ajuste ?? exigenciaDelTipo(readTypeConfig(activity.activityType.config)))}
+                {alPublicar.ajuste ? ' · ajustado para esta formación' : ''}
               </p>
             </div>
           ) : null}
@@ -1118,8 +1140,10 @@ export default function ActividadDetallePage() {
             </div>
           ) : null}
 
+          {/* En la primera version nadie la esta cursando: la pregunta no decide nada (2026-12-16). */}
+          {activity?.versions.some((row) => row.status !== 'DRAFT') ? (
           <div>
-            <p className="mb-2 text-sm font-medium text-ink-900">Que pasa con quienes ya la estaban cursando</p>
+            <p className="mb-2 text-sm font-medium text-ink-900">Qué pasa con quienes ya la estaban cursando</p>
             <div className="space-y-2">
               {(Object.keys(MIGRATION_LABEL) as MigrationPolicy[]).map((policy) => (
                 <label
@@ -1144,6 +1168,7 @@ export default function ActividadDetallePage() {
               ))}
             </div>
           </div>
+          ) : null}
 
           {!canPublish ? (
             <Field htmlFor="p-justification" label="Justificación" required hint="La lee quien aprueba. Mínimo 10 caracteres.">

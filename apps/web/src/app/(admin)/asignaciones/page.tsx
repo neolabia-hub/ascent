@@ -106,6 +106,16 @@ export default function AsignacionesPage() {
 
   const [busy, setBusy] = useState(false);
   const [ruleOpen, setRuleOpen] = useState(false);
+  /*
+    AL ABRIR «NUEVO REQUISITO», LA LISTA DE AUDIENCIAS FRESCA (2026-12-16). Se cargaba con la pestaña
+    Audiencias, y si se cambiaba de pestaña justo despues de crear una, la respuesta llegaba tarde, se
+    descartaba (`vigente`) y el desplegable se quedaba sin la recien creada. Lo cazo la suite de
+    pantalla; a una persona rapida le pasaba igual.
+  */
+  useEffect(() => {
+    if (!ruleOpen) return;
+    void listAudiences().then(setAudiences).catch(() => undefined);
+  }, [ruleOpen]);
   const [ruleForm, setRuleForm] = useState({ audienceId: '', targetId: '', trigger: 'ON_HIRE' as RuleTrigger, dueDays: '8', everyMonths: '' });
   const [audienceOpen, setAudienceOpen] = useState(false);
   const [audienceForm, setAudienceForm] = useState({

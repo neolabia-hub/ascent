@@ -279,6 +279,36 @@ export default function PreferenciasPage() {
                 onChange={(e) => setSettings({ ...settings, notificationWeeklyCap: num(e.target.value, 1, 21, 5) })}
               />
             </Field>
+            <Field
+              htmlFor="pref-citar"
+              label="Citar automáticamente: revisar cada"
+              hint="Horas. 1 = cada hora."
+              ayuda="En las jornadas con citación que tienen marcado «Citar automáticamente», la plataforma revisa quién empezó a deberla después de publicarla (un ingreso nuevo, un cambio de cargo) y lo cita, si la jornada no ha pasado y hay cupo. Aquí se decide cada cuánto se hace esa revisión."
+            >
+              <Input
+                id="pref-citar"
+                type="number"
+                min={1}
+                max={24}
+                value={settings.citarNuevosCadaHoras ?? 1}
+                onChange={(e) => setSettings({ ...settings, citarNuevosCadaHoras: num(e.target.value, 1, 24, 1) })}
+              />
+            </Field>
+            <Field
+              htmlFor="pref-aviso-jornada"
+              label="Aviso «no tengo jornada»: uno cada"
+              hint="Días, por persona y formación."
+              ayuda="Quien debe una formación y no tiene jornada a la que ir puede avisar desde su tarjeta; le llega al responsable de la formación. Aquí se decide cada cuántos días puede volver a avisar por la misma formación, para que la bandeja del responsable no se llene."
+            >
+              <Input
+                id="pref-aviso-jornada"
+                type="number"
+                min={1}
+                max={30}
+                value={settings.avisoSinJornadaDias ?? 3}
+                onChange={(e) => setSettings({ ...settings, avisoSinJornadaDias: num(e.target.value, 1, 30, 3) })}
+              />
+            </Field>
           </div>
         )}
         <div className="mt-5 flex justify-end">

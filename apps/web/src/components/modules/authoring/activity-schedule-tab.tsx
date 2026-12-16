@@ -3,11 +3,12 @@
 import { CalendarDays, CalendarPlus, Info, MoreVertical } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, Fragment } from 'react';
 import { ApiError, motivoDelError } from '@/lib/api';
 import { listCatalog, listPickableUsers, type PickableUser } from '@/lib/admin-api';
 import {
   createOffering,
+  enrollOffering,
   duplicateOffering,
   getOffering,
   isOutdatedVersion,
@@ -20,14 +21,18 @@ import {
   type OfferingKind,
   type OfferingListItem,
 } from '@/lib/delivery-api';
-import { NOMBRE_DE_LA_FORMA } from '@/lib/offering-kind';
+import { NOMBRE_DE_LA_FORMA, cuandoEsLaConvocatoria } from '@/lib/offering-kind';
 import type { Modality } from '@/lib/catalog-api';
 import type { ActivityTypeConfig } from '@/lib/activity-type';
-import { formatCalendarDate, monthName } from '@/lib/format';
+import { monthName } from '@/lib/format';
 import {
   convocatoriaExistente,
   cuerpoDeConvocatoria,
   loQueFaltaEnLaConvocatoria,
+  convocatoriasDeLasOtrasFechas,
+  AsistenteDeConvocatoria,
+  bloqueosDeLaConvocatoria,
+  hoyEnBogota,
   nuevaConvocatoria,
   quienDictoLaAnterior,
   OfferingForm,
@@ -43,6 +48,8 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusPill } from '@/components/ui/status-pill';
 import { useToast } from '@/components/ui/toast';
+import { ComoVaLaFormacion } from './como-va-la-formacion';
+import { TarjetaDisponibilidad } from './tarjeta-disponibilidad';
 
 /**
  * CONVOCATORIAS de una formacion: cuando se dicta, donde, quien y a quienes atiende.
@@ -203,6 +210,12 @@ export function ActivityScheduleTab({
 
   const falta = loQueFaltaEnLaConvocatoria(form);
 
+  /** Una jornada con fecha (presencial o en vivo) en una formacion «sin sesion»: el formulario ya en «Jornada con fecha». */
+  const abrirJornadaPresencial = () => {
+    setForm({ ...nuevaConvocatoria(typeConfig, activityModality, heredaEjecutor()), kind: 'EVENT', startTime: '08:00', endTime: '12:00' });
+    setCreating(true);
+  };
+
   const cerrarFormulario = () => {
     setCreating(false);
     setEditing(null);
@@ -247,13 +260,58 @@ export function ActivityScheduleTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const submit = async () => {
+  /** Crear, publicar y convocar en un paso (2026-12-14): el mismo boton que en Convocatorias. */
+  const [publicando, setPublicando] = useState(false);
+  /*
+    CONVOCAR AL PUBLICAR, solo donde tiene sentido. En una capacitacion del PLAN las obligaciones
+    las crea el plan al aprobarse (Decision #76): con el plan en borrador no hay a quien convocar, y
+    convocar «a todos» citaria a gente que todavia no la debe. Ahi se publica y se convoca despues.
+  */
+  const convocaAlPublicar = (kind: OfferingKind) => kind === 'EVENT' && !typeConfig.participatesInPlan;
+  const publicarYConvocar = async (offeringId: string, kind: OfferingKind) => {
+    try {
+      const pub = await publishOffering(offeringId, {});
+      if (!pub.executed) {
+        showToast({ kind: 'info', title: 'Enviada a aprobación', description: 'Un administrador debe autorizar la publicación.' });
+      } else if (convocaAlPublicar(kind)) {
+        const r = await enrollOffering(offeringId, { allAssigned: true });
+        showToast({
+          kind: r.sinCupo > 0 ? 'warning' : 'success',
+          title: `Publicada: ${r.enrolled} ${r.enrolled === 1 ? 'persona convocada' : 'personas convocadas'}`,
+          description: r.sinCupo > 0 ? `Faltan ${r.sinCupo} por cupo: programa otra jornada.` : undefined,
+        });
+      } else {
+        showToast({
+          kind: 'success',
+          title: 'Publicada',
+          description: kind === 'HYBRID' ? 'Quienes la deben ya pueden elegirla.' : 'Los proyectados quedaron congelados.',
+        });
+      }
+    } catch (error) {
+      // Con el contenido en borrador, decir QUE va a pasar y no solo que no se pudo (2026-12-14).
+      const sinContenido = error instanceof ApiError && error.code === 'VERSION_NOT_PUBLISHED';
+      showToast({
+        kind: 'warning',
+        title: 'Guardada en borrador, sin publicar',
+        description: sinContenido
+          ? kind === 'PERMANENT'
+            ? 'El contenido todavía está en borrador. Cuando lo publiques, esta convocatoria se abre sola.'
+            : 'El contenido todavía está en borrador. Publícalo y después publica la convocatoria.'
+          : error instanceof ApiError
+            ? error.message
+            : undefined,
+      });
+    }
+  };
+  const submit = async (publicar = false) => {
     if (!versionId) return;
     setBusy(true);
+    setPublicando(publicar);
     try {
       if (editing) {
         await updateOffering(editing.id, cuerpoDeConvocatoria(form));
-        showToast({ kind: 'success', title: 'Convocatoria corregida' });
+        if (publicar && editing.status === 'DRAFT') await publicarYConvocar(editing.id, form.kind);
+        else showToast({ kind: 'success', title: 'Convocatoria corregida' });
       } else {
         const creada = await createOffering(cuerpoDeConvocatoria(form, versionId));
         /*
@@ -263,20 +321,38 @@ export function ActivityScheduleTab({
 
           El mes sale de la fecha de la jornada, igual que lo deduce el servidor cuando entra sola.
         */
-        let entroAlPlan = false;
-        if (planVivo && form.scheduledDate) {
-          await addPlanItem(planVivo.id, {
-            offeringId: creada.id,
-            plannedMonth: Number(form.scheduledDate.slice(5, 7)),
-            justification: motivoDelPlan.trim(),
-          });
-          entroAlPlan = true;
+        // Las otras fechas para elegir, con lo mismo salvo lo de cada turno.
+        const otras = [];
+        for (const valor of convocatoriasDeLasOtrasFechas(form)) {
+          otras.push(await createOffering(cuerpoDeConvocatoria(valor, versionId)));
         }
-        showToast({
-          kind: 'success',
-          title: entroAlPlan ? `Convocatoria creada y agregada al plan ${planVivo?.year}` : 'Convocatoria creada en borrador',
-          description: 'Al publicarla se congelan sus proyectados.',
-        });
+        const todas = [{ oferta: creada, fecha: form.scheduledDate }, ...otras.map((oferta, i) => ({ oferta, fecha: convocatoriasDeLasOtrasFechas(form)[i]?.scheduledDate ?? '' }))];
+        let entroAlPlan = false;
+        if (planVivo) {
+          for (const { oferta, fecha } of todas) {
+            if (!fecha) continue;
+            await addPlanItem(planVivo.id, {
+              offeringId: oferta.id,
+              plannedMonth: Number(fecha.slice(5, 7)),
+              justification: motivoDelPlan.trim(),
+            });
+            entroAlPlan = true;
+          }
+        }
+        if (publicar) {
+          for (const { oferta } of todas) await publicarYConvocar(oferta.id, oferta.kind);
+        } else {
+          showToast({
+            kind: 'success',
+            title:
+              todas.length > 1
+                ? `${todas.length} fechas creadas en borrador`
+                : entroAlPlan
+                  ? `Convocatoria creada y agregada al plan ${planVivo?.year}`
+                  : 'Convocatoria creada en borrador',
+            description: 'Al publicarla se congelan sus proyectados.',
+          });
+        }
       }
       cerrarFormulario();
       await load();
@@ -398,16 +474,39 @@ export function ActivityScheduleTab({
 
   return (
     <div className="space-y-6">
+      <ComoVaLaFormacion activityId={activityId} recargar={rows?.length ?? 0} />
+      {/*
+        FORMACIONES «SIN SESION» (2026-12-14): su convocatoria la crea la plataforma al publicar. Lo
+        que se ve primero es su disponibilidad, no un boton de programar que invita a duplicarla. Lo
+        decide el TIPO (Configuracion > Tipos de formacion), no el nombre de la formacion.
+      */}
+      {esPermanente && rows ? (
+        <TarjetaDisponibilidad
+          activityId={activityId}
+          exigeSola={typeConfig.defaultAssignmentMode === 'ON_HIRE'}
+          rows={rows} sinPublicar={sinPublicar} versionId={versionId} modality={activityModality} onCambio={load} />
+      ) : null}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="font-display text-lg font-semibold text-ink-900">Convocatorias</h2>
-          <p className="mt-1 text-sm text-ink-500">Cada vez que esta formación se dicta o se abre, es una convocatoria.</p>
+          <p className="mt-1 text-sm text-ink-500">
+            {esPermanente
+              ? 'Además de la disponible sin sesión, puedes agregar una jornada con fecha, presencial o en vivo: una bienvenida a un grupo, una práctica con instructor, una charla por videollamada.'
+              : 'Cada vez que esta formación se dicta o se abre, es una convocatoria.'}
+          </p>
         </div>
         {!creating ? (
-          <Button onClick={() => setCreating(true)}>
-            <CalendarPlus size={16} />
-            Programar
-          </Button>
+          esPermanente ? (
+            <Button variant="outline" onClick={abrirJornadaPresencial}>
+              <CalendarPlus size={16} />
+              Agregar una jornada con fecha
+            </Button>
+          ) : (
+            <Button onClick={() => setCreating(true)}>
+              <CalendarPlus size={16} />
+              Programar
+            </Button>
+          )
         ) : null}
       </div>
 
@@ -417,7 +516,7 @@ export function ActivityScheduleTab({
         ano; lo que no se puede es ABRIRLA a la gente. Sin esta linea, alguien programa, se va, y
         descubre el limite al pulsar publicar.
       */}
-      {sinPublicar ? (
+      {sinPublicar && !esPermanente ? (
         <p className="flex items-start gap-2 rounded-lg border border-line-strong bg-paper px-4 py-3 text-sm text-ink-700">
           <Info size={15} className="mt-0.5 shrink-0 text-ink-500" strokeWidth={2} />
           <span>
@@ -435,7 +534,7 @@ export function ActivityScheduleTab({
         exigida la ve con candado y no puede empezarla. Es el estado roto mas facil de alcanzar
         —publicar y marcharse— y no habia nada en pantalla que lo dijera.
       */}
-      {sinAbrir ? (
+      {sinAbrir && !esPermanente ? (
         <section className="card border-warn bg-warn-soft p-5">
           <h3 className="font-display text-base font-semibold text-warn">Todavía nadie puede hacerla</h3>
           <p className="mt-1 text-sm text-ink-700">
@@ -522,7 +621,7 @@ export function ActivityScheduleTab({
           <p className="mb-5 mt-1 text-sm text-ink-500">
             {editing
               ? 'Se corrige mientras esta en borrador. Publicada, solo se ajusta la logistica.'
-              : 'Queda en borrador. Al publicarla se congelan sus proyectados y se puede convocar gente.'}
+              : 'Guárdala en borrador, o créala y publícala en un solo paso.'}
           </p>
 
           <OfferingForm
@@ -533,17 +632,10 @@ export function ActivityScheduleTab({
             suggestedAreaId={null}
             soloLogistica={editing !== null && editing.status !== 'DRAFT'}
             activityVersionId={versionId}
+            activityId={activityId}
+            esEdicion={editing !== null}
+            sinOpcionSinSesion={esPermanente && editing === null}
           />
-
-          {falta.length > 0 ? (
-            <ul className="mt-4 space-y-1 rounded-md bg-warn-soft px-3 py-2">
-              {falta.map((linea) => (
-                <li key={linea} className="text-sm text-warn">
-                  {linea}
-                </li>
-              ))}
-            </ul>
-          ) : null}
 
           {/*
             LA NOVEDAD DEL PLAN, aqui y no en otra pantalla. Solo al CREAR y solo con el plan vivo:
@@ -591,22 +683,48 @@ export function ActivityScheduleTab({
             )
           ) : null}
 
-          <p className="mt-4 rounded-md bg-info-soft px-3 py-2 text-sm text-info">
-            Los proyectados NO se escriben a mano: se derivan de a quienes atiende y se congelan al publicar.
-            {planVivo && !editing ? ` Al crearla entra en el plan ${planVivo.year}.` : ''}
-          </p>
-
-          <div className="mt-4 flex justify-end gap-2">
+          <div className="mt-4">
+            <AsistenteDeConvocatoria
+              value={form}
+              titulo={editing && editing.status !== 'DRAFT' ? 'Revisión de la jornada' : 'Antes de publicar'}
+            />
+          </div>
+          {planVivo && !editing ? <p className="mt-2 text-xs text-ink-500">Al crearla entra en el plan {planVivo.year}.</p> : null}
+          {!editing || editing.status === 'DRAFT' ? (
+            <p className="mt-3 text-right text-xs text-ink-500">
+              {convocaAlPublicar(form.kind)
+                ? 'Publicar también cita a quienes la deben y no están en otra jornada, hasta llenar el cupo.'
+                : form.kind === 'HYBRID'
+                  ? 'Al publicar, quienes la deben pueden elegirla en sus pendientes.'
+                  : 'Al publicar se congelan los proyectados.'}
+            </p>
+          ) : null}
+          <div className="mt-2 flex justify-end gap-2">
             <Button variant="ghost" onClick={cerrarFormulario} disabled={busy}>
               Cancelar
             </Button>
             <Button
-              onClick={() => void submit()}
-              loading={busy}
-              disabled={falta.length > 0 || (planVivo !== null && !editing && motivoDelPlan.trim().length < 10)}
+              variant={editing && editing.status !== 'DRAFT' ? 'primary' : 'outline'}
+              onClick={() => void submit(false)}
+              loading={busy && !publicando}
+              disabled={busy || falta.length > 0 || (planVivo !== null && !editing && motivoDelPlan.trim().length < 10)}
             >
-              {editing ? 'Guardar cambios' : 'Crear convocatoria'}
+              {editing ? (editing.status === 'DRAFT' ? 'Guardar' : 'Guardar cambios') : 'Crear y guardar'}
             </Button>
+            {editing && editing.status !== 'DRAFT' ? null : (
+              <Button
+                onClick={() => void submit(true)}
+                loading={busy && publicando}
+                disabled={
+                  busy ||
+                  falta.length > 0 ||
+                  bloqueosDeLaConvocatoria(form, hoyEnBogota()).impidePublicar ||
+                  (planVivo !== null && !editing && motivoDelPlan.trim().length < 10)
+                }
+              >
+                {editing ? 'Guardar y publicar' : 'Crear y publicar'}
+              </Button>
+            )}
           </div>
         </section>
       ) : null}
@@ -629,8 +747,13 @@ export function ActivityScheduleTab({
         </div>
       ) : (
         <ul className="space-y-2">
-          {rows.map((offering) => (
-            <li key={offering.id} className="flex items-stretch gap-2">
+          {ordenarPorGrupo(rows).map((offering) => {
+            const grupo = grupoDeFechas(rows, offering);
+            const encabezado = grupo && grupo[0]?.id === offering.id ? grupo : null;
+            return (
+            <Fragment key={offering.id}>
+            {encabezado ? <EncabezadoDeFechas fechas={encabezado} /> : null}
+            <li className={cn('flex items-stretch gap-2', grupo ? 'ml-4 border-l-2 border-line pl-3' : '')}>
               <Link href={`/convocatorias/${offering.id}?desde=formacion`} className="focus-ring card card-hover flex flex-1 items-center gap-4 p-4">
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium text-ink-900">
@@ -638,7 +761,7 @@ export function ActivityScheduleTab({
                     {offering.code} · {kindLabel(offering.kind)}
                   </p>
                   <p className="mt-0.5 truncate text-sm text-ink-500">
-                    {offering.scheduledDate ? formatCalendarDate(offering.scheduledDate) : 'Sin fecha, disponible en su ventana'}
+                    {cuandoEsLaConvocatoria(offering)}
                     {offering.regional ? ` · ${offering.regional.name}` : ''}
                     {offering.location ? ` · ${offering.location}` : ''}
                     {` · ${offering._count.enrollments} inscritos`}
@@ -736,7 +859,9 @@ export function ActivityScheduleTab({
                 )}
               </Popover>
             </li>
-          ))}
+            </Fragment>
+            );
+          })}
         </ul>
       )}
     </div>
@@ -785,3 +910,83 @@ function statusLabel(status: string): string {
   };
   return map[status] ?? status;
 }
+
+/*
+  FECHAS PARA ELEGIR, AGRUPADAS (2026-12-14, pedido del cliente). Las fechas para elegir con el mismo
+  grupo (alcance, o sede si no tiene) son UNA oferta en varias fechas: se pintan juntas, bajo un
+  encabezado que dice cuantos se apuntaron y cuantos faltan por elegir, en vez de tres filas que
+  repiten «30 proyectados» y obligan a sumar a ojo. Es solo la vista: no hay entidad nueva.
+*/
+function claveDeGrupo(offering: OfferingListItem): string | null {
+  if (offering.kind !== 'HYBRID' || offering.status === 'CANCELLED') return null;
+  return `${offering.audienceId ?? `sede:${offering.regional?.id ?? 'todas'}`}`;
+}
+
+const momento = (row: OfferingListItem) => `${row.scheduledDate?.slice(0, 10) ?? ''} ${row.startTime ?? ''}`;
+const diasEntre = (a: string, b: string) => Math.abs(new Date(b).getTime() - new Date(a).getTime()) / 86_400_000;
+
+/**
+ * Los grupos de fechas: misma clave y fechas CERCANAS. Si entre una fecha y la siguiente hay mas de
+ * 30 dias, es otra campaña (la de agosto y la de octubre no son la misma oferta) y abre otro grupo.
+ */
+function gruposDeFechas(rows: OfferingListItem[]): OfferingListItem[][] {
+  const porClave = new Map<string, OfferingListItem[]>();
+  for (const row of rows) {
+    const clave = claveDeGrupo(row);
+    if (clave) porClave.set(clave, [...(porClave.get(clave) ?? []), row]);
+  }
+  const grupos: OfferingListItem[][] = [];
+  for (const miembros of porClave.values()) {
+    const ordenados = [...miembros].sort((a, b) => momento(a).localeCompare(momento(b)));
+    let actual: OfferingListItem[] = [];
+    for (const row of ordenados) {
+      const anterior = actual[actual.length - 1];
+      if (anterior && anterior.scheduledDate && row.scheduledDate && diasEntre(anterior.scheduledDate, row.scheduledDate) > 30) {
+        grupos.push(actual);
+        actual = [];
+      }
+      actual.push(row);
+    }
+    if (actual.length) grupos.push(actual);
+  }
+  return grupos.filter((grupo) => grupo.length > 1);
+}
+
+function grupoDeFechas(rows: OfferingListItem[], offering: OfferingListItem): OfferingListItem[] | null {
+  return gruposDeFechas(rows).find((grupo) => grupo.some((row) => row.id === offering.id)) ?? null;
+}
+
+/** Junta los miembros de cada grupo donde aparece el primero, sin mover lo demas. */
+function ordenarPorGrupo(rows: OfferingListItem[]): OfferingListItem[] {
+  const grupos = gruposDeFechas(rows);
+  const vistos = new Set<string>();
+  const salida: OfferingListItem[] = [];
+  for (const row of rows) {
+    if (vistos.has(row.id)) continue;
+    const grupo = grupos.find((g) => g.some((miembro) => miembro.id === row.id)) ?? [row];
+    for (const miembro of grupo) {
+      vistos.add(miembro.id);
+      salida.push(miembro);
+    }
+  }
+  return salida;
+}
+
+function EncabezadoDeFechas({ fechas }: { fechas: OfferingListItem[] }) {
+  const grupo = Math.max(0, ...fechas.map((fecha) => fecha.projectedCount ?? 0));
+  const apuntados = fechas.reduce((suma, fecha) => suma + fecha._count.enrollments, 0);
+  const sinElegir = Math.max(0, grupo - apuntados);
+  return (
+    <li className="flex flex-wrap items-baseline justify-between gap-2 pt-2">
+      <p className="text-sm font-semibold text-ink-900">
+        Fechas para elegir · {fechas.length} fechas
+        <span className="ml-2 text-xs font-normal text-ink-500">el mismo grupo{grupo ? ` de ${grupo} personas` : ''}</span>
+      </p>
+      <p className="text-xs text-ink-700">
+        {apuntados} {apuntados === 1 ? 'apuntada' : 'apuntadas'}
+        {grupo ? ` · ${sinElegir} sin elegir` : ''}
+      </p>
+    </li>
+  );
+}
+

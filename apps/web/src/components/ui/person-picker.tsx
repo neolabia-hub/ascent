@@ -1,7 +1,8 @@
 'use client';
 
 import { ChevronDown, Search, UserRound, X } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { cn } from './cn';
 
 export interface PersonOption {
@@ -49,13 +50,53 @@ export function PersonPicker({
   const containerRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
+  const listaRef = useRef<HTMLDivElement>(null);
+  /*
+    DENTRO DE UNA VENTANA O UN CAJON, LA LISTA SALE POR ENCIMA (2026-12-14, pedido del cliente).
+    Debajo del campo, con `absolute`, alargaba el cuerpo de la ventana y obligaba a desplazarse para
+    ver las opciones. Se dibuja sobre la caja de la ventana (que no recorta), pegada al campo: abajo
+    si cabe, arriba si no. Fuera de ventanas se queda como siempre.
+  */
+  const [ancla, setAncla] = useState<{ caja: HTMLElement; estilo: CSSProperties } | null>(null);
+  useLayoutEffect(() => {
+    if (!open) {
+      setAncla(null);
+      return;
+    }
+    const caja = containerRef.current?.closest('[role="dialog"]') as HTMLElement | null;
+    if (!caja) return;
+    const colocar = () => {
+      const campo = containerRef.current?.getBoundingClientRect();
+      const marco = caja.getBoundingClientRect();
+      if (!campo) return;
+      const cabeAbajo = window.innerHeight - campo.bottom > 340;
+      setAncla({
+        caja,
+        estilo: {
+          position: 'absolute',
+          left: campo.left - marco.left,
+          width: campo.width,
+          zIndex: 60,
+          ...(cabeAbajo ? { top: campo.bottom - marco.top + 4 } : { bottom: marco.bottom - campo.top + 4 }),
+        },
+      });
+    };
+    colocar();
+    window.addEventListener('resize', colocar);
+    window.addEventListener('scroll', colocar, true);
+    return () => {
+      window.removeEventListener('resize', colocar);
+      window.removeEventListener('scroll', colocar, true);
+    };
+  }, [open]);
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+      const dentro = containerRef.current?.contains(event.target as Node) || listaRef.current?.contains(event.target as Node);
+      if (!dentro) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false);
@@ -151,7 +192,13 @@ export function PersonPicker({
       </button>
 
       {open ? (
-        <div className="absolute z-30 mt-1 w-full overflow-hidden rounded-lg border border-line bg-surface shadow-lg">
+        (() => {
+          const lista = (
+        <div
+          ref={listaRef}
+          style={ancla?.estilo}
+          className={cn('overflow-hidden rounded-lg border border-line bg-surface shadow-lg', ancla ? '' : 'absolute z-30 mt-1 w-full')}
+        >
           <div className="flex items-center gap-2 border-b border-line px-3 py-2">
             <Search size={14} className="shrink-0 text-ink-500" strokeWidth={2} />
             <input
@@ -208,6 +255,9 @@ export function PersonPicker({
             </button>
           ) : null}
         </div>
+          );
+          return ancla ? createPortal(lista, ancla.caja) : lista;
+        })()
       ) : null}
     </div>
   );

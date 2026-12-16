@@ -49,7 +49,9 @@ async function montarJornada(request: APIRequestContext, suffix: string) {
   await post(`/offerings/${conv.id}/publish`, { confirm: true });
 
   const cargo = ((await get('/catalogs/job-titles')) as Array<{ id: string; active: boolean }>).find((c) => c.active);
-  const area = ((await get('/catalogs/areas')) as Array<{ id: string; active: boolean }>).find((a) => a.active);
+  // Un area PROPIA: si la prueba toma una existente, una regla de «Quiénes» sobre ella le daria la
+  // formacion sola a la persona, y ya no habria nada que exigir al convocarla.
+  const area = (await post('/catalogs/areas', { code: `E2E_OTRA_${suffix}`, name: `Area convocar otra E2E${suffix}` })) as { id: string };
   const persona = (await post('/users', {
     documentNumber: `69${suffix}`,
     fullName: `Recien ingresada E2E${suffix}`,

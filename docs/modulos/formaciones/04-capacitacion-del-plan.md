@@ -20,7 +20,11 @@ issuesCertificate: true       defaultOfferingKind: EVENT
 participatesInPlan: true
 ```
 
-Es la única con `participatesInPlan: true`, y eso cambia tres cosas del comportamiento normal.
+Es el tipo que trae la semilla con `participatesInPlan: true`, y eso cambia tres cosas del
+comportamiento normal. Desde el 2026-12-16 la casilla tiene pantalla («Cuenta para el plan anual»):
+una empresa puede tener varios tipos del plan, con el nombre que quiera, y todos van al mismo plan
+anual. Solo se cambia en un tipo sin historia (Decisión #200). En estos tipos la configuración no
+ofrece «Cada cuánto vuelve»: la del año siguiente se programa en el plan de ese año.
 
 ## 3. La obligación la dispara EL PLAN, no un requisito (Decisión #76)
 

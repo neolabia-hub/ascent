@@ -1,8 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import {
   activityTypeConfigSchema,
   audienceRuleSchema,
+  exigenciaAlPublicarSchema,
   PLAZO_INDUCCION_DE_INGRESO,
   PLAZO_MINIMO_DE_INGRESO,
   tenantSettingsSchema,
@@ -565,7 +566,7 @@ export class VersioningService {
     try {
       const activity = await this.prisma.scoped.activity.findUnique({
         where: { id: activityId },
-        select: { activityType: { select: { config: true } } },
+        select: { exigenciaAlPublicar: true, activityType: { select: { config: true } } },
       });
       const config = activityTypeConfigSchema.partial().safeParse(activity?.activityType.config ?? {});
       if (!config.success || config.data.defaultAssignmentMode !== 'ON_HIRE') return;
@@ -587,6 +588,28 @@ export class VersioningService {
       // que decidiera algo que el sistema ya sabe, y cada pregunta que sobra es una en la que se
       // puede acertar mal.
       const esInduccionDeIngreso = config.data.requiresBeforeHire === true;
+
+      /*
+        LO AJUSTADO PARA ESTA FORMACION, si alguien lo ajusto antes de publicar (Decision #199): manda
+        sobre lo del tipo, que es solo el defecto. Se vacia al aplicarlo; desde ahi, lo que se ajusta
+        es la regla viva.
+      */
+      const propia = exigenciaAlPublicarSchema.safeParse(activity?.exigenciaAlPublicar ?? null);
+      if (propia.success) {
+        await this.assignments.setActivityRequirement(actor, {
+          activityId,
+          scope: audienceRuleSchema.parse({}),
+          trigger: propia.data.trigger,
+          dueDaysAfterTrigger: propia.data.dueDaysAfterTrigger,
+          everyMonths: propia.data.fixedDate ? null : propia.data.everyMonths,
+          fixedDate: propia.data.fixedDate,
+          recurrenceAnchor: propia.data.recurrenceAnchor ?? 'COMPLETED',
+          soloNuevos: propia.data.alcance === 'NUEVOS',
+          alcance: propia.data.alcance,
+        });
+        await this.prisma.scoped.activity.update({ where: { id: activityId }, data: { exigenciaAlPublicar: Prisma.DbNull } });
+        return;
+      }
 
       await this.assignments.setActivityRequirement(actor, {
         activityId,

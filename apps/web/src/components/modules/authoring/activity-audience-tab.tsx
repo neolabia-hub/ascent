@@ -1,6 +1,7 @@
 'use client';
 
 import { Info, ShieldCheck, ShieldOff, ShieldX, SlidersHorizontal, UserPlus, Users } from 'lucide-react';
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { exigenciaInicial, quienDecide, type ActivityTypeConfig } from '@/lib/activity-type';
 import { listCatalog, listPickableUsers, nombreConRama, type CatalogRow, type PickableUser } from '@/lib/admin-api';
@@ -8,6 +9,9 @@ import {
   createAssignments,
   EMPTY_RULE,
   listActivityRequirements,
+  getExigenciaAlPublicar,
+  guardarExigenciaAlPublicar,
+  type ExigenciaAlPublicar,
   listAssignments,
   todasLasObligacionesDeLaFormacion,
   previewAudience,
@@ -20,6 +24,8 @@ import {
   type AudienceRule,
 } from '@/lib/delivery-api';
 import { formatDate } from '@/lib/format';
+import { exigenciaDelTipo, resumenDeLaExigencia } from '@/lib/exigencia';
+import { Ayuda } from '@/components/ui/ayuda';
 import { EximirObligacion } from '@/components/modules/admin/eximir-obligacion';
 import { SinFechaDeIngreso } from '@/components/modules/admin/sin-fecha-de-ingreso';
 import { cn } from '@/components/ui/cn';
@@ -75,6 +81,9 @@ const COMO_SE_REPITE: Record<ModoRepite, string> = {
   ANUAL: 'CAMPANA: todos vencen el mismo día, sea cuando sea que la hicieran.',
   MESES: 'ANIVERSARIO: cada persona vence en su propia fecha, contada desde que la completo.',
 };
+
+/** Marca del panel de ajuste cuando lo que se ajusta es lo que se aplicara al publicar. */
+const AL_PUBLICAR = 'al-publicar';
 
 export function ActivityAudienceTab({
   activityId,
@@ -143,6 +152,8 @@ export function ActivityAudienceTab({
         ? typeConfig.defaultRecurrenceAnchor === 'HIRE' ? 'INGRESO' : typeConfig.defaultRecurrenceAnchor === 'INDUCTION' ? 'INDUCCION' : 'MESES'
         : 'NO') as ModoRepite,
     fixedDate: typeConfig.defaultAnnualDate ?? '',
+    /** A quien alcanza: solo los nuevos (desde que se exigio) o tambien los que ya estan. */
+    alcance: 'TODOS' as 'NUEVOS' | 'TODOS',
   });
   const [novedad, setNovedad] = useState('');
   /** El requisito que se esta corrigiendo, si hay alguno. */
@@ -167,6 +178,16 @@ export function ActivityAudienceTab({
     no le crea otra.
   */
   const [grupoAbierto, setGrupoAbierto] = useState(false);
+  /*
+    COMO SE EXIGIRA AL PUBLICAR, ajustado para ESTA formacion (2026-12-16, Decision #199).
+
+    En los tipos que se exigen solos, lo del tipo es el defecto. Si esta formacion necesita otra
+    cosa, se ajusta ANTES de publicar —con los mismos campos de «Ajustar»— y el servidor lo aplica
+    al publicar. Antes habia que publicarla con lo del tipo y corregir despues, y en ese rato ya se
+    exigia de una forma que no era la que se queria.
+  */
+  const [alPublicar, setAlPublicar] = useState<ExigenciaAlPublicar | null>(null);
+  const ajustandoAlPublicar = ajustando === AL_PUBLICAR;
   /**
    * Si lo que se AJUSTA es una regla de grupo. Se guarda al abrir el ajuste y no se deduce del
    * alcance que se esta editando: si se dedujera, desmarcar todos los campos convertiria el ajuste
@@ -174,6 +195,17 @@ export function ActivityAudienceTab({
    */
   const [ajustandoGrupo, setAjustandoGrupo] = useState(false);
   const porGrupo = decide === 'TODOS' && (grupoAbierto || (ajustando !== null && ajustandoGrupo));
+
+  // Lo ajustado para publicar solo importa antes de publicar y en los tipos que se exigen solos.
+  useEffect(() => {
+    if (decide !== 'TODOS' || hayContenidoPublicado || esDelPlan) {
+      setAlPublicar(null);
+      return;
+    }
+    void getExigenciaAlPublicar(activityId)
+      .then((respuesta) => setAlPublicar(respuesta.exigencia))
+      .catch(() => setAlPublicar(null));
+  }, [activityId, decide, hayContenidoPublicado, esDelPlan]);
 
   /** Obligaciones sueltas: el atajo para cuando no hay regla que lo cubra. */
   const [manual, setManual] = useState<{ userIds: string[]; dueAt: string }>({ userIds: [], dueAt: '' });
@@ -279,6 +311,28 @@ export function ActivityAudienceTab({
   const exigir = async () => {
     setBusy(true);
     try {
+      if (ajustandoAlPublicar) {
+        const guardada = await guardarExigenciaAlPublicar(activityId, {
+          trigger: plazo.trigger,
+          dueDaysAfterTrigger: Number(plazo.dias || 0),
+          everyMonths:
+            (plazo.modoRepite === 'MESES' || plazo.modoRepite === 'INGRESO' || plazo.modoRepite === 'INDUCCION') && plazo.everyMonths
+              ? Number(plazo.everyMonths)
+              : null,
+          fixedDate: plazo.modoRepite === 'ANUAL' && plazo.fixedDate ? plazo.fixedDate : null,
+          recurrenceAnchor:
+            plazo.modoRepite === 'INGRESO' ? 'HIRE' : plazo.modoRepite === 'INDUCCION' ? 'INDUCTION' : 'COMPLETED',
+          alcance: plazo.alcance,
+        });
+        setAlPublicar(guardada.exigencia);
+        setAjustando(null);
+        showToast({
+          kind: 'success',
+          title: 'Ajuste guardado',
+          description: 'Se aplicará al publicar el contenido. Hasta entonces no se le exige a nadie.',
+        });
+        return;
+      }
       const result = await setActivityRequirement(activityId, {
         // El grupo NUNCA viaja vacio (el boton lo impide): vacio seria «toda la empresa» y pisaria
         // la regla automatica en vez de crear otra al lado.
@@ -292,6 +346,7 @@ export function ActivityAudienceTab({
         fixedDate: plazo.modoRepite === "ANUAL" && plazo.fixedDate ? plazo.fixedDate : null,
         recurrenceAnchor:
           plazo.modoRepite === 'INGRESO' ? 'HIRE' : plazo.modoRepite === 'INDUCCION' ? 'INDUCTION' : 'COMPLETED',
+        alcance: plazo.alcance,
         reason: novedad.trim() || null,
       });
       setNovedad('');
@@ -314,7 +369,9 @@ export function ActivityAudienceTab({
           ? reach !== null
             ? `${reach} personas quedan en el alcance. Sus obligaciones nacen al aprobar el plan.`
             : 'Sus obligaciones nacen al aprobar el plan.'
-          : result.created > 0
+          : (result.retiradas ?? 0) > 0
+            ? `Se retiró lo pendiente a ${result.retiradas} ${result.retiradas === 1 ? 'persona antigua' : 'personas antiguas'}: ahora es solo para los nuevos.`
+            : result.created > 0
             ? `Nacieron ${result.created} obligaciones para quienes ya estan.`
             : plazo.modoRepite === 'INGRESO' || plazo.modoRepite === 'INDUCCION'
               ? 'Nadie cumple todavía los meses: le aparecerá a cada persona cuando los cumpla.'
@@ -347,10 +404,46 @@ export function ActivityAudienceTab({
           : 'NO',
       everyMonths: requirement.everyMonths ? String(requirement.everyMonths) : '',
       fixedDate: requirement.fixedDate ?? '',
+      alcance: requirement.soloNuevos ? 'NUEVOS' : 'TODOS',
     });
     setAjustando(requirement.id);
     setAjustandoGrupo(!sinMarcar(requirement.scope));
     setGrupoAbierto(false);
+  };
+
+  /** El ajuste antes de publicar: abre con lo ya ajustado o, si no hay, con lo del tipo. */
+  const abrirAjusteAlPublicar = () => {
+    const base = alPublicar ?? exigenciaDelTipo(typeConfig);
+    setScope({ ...EMPTY_RULE });
+    setPlazo({
+      trigger: base.trigger,
+      dias: String(base.dueDaysAfterTrigger),
+      modoRepite: base.fixedDate
+        ? 'ANUAL'
+        : base.everyMonths
+          ? base.recurrenceAnchor === 'HIRE' ? 'INGRESO' : base.recurrenceAnchor === 'INDUCTION' ? 'INDUCCION' : 'MESES'
+          : 'NO',
+      everyMonths: base.everyMonths ? String(base.everyMonths) : '',
+      fixedDate: base.fixedDate ?? '',
+      alcance: base.alcance,
+    });
+    setAjustando(AL_PUBLICAR);
+    setAjustandoGrupo(false);
+    setGrupoAbierto(false);
+  };
+
+  const volverALoDelTipo = async () => {
+    setBusy(true);
+    try {
+      await guardarExigenciaAlPublicar(activityId, null);
+      setAlPublicar(null);
+      setAjustando(null);
+      showToast({ kind: 'success', title: 'Vuelve a lo del tipo', description: 'Al publicar se exigirá como dice el tipo de formación.' });
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo deshacer el ajuste', description: motivoDelError(error) });
+    } finally {
+      setBusy(false);
+    }
   };
 
   /** Abre el panel para exigirla ADEMAS a un grupo. Por defecto «desde ahora»: es para quien ya esta. */
@@ -431,6 +524,8 @@ export function ActivityAudienceTab({
   };
 
   const yaEsDeTodos = (requirements ?? []).some((requirement) => requirement.reachesEveryone);
+  /** Se exige sola y todavia no: lo que se ve es lo que pasara al publicar. */
+  const antesDePublicar = decide === 'TODOS' && !hayContenidoPublicado && !esDelPlan && !yaEsDeTodos;
   /** El tipo vuelve por aniversario de INGRESO: la reinduccion automatica (2026-10-06). */
   const porIngreso =
     !typeConfig.defaultAnnualDate &&
@@ -469,10 +564,18 @@ export function ActivityAudienceTab({
         everyMonths: typeConfig.defaultAnnualDate ? null : typeConfig.defaultRecurrenceMonths,
         fixedDate: typeConfig.defaultAnnualDate,
         recurrenceAnchor: typeConfig.defaultRecurrenceAnchor,
+        // Como al publicar: la de ingreso, solo a los nuevos; las demas, a todos (2026-12-14).
+        alcance: typeConfig.requiresBeforeHire ? 'NUEVOS' : 'TODOS',
         reason: null,
       });
       await load();
-      showToast({ kind: 'success', title: 'Se vuelve a exigir a toda la empresa' });
+      showToast({
+        kind: 'success',
+        title: 'Se vuelve a exigir',
+        description: typeConfig.requiresBeforeHire
+          ? 'Como al publicarla: solo a quienes ingresen. Para incluir también a los antiguos, usa «Ajustar».'
+          : 'A toda la empresa.',
+      });
     } catch (error) {
       showToast({ kind: 'danger', title: 'No se pudo volver a exigir', description: motivoDelError(error) });
     } finally {
@@ -536,26 +639,46 @@ export function ActivityAudienceTab({
                       strokeWidth={1.75}
                     />
                     <div>
+                      {/*
+                        ANTES DE PUBLICAR, UNA LINEA (2026-12-16, pedido del cliente: «dice mucho»). Lo que
+                        va a pasar —a quien y cuando vence— en una frase, igual que el cajon de publicar
+                        (`lib/exigencia.ts`). El porque, detras del icono.
+                      */}
+                      {antesDePublicar ? (
+                        <>
+                          <p className="flex items-center gap-1.5 text-sm font-medium text-ink-900">
+                            {alPublicar ? 'Ajustada para esta formación' : 'Al publicar se exigirá sola'}
+                            <Ayuda sobre="cómo se exige al publicar">
+                              {typeConfig.requiresBeforeHire
+                                ? 'Es una inducción de ingreso: se exige a quien ingrese a la empresa desde que se publica, según su fecha de ingreso y no el día en que se carga a la plataforma. A quien ya estaba no se le exige: su inducción se hizo cuando entró; lo que le toca cada año es la reinducción. No hay que marcar a nadie.'
+                                : porIngreso
+                                  ? 'Vuelve en el aniversario de cada persona: quien ya cumplió los meses la debe al publicar, y los demás cuando los cumplan. No hay que marcar a nadie.'
+                                  : 'Se exige a toda la empresa al publicar, y a quien entre después. No hay que marcar a nadie.'}{' '}
+                              {alPublicar
+                                ? 'Esta formación tiene un ajuste propio: manda sobre lo que dice el tipo.'
+                                : 'Si esta formación necesita otra cosa, usa «Ajustar»: las demás de este tipo no cambian.'}
+                            </Ayuda>
+                          </p>
+                          <p className="mt-0.5 text-sm text-ink-500">
+                            {resumenDeLaExigencia(alPublicar ?? exigenciaDelTipo(typeConfig))}
+                          </p>
+                        </>
+                      ) : (
+                        <>
                       <p className="text-sm font-medium text-ink-900">
-                        {yaEsDeTodos
-                          ? 'Ya se le exige a toda la empresa'
-                          : retirada
-                            ? 'La regla automática está retirada'
-                            : 'Es para toda la empresa'}
+                        {yaEsDeTodos ? 'Ya se le exige a toda la empresa' : retirada ? 'La regla automática está retirada' : 'Es para toda la empresa'}
                       </p>
                       <p className="mt-0.5 text-sm text-ink-500">
                         {yaEsDeTodos
-                          ? 'Se aplico sola al publicar: en este tipo de formación no hay nada que decidir.'
+                          ? 'Se aplicó sola al publicar. Para cambiarla, «Ajustar» en lo que se exige hoy.'
                           : retirada
                             ? typeConfig.requiresBeforeHire
                               ? 'Hoy no se le exige a quien ingresa. Vuelve a exigirla para que ningún ingreso se quede sin ella.'
                               : 'Hoy no se le exige a nadie por esta regla. Vuelve a exigirla a toda la empresa.'
-                            : typeConfig.requiresBeforeHire
-                            ? 'Es una inducción de INGRESO: al publicar se exigira a quien entre desde ahora. A quien ya lleva tiempo no se le exige, porque no esta ingresando: su inducción se hizo cuando entró. Lo que le toca cada año es la reinducción, que es otra formación.'
-                            : porIngreso
-                              ? 'Al publicar queda exigida a quien ya cumplió los meses, y a los demás cuando los cumplan. No hay que marcar a nadie.'
-                              : `Al publicar quedara exigida a ${reach ?? '...'} personas, y a quien entre despues. No hay que marcar a nadie.`}
+                            : 'Se exige a toda la empresa.'}
                       </p>
+                        </>
+                      )}
                       {/*
                         LO QUE VA A PASAR AL PUBLICAR, DICHO ANTES (2026-09-03).
 
@@ -565,7 +688,7 @@ export function ActivityAudienceTab({
                         una campaña anual que el usuario no vio en ninguna parte. No tener que
                         rellenar un campo no es lo mismo que no tener derecho a saberlo.
                       */}
-                      {!yaEsDeTodos && porIngreso ? (
+                      {!yaEsDeTodos && porIngreso && !antesDePublicar ? (
                         <p className="mt-1 text-sm text-ink-500">
                           Vuelve cada {typeConfig.defaultRecurrenceMonths} meses, contados desde{' '}
                           <strong className="font-medium text-ink-700">
@@ -574,7 +697,7 @@ export function ActivityAudienceTab({
                           .
                         </p>
                       ) : null}
-                      {!yaEsDeTodos && !typeConfig.requiresBeforeHire && !porIngreso ? (
+                      {!yaEsDeTodos && !typeConfig.requiresBeforeHire && !porIngreso && !antesDePublicar ? (
                         <p className="mt-1 text-sm text-ink-500">
                           Vencera <strong className="font-medium text-ink-700">al mes</strong> de publicarla
                           {typeConfig.defaultAnnualDate
@@ -607,6 +730,24 @@ export function ActivityAudienceTab({
                       ) : null}
                     </div>
                   </div>
+                  {antesDePublicar && ajustando === null ? (
+                    <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3">
+                      <Button variant="outline" size="sm" onClick={abrirAjusteAlPublicar} disabled={busy}>
+                        <SlidersHorizontal size={14} aria-hidden="true" />
+                        {alPublicar ? 'Cambiar el ajuste' : 'Ajustar para esta formación'}
+                      </Button>
+                      {alPublicar ? (
+                        <button
+                          type="button"
+                          onClick={() => void volverALoDelTipo()}
+                          disabled={busy}
+                          className="focus-ring rounded text-xs font-medium text-ink-500 hover:text-ink-900 hover:underline"
+                        >
+                          Volver a lo del tipo
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                   {/* La lista, si la piden. Nombres, no un numero suelto. */}
                   {verAlcance && muestra.length > 0 ? (
                     <ul className="mt-3 max-h-48 space-y-1 overflow-y-auto border-t border-line pt-3">
@@ -759,21 +900,42 @@ export function ActivityAudienceTab({
                 <>
               {fechaDeCalendario ? null : (
               <div className="grid grid-cols-2 gap-3">
-                <Field htmlFor="q-trigger" label="Se le exige">
+                {/*
+                  DOS PREGUNTAS Y NO UNA (2026-12-14, pedido del cliente). «Se le exige: desde ahora /
+                  al ingresar» mezclaba A QUIEN alcanza con DESDE CUANDO cuenta el plazo, y cambiar
+                  una cambiaba la otra sin decirlo: una induccion quedaba para toda la empresa
+                  diciendo «al ingresar». Ahora cada una se elige aparte (ver `alcance.ts`).
+                */}
+                <Field
+                  htmlFor="q-alcance"
+                  label="A quién alcanza"
+                  className="col-span-2"
+                  ayuda="«Solo a los nuevos»: a quien ingrese a la empresa (o entre al grupo) desde que se empezó a exigir; a los antiguos no. «A todos»: también a quienes ya están; a los antiguos les nace con 30 días de plazo, nunca vencida."
+                >
+                  <Select
+                    id="q-alcance"
+                    value={plazo.alcance}
+                    onChange={(event) => setPlazo({ ...plazo, alcance: event.target.value as 'NUEVOS' | 'TODOS' })}
+                  >
+                    <option value="NUEVOS">Solo a los nuevos: quienes ingresen desde que se exigió</option>
+                    <option value="TODOS">A todos, también a quienes ya están</option>
+                  </Select>
+                </Field>
+                <Field htmlFor="q-trigger" label="Desde cuándo cuenta el plazo">
                   <Select
                     id="q-trigger"
                     value={plazo.trigger}
                     onChange={(event) => setPlazo({ ...plazo, trigger: event.target.value as 'ON_HIRE' | 'ON_JOIN' })}
                   >
-                    <option value="ON_JOIN">Desde ahora</option>
-                    <option value="ON_HIRE">Al ingresar a la empresa</option>
+                    <option value="ON_HIRE">Desde la fecha de ingreso de cada persona</option>
+                    <option value="ON_JOIN">Desde hoy (o desde que entra al grupo)</option>
                   </Select>
                 </Field>
                 <Field
                   htmlFor="q-dias"
                   label="Vence a los"
                   hint="Días."
-                  ayuda="Se cuentan desde hoy con «Desde ahora», o desde la fecha de ingreso de cada persona con «Al ingresar a la empresa». Mínimo 1."
+                  ayuda="Se cuentan desde la fecha que diga «Desde cuándo cuenta el plazo». Mínimo 1."
                 >
                   <Input
                     id="q-dias"
@@ -793,11 +955,11 @@ export function ActivityAudienceTab({
                 quien entra mañana y un desastre para estrenar un requisito con la plantilla
                 actual; en pantalla las dos opciones se parecen demasiado como para no avisar.
               */}
-              {plazo.trigger === 'ON_HIRE' && !fechaDeCalendario ? (
-                <p className="flex items-start gap-2 rounded-md bg-warn-soft px-3 py-2 text-xs text-warn">
-                  <Info size={14} className="mt-0.5 shrink-0" strokeWidth={2} />
-                  Se cuenta desde la fecha de ingreso de cada persona: quien lleve tiempo en la empresa quedara vencido de
-                  entrada. Para estrenarla con la gente que ya esta, usa &quot;desde ahora&quot;.
+              {/* Lo que pasa con los antiguos, dicho con la combinacion elegida (2026-12-14). */}
+              {plazo.trigger === 'ON_HIRE' && plazo.alcance === 'TODOS' && !fechaDeCalendario ? (
+                <p className="flex items-start gap-2 rounded-md bg-paper px-3 py-2 text-xs text-ink-700">
+                  <Info size={14} className="mt-0.5 shrink-0 text-ink-500" strokeWidth={2} />
+                  A quien ya lleva tiempo, su fecha de ingreso pasó hace mucho: no le nace vencida, le nace con 30 días de plazo.
                 </p>
               ) : null}
 
@@ -960,7 +1122,29 @@ export function ActivityAudienceTab({
                 vencimiento por la espalda— pero no se veia en ninguna parte, y quien lo cambiaba se
                 quedaba sin saber si habia movido cien fechas o ninguna.
               */}
-              {ajustando !== null ? (
+              {/*
+                LO QUE NO SE AJUSTA AQUI, y donde se ajusta (2026-12-16). El cliente comparo con Tipos de
+                formacion y vio menos campos: los que faltan son politica de la empresa —gracia, aviso
+                antes de vencer, que pasa si no hizo la anterior, quien queda fuera por ingreso reciente—
+                y valen para todas las formaciones del tipo, como en los LMS (la politica de
+                recertificacion agrupa cursos). Una empresa que necesita otra para un grupo crea otro tipo.
+              */}
+              {ajustando !== null && plazo.modoRepite !== 'NO' ? (
+                <p className="text-xs leading-relaxed text-ink-500">
+                  Los días de gracia, el aviso antes de vencer y qué pasa si no hizo la anterior son de la empresa y valen
+                  para todo el tipo: se cambian en{' '}
+                  <Link href="/configuracion/tipos-de-formacion" className="focus-ring rounded font-medium text-info hover:underline">
+                    Tipos de formación
+                  </Link>
+                  .
+                </p>
+              ) : null}
+              {ajustandoAlPublicar ? (
+                <p className="rounded-lg bg-paper px-3 py-2 text-xs leading-relaxed text-ink-500">
+                  Se guarda para esta formación y <strong>se aplica al publicar el contenido</strong>. Hasta entonces no se
+                  le exige a nadie. Lo que dice el tipo no cambia para las demás.
+                </p>
+              ) : ajustando !== null ? (
                 <p className="rounded-lg bg-paper px-3 py-2 text-xs leading-relaxed text-ink-500">
                   El plazo nuevo rige para las obligaciones que <strong>nazcan desde ahora</strong>. A quien ya la
                   tiene asignada no se le mueve la fecha.
@@ -976,7 +1160,12 @@ export function ActivityAudienceTab({
                     debajo estan los cargos marcados: "Guardar a quien se le exige" decia por
                     tercera vez lo que ya se estaba mirando, y en 380px se partia en dos lineas.
                   */}
-                  {ajustando !== null ? 'Guardar el ajuste' : grupoAbierto ? 'Exigirla a este grupo' : 'Exigirla'}
+                  {ajustandoAlPublicar ? 'Guardar para cuando se publique' : ajustando !== null ? 'Guardar el ajuste' : grupoAbierto ? 'Exigirla a este grupo' : 'Exigirla'}
+                </Button>
+              ) : null}
+              {ajustandoAlPublicar ? (
+                <Button variant="ghost" className="w-full" onClick={() => setAjustando(null)} disabled={busy}>
+                  Cancelar
                 </Button>
               ) : null}
 
@@ -1025,7 +1214,7 @@ export function ActivityAudienceTab({
             {decide !== 'TODOS'
               ? 'Obligación suelta: no alcanza a quien entre después.'
               : typeConfig.requiresBeforeHire
-                ? 'Para quien ya estaba en la empresa: la regla solo alcanza a quien entre desde que se publicó.'
+                ? 'Para quien ya estaba en la empresa: la regla solo alcanza a quien ingresó a la empresa desde que se publicó.'
                 : 'Para quien la regla no alcanza hoy. Quien ya la tiene pendiente no recibe otra.'}
           </p>
           <div className="space-y-4">
@@ -1089,7 +1278,7 @@ export function ActivityAudienceTab({
                 ninguna regla" ahi hace pensar que hay que hacer algo aqui, y no lo hay.
               */}
               {decide === 'TODOS' && !hayContenidoPublicado
-                ? 'Todavía no, porque el contenido no esta publicado. Al publicarlo quedara exigida a toda la empresa, sin que tengas que marcar nada.'
+                ? 'Todavía no se le exige a nadie: el contenido no está publicado.'
                 : 'Todavía no hay ninguna regla. Lo que salga abajo son obligaciones sueltas, que no alcanzan a quien entre después.'}
             </div>
           ) : (
@@ -1107,10 +1296,32 @@ export function ActivityAudienceTab({
                         cuando esta haciendo justo lo que se le pidio.
                       */}
                       {requirement.soloNuevos
-                        ? ` · solo a quien entre desde ahora (${requirement.assignmentCount} hasta hoy)`
+                        ? requirement.trigger === 'ON_HIRE' && requirement.corte
+                          ? ` · solo a quien ingresó a la empresa desde el ${formatDate(requirement.corte)}, según su fecha de ingreso (${requirement.assignmentCount} hasta hoy)`
+                          : ` · solo a quien entre desde ${requirement.corte ? `el ${formatDate(requirement.corte)}` : 'ahora'} (${requirement.assignmentCount} hasta hoy)`
                         : requirement.recurrenceAnchor !== 'COMPLETED'
                           ? ` · alcanza a ${requirement.reach} personas, a cada una cuando cumple los meses (${requirement.assignmentCount} hasta hoy)`
-                          : ` · alcanza a ${requirement.reach} personas`}
+                          : requirement.trigger === 'ON_HIRE'
+                            ? ` · a todos, también a los antiguos (${requirement.reach} personas; a los antiguos, con 30 días)`
+                            : ` · a todos: alcanza a ${requirement.reach} personas`}
+                    {requirement.soloNuevos && requirement.trigger === 'ON_HIRE' && requirement.corte ? (
+                        <Ayuda sobre="el corte de ingreso" className="ml-1 align-middle">
+                          <p>
+                            <strong>El corte es el {formatDate(requirement.corte)}</strong>: el día en que se decidió exigirla solo a
+                            los nuevos. Para cada persona se mira su <strong>fecha de ingreso a la empresa</strong>, no el día en que
+                            se cargó a la plataforma.
+                          </p>
+                          <p className="mt-2">Ejemplos:</p>
+                          <ul className="mt-1 list-disc space-y-1 pl-4">
+                            <li>Ingresó en 2019 y la cargan hoy: es antigua, no se le exige.</li>
+                            <li>Ingresó después del corte, aunque la carguen tarde: es un ingreso nuevo y se le exige.</li>
+                          </ul>
+                          <p className="mt-2">
+                            Si una persona nueva ya hizo la inducción por fuera de la plataforma, se le exime desde su ficha,
+                            con el motivo escrito (por ejemplo, el acta de la inducción presencial).
+                          </p>
+                        </Ayuda>
+                      ) : null}
                     </p>
                   </div>
                   <div className="flex shrink-0 gap-1">
@@ -1304,7 +1515,11 @@ function sinMarcar(scope: AudienceRule): boolean {
 }
 
 /** El requisito dicho en una linea: cuando vence y si vuelve. */
-function describirRequisito(requirement: ActivityRequirement): string {
+function describirRequisito(
+  requirement: Pick<ActivityRequirement, 'dueDaysAfterTrigger' | 'everyMonths' | 'fixedDate' | 'recurrenceAnchor'> & {
+    trigger: ActivityRequirement['trigger'] | 'ON_HIRE' | 'ON_JOIN';
+  },
+): string {
   /**
    * La del plan no vence por su cuenta ni vuelve: la fecha la pone el mes del renglon y las
    * obligaciones nacen al aprobar el plan (Decision #76). Decir "vence a los 0 dias" seria falso.

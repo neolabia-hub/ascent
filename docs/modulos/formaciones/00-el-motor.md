@@ -37,7 +37,7 @@ un fallo entero: **la audiencia puede ser mucho más vieja que el requisito** (v
 
 | Modo | Tipos | Qué se pregunta en Quiénes |
 |---|---|---|
-| `ON_HIRE` | Inducción general, Reinducción | **Nada.** Es para toda la empresa: se aplica sola al publicar |
+| `ON_HIRE` | Inducción general, Reinducción | **Nada obligatorio.** Es para toda la empresa: se aplica sola al publicar con lo del tipo. Si esta formación necesita otra cosa, «Ajustar para esta formación» antes de publicar (Decisión #199) |
 | `BY_JOB_TITLE` | Inducción específica, **Recertificación** | Los **cargos**. Es la matriz de inducciones |
 | `MANUAL` | Plan, Extraordinaria, Píldora | Lo marca el analista: cargos, áreas, regionales, servicios |
 
@@ -45,6 +45,18 @@ La razón de que no se pregunte en el primer caso: **marcar a mano a 796 persona
 mal**, y no hay ninguna decisión que tomar — el tipo ya sabe la respuesta. Lo que sí hace la
 pantalla es **anunciar lo que va a pasar** antes de publicar: a cuántos va a obligar, cuándo vence
 y si se repite. No tener que rellenar un campo no es lo mismo que no tener derecho a saberlo.
+
+**Lo del tipo es el defecto, no una jaula** (2026-12-16, Decisión #199). En los tipos `ON_HIRE`,
+«Quiénes» dice antes de publicar, en una línea, cómo se exigirá («Solo a quien ingrese desde
+entonces · vence a los 8 días de su ingreso»), y «Ajustar para esta formación» abre los mismos
+campos de siempre —a quién alcanza, plazo, repetición—. Se guarda en `activities.exigencia_al_publicar`
+y el servidor lo aplica al publicar en vez de lo del tipo. **No se crea la regla antes** porque
+obligaría a la gente a algo sin contenido (Decisión #69). Las POLÍTICAS (gracia, aviso, qué pasa
+si no la hizo, exentos por ingreso reciente) no se ajustan por formación: son de la empresa y
+valen para todo el tipo, como en la política de recertificación de Cornerstone o Docebo.
+
+**El modo lo configura cada empresa.** En la producción de TRANSPRENSA (revisada el 2026-12-16) la
+inducción general está en `MANUAL`, no en `ON_HIRE`: no se exige sola; se marca a quién en Quiénes.
 
 ---
 

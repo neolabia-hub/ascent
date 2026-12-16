@@ -148,7 +148,14 @@ const MODALIDADES = ['PRESENCIAL', 'VIRTUAL', 'HIBRIDA'];
 const fecha = new Date().toISOString().slice(0, 10);
 let n = 0;
 
-for (const tipo of tipos) {
+/*
+  LOS SIETE TIPOS DEL SISTEMA, no todos (2026-12-16). Dev acumula cientos de tipos de prueba creados
+  por otras corridas, y recorrerlos todos hacia este recorrido cada vez mas largo hasta agotar su
+  tiempo. Su proposito es «los siete tipos x tres modalidades»; los tipos que crea cada empresa los
+  cubre `estandar.mjs`.
+*/
+const tiposDelSistema = tipos.filter((t) => t.isSystem === true && t.active !== false);
+for (const tipo of tiposDelSistema) {
   n += 1;
   const modality = MODALIDADES[(n - 1) % MODALIDADES.length];
   paso(n, `${tipo.name.toUpperCase()} — jornada ${modality}, y los tres estados de la lista`);
@@ -347,7 +354,12 @@ const antes = {
   personas no tendrian obligacion ninguna y el Seguimiento de esta parte saldria con CERO filas:
   otra asercion que pasa sin comprobar nada.
 */
-const tipoParte = tipos.find((t) => t.config?.requiresAssessment !== true) ?? tipos[0];
+// Un tipo REAL: entre los de prueba que acumula dev hay alguno que se exige solo a toda la empresa,
+// y el informe de este paso pasaba de 4 personas a 1.250 (2026-12-16).
+const tipoParte =
+  tiposDelSistema.find((t) => t.config?.requiresAssessment !== true && t.config?.defaultAssignmentMode !== 'ON_HIRE') ??
+  tipos.find((t) => t.config?.requiresAssessment !== true) ??
+  tipos[0];
 const partida = await montarFormacion(tipoParte, 900, 'PRESENCIAL');
 if (!partida) {
   mal('no se pudo montar la formacion de la parte B; se salta el resto');
