@@ -1,6 +1,6 @@
 'use client';
 
-import { admitePrograma } from '@neo-pulse/shared';
+import { admitePrograma, seHaceEnLinea } from '@neo-pulse/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -46,7 +46,15 @@ import {
   uploadMedia,
 } from '@/lib/catalog-api';
 import { loQueExigeElTipo, quienDecide, readTypeConfig } from '@/lib/activity-type';
-import { getExigenciaAlPublicar, listActivityRequirements, type ExigenciaAlPublicar } from '@/lib/delivery-api';
+import {
+  cambiarEnLinea,
+  enrollOffering,
+  getExigenciaAlPublicar,
+  listActivityRequirements,
+  listOfferings,
+  publishOffering,
+  type ExigenciaAlPublicar,
+} from '@/lib/delivery-api';
 import { exigenciaDelTipo, resumenDeLaExigencia } from '@/lib/exigencia';
 import { Ayuda } from '@/components/ui/ayuda';
 import { ActivityCover } from '@/components/modules/activity-cover';
@@ -283,6 +291,56 @@ export default function ActividadDetallePage() {
       .catch(() => setAlPublicar(null));
   }, [publishOpen, seExigiraSola, activityIdParaExigir]);
 
+  /*
+    ¿TAMBIEN EN LINEA, O SOLO EN LAS JORNADAS? (2026-12-17, #205). Si al publicar ya hay jornadas con
+    fecha y todavia no hay convocatoria sin sesion, se pregunta aqui, que es cuando importa: antes se
+    abria la sin sesion sin decir nada (o, por un error, no se abria). Se pregunta UNA vez: despues
+    queda guardado en la formacion.
+  */
+  const enLineaEfectivo =
+    activity !== null && seHaceEnLinea(readTypeConfig(activity.activityType.config), activity.seHaceEnLinea ?? null);
+  /*
+    SIN «QUIENES» EN UNA CAPACITACION DEL PLAN (2026-12-20, #210). Ahi el grupo se dice en cada jornada
+    y la pestaña quedo de solo lectura: un paso del recorrido donde no hay nada que hacer hace pensar
+    que falta algo. Lo que mostraba (grupos y quien la debe) esta en la jornada, el plan y Seguimiento.
+  */
+  const esDelPlan = activity !== null && readTypeConfig(activity.activityType.config).participatesInPlan;
+  const pestanas = esDelPlan ? TABS.filter((item) => item.key !== 'quienes') : TABS;
+  useEffect(() => {
+    if (esDelPlan && tab === 'quienes') setTab('programacion');
+  }, [esDelPlan, tab]);
+  const [preguntarEnLinea, setPreguntarEnLinea] = useState(false);
+  const [tambienEnLinea, setTambienEnLinea] = useState(true);
+  /*
+    LAS JORNADAS EN BORRADOR SE PUBLICAN CON EL CONTENIDO (2026-12-17, pedido del cliente: «seria mas
+    trabajo»). Se pueden crear antes de publicar el contenido (#77) pero no publicarlas; antes habia
+    que volver a cada una y publicarla a mano. Ahora el cajon lo ofrece, marcado, y cada jornada con
+    citacion cita a quienes la deben, igual que «Crear y publicar».
+  */
+  const [borradores, setBorradores] = useState<Array<{ id: string; kind: 'EVENT' | 'HYBRID' | 'PERMANENT' }>>([]);
+  const [publicarBorradores, setPublicarBorradores] = useState(true);
+  useEffect(() => {
+    if (!publishOpen || !activityIdParaExigir) {
+      setPreguntarEnLinea(false);
+      setBorradores([]);
+      return;
+    }
+    void listOfferings({ activityId: activityIdParaExigir, pageSize: 100 })
+      .then((pagina) => {
+        const vivas = pagina.items.filter((o) => o.status !== 'CANCELLED' && o.status !== 'COMPLETED');
+        const hayJornadas = vivas.some((o) => o.kind !== 'PERMANENT');
+        const haySinSesion = vivas.some((o) => o.kind === 'PERMANENT');
+        setPreguntarEnLinea(enLineaEfectivo && hayJornadas && !haySinSesion);
+        setTambienEnLinea(true);
+        setBorradores(vivas.filter((o) => o.status === 'DRAFT' && o.kind !== 'PERMANENT').map((o) => ({ id: o.id, kind: o.kind })));
+        setPublicarBorradores(true);
+      })
+      .catch(() => {
+        setPreguntarEnLinea(false);
+        setBorradores([]);
+      });
+  }, [publishOpen, activityIdParaExigir, enLineaEfectivo]);
+
   /** Lo que impide publicar HOY. Vacio = se puede publicar. */
   const faltaParaPublicar = version ? loQueFaltaParaPublicar(version.contents) : [];
   /**
@@ -457,7 +515,27 @@ export default function ActividadDetallePage() {
     setBusy(true);
     setPublishError(null);
     try {
+      // «Solo en las jornadas»: se guarda ANTES de publicar, para que no se abra la sin sesion (#205).
+      if (preguntarEnLinea && !tambienEnLinea && activity) {
+        await cambiarEnLinea(activity.id, false);
+      }
       const result = await publishVersion(version.id, migrationPolicy, justification.trim() || undefined);
+      // Las jornadas en borrador, en el mismo paso (ver arriba). Una que falle no tumba a las demas.
+      let jornadas = 0;
+      let citadas = 0;
+      if (result.executed && publicarBorradores && borradores.length > 0 && activity) {
+        const delPlan = readTypeConfig(activity.activityType.config).participatesInPlan;
+        for (const b of borradores) {
+          try {
+            const pub = await publishOffering(b.id, {});
+            if (!pub.executed) continue;
+            jornadas += 1;
+            if (b.kind === 'EVENT' && !delPlan) citadas += (await enrollOffering(b.id, { allAssigned: true })).enrolled;
+          } catch {
+            // Se queda en borrador y se ve en Convocatorias.
+          }
+        }
+      }
       setPublishOpen(false);
       await loadActivity();
       await refreshVersion();
@@ -465,7 +543,10 @@ export default function ActividadDetallePage() {
         showToast({
           kind: 'success',
           title: `Versión ${version.versionNumber} publicada`,
-          description: 'El contenido quedo congelado: lo que se cursa ya no puede cambiar.',
+          description:
+            jornadas > 0
+              ? `Y ${jornadas === 1 ? 'su jornada' : `sus ${jornadas} jornadas`}${citadas > 0 ? `: ${citadas} ${citadas === 1 ? 'persona citada' : 'personas citadas'}` : ''}.`
+              : 'El contenido quedo congelado: lo que se cursa ya no puede cambiar.',
         });
       } else {
         showToast({
@@ -786,7 +867,7 @@ export default function ActividadDetallePage() {
         las contiene es lo que las hace legibles como UN control y no como cinco botones sueltos.
       */}
       <div className="mb-6 overflow-x-auto">
-        <ViewTabs tabs={TABS} value={tab} onChange={setTab} />
+        <ViewTabs tabs={pestanas} value={tab} onChange={setTab} />
       </div>
 
       {/*
@@ -822,6 +903,8 @@ export default function ActividadDetallePage() {
           draftVersionId={activity.versions.find((row) => row.status === 'DRAFT')?.id ?? null}
           activityModality={activity.modality}
           typeConfig={readTypeConfig(activity.activityType.config)}
+          seHaceEnLineaDeLaFormacion={activity.seHaceEnLinea ?? null}
+          onCambioDeFormacion={() => void loadActivity()}
         />
       ) : null}
 
@@ -1105,23 +1188,6 @@ export default function ActividadDetallePage() {
             lleva anos; una reinduccion es la obligacion anual de todos—, y pedirle al usuario que
             decida lo que el sistema ya sabe es una pregunta en la que se puede acertar mal.
           */}
-          {seExigiraSola && alPublicar && !alPublicar.yaSeExige && activity ? (
-            <div className="rounded-lg border border-line bg-paper px-4 py-3">
-              <p className="flex items-center gap-1.5 text-sm font-medium text-ink-900">
-                Al publicar se exigirá sola
-                <Ayuda sobre="lo que se exigirá al publicar">
-                  {esInduccionDeIngreso
-                    ? 'Es una inducción de ingreso: se exige a quien ingrese a la empresa desde que se publica, según su fecha de ingreso. A quien ya estaba no se le exige, salvo que esta formación se haya ajustado a «todos».'
-                    : 'Se exige a toda la empresa y a quien entre después. No hay que marcar a nadie.'}{' '}
-                  Se puede ajustar antes de publicar, o después, en Quiénes.
-                </Ayuda>
-              </p>
-              <p className="mt-0.5 text-sm text-ink-700">
-                {resumenDeLaExigencia(alPublicar.ajuste ?? exigenciaDelTipo(readTypeConfig(activity.activityType.config)))}
-                {alPublicar.ajuste ? ' · ajustado para esta formación' : ''}
-              </p>
-            </div>
-          ) : null}
           {/*
             Lo que falta, ARRIBA del todo y antes de pulsar. Publicar es irreversible: enterarse de
             que faltaba algo despues de intentarlo, con una frase que no dice cual, es la peor
@@ -1140,6 +1206,70 @@ export default function ActividadDetallePage() {
             </div>
           ) : null}
 
+          {seExigiraSola && alPublicar && !alPublicar.yaSeExige && activity ? (
+            <div className="rounded-lg border border-line bg-paper px-4 py-3">
+              <p className="flex items-center gap-1.5 text-sm font-medium text-ink-900">
+                Al publicar se exigirá sola
+                <Ayuda sobre="lo que se exigirá al publicar">
+                  {esInduccionDeIngreso
+                    ? 'Es una inducción de ingreso: se exige a quien ingrese a la empresa desde que se publica, según su fecha de ingreso. A quien ya estaba no se le exige, salvo que esta formación se haya ajustado a «todos».'
+                    : 'Se exige a toda la empresa y a quien entre después. No hay que marcar a nadie.'}{' '}
+                  Se puede ajustar antes de publicar, o después, en Quiénes.
+                </Ayuda>
+              </p>
+              <p className="mt-0.5 text-sm text-ink-700">
+                {resumenDeLaExigencia(alPublicar.ajuste ?? exigenciaDelTipo(readTypeConfig(activity.activityType.config)))}
+                {alPublicar.ajuste ? ' · ajustado para esta formación' : ''}
+              </p>
+            </div>
+          ) : null}
+          {/*
+            LAS JORNADAS, EN UN SOLO BLOQUE (2026-12-17): «¿tambien en linea?» y «publicar las que estan
+            en borrador» son la misma conversacion —como se va a hacer esta formacion— y sueltas
+            parecian dos cosas sin relacion. La casilla se queda (marcada): una jornada en borrador
+            puede estar a medias a proposito, y publicarla cita a gente real. Si se desmarca y no hay
+            en linea, se avisa: nadie podria hacerla.
+          */}
+          {borradores.length > 0 || preguntarEnLinea ? (
+            <div className="rounded-lg border border-line bg-paper px-4 py-3">
+              <p className="text-sm font-medium text-ink-900">Cómo se va a hacer</p>
+              {preguntarEnLinea ? (
+                <div className="mt-2 space-y-1.5 text-sm text-ink-700">
+                  <label className="flex cursor-pointer items-start gap-2">
+                    <input type="radio" name="p-en-linea" className="mt-1 accent-[var(--brand-primary)]" checked={tambienEnLinea} onChange={() => setTambienEnLinea(true)} />
+                    <span>
+                      <span className="font-medium text-ink-900">En línea y en jornadas</span>: cada persona elige.
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-2">
+                    <input type="radio" name="p-en-linea" className="mt-1 accent-[var(--brand-primary)]" checked={!tambienEnLinea} onChange={() => setTambienEnLinea(false)} />
+                    <span>
+                      <span className="font-medium text-ink-900">Solo en jornadas</span>: no se abre en línea. Se puede cambiar después.
+                    </span>
+                  </label>
+                </div>
+              ) : null}
+              {borradores.length > 0 ? (
+                <label className={`flex cursor-pointer items-start gap-2 text-sm text-ink-700 ${preguntarEnLinea ? 'mt-3 border-t border-line pt-3' : 'mt-2'}`}>
+                  <input
+                    type="checkbox"
+                    className="mt-1 h-4 w-4 accent-[var(--brand-primary)]"
+                    checked={publicarBorradores}
+                    onChange={(e) => setPublicarBorradores(e.target.checked)}
+                  />
+                  <span>
+                    <span className="font-medium text-ink-900">
+                      Publicar {borradores.length === 1 ? 'su jornada en borrador' : `sus ${borradores.length} jornadas en borrador`}
+                    </span>
+                    <span className="block text-xs text-ink-500">Las de citación citan a quienes la deben.</span>
+                  </span>
+                </label>
+              ) : null}
+              {preguntarEnLinea && !tambienEnLinea && borradores.length > 0 && !publicarBorradores ? (
+                <p className="mt-2 text-xs font-medium text-warn">Así nadie podrá hacerla hasta que publiques una jornada.</p>
+              ) : null}
+            </div>
+          ) : null}
           {/* En la primera version nadie la esta cursando: la pregunta no decide nada (2026-12-16). */}
           {activity?.versions.some((row) => row.status !== 'DRAFT') ? (
           <div>

@@ -36,6 +36,10 @@ export interface ActivityTypeConfig {
   defaultRecurrenceAnchor: 'COMPLETED' | 'HIRE' | 'INDUCTION';
   participatesInPlan: boolean;
   isMicro: boolean;
+  /** Formas de inscripcion que ofrece el tipo (#213). */
+  permiteCitacion: boolean;
+  permiteInscripcionAbierta: boolean;
+  permiteVoluntaria: boolean;
   /** «Se le exige» con que empieza Quienes. `null` = al ingresar si es de ingreso, desde ahora si no. */
   defaultTrigger: 'ON_HIRE' | 'ON_JOIN' | null;
   /** Plazo por defecto en dias. `null` = el de siempre. */
@@ -55,6 +59,9 @@ const DEFAULTS: ActivityTypeConfig = {
   defaultRecurrenceAnchor: 'COMPLETED',
   participatesInPlan: false,
   isMicro: false,
+  permiteCitacion: true,
+  permiteInscripcionAbierta: true,
+  permiteVoluntaria: false,
   defaultTrigger: null,
   defaultDueDays: null,
 };
@@ -92,6 +99,9 @@ export function readTypeConfig(raw: Record<string, unknown> | null | undefined):
         : 'COMPLETED',
     participatesInPlan: bool('participatesInPlan', DEFAULTS.participatesInPlan),
     isMicro: bool('isMicro', DEFAULTS.isMicro),
+    permiteCitacion: bool('permiteCitacion', DEFAULTS.permiteCitacion),
+    permiteInscripcionAbierta: bool('permiteInscripcionAbierta', DEFAULTS.permiteInscripcionAbierta),
+    permiteVoluntaria: bool('permiteVoluntaria', DEFAULTS.permiteVoluntaria),
     defaultTrigger: raw.defaultTrigger === 'ON_HIRE' || raw.defaultTrigger === 'ON_JOIN' ? raw.defaultTrigger : null,
     defaultDueDays: typeof raw.defaultDueDays === 'number' && raw.defaultDueDays > 0 ? raw.defaultDueDays : null,
   };

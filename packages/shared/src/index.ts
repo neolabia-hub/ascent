@@ -74,6 +74,8 @@ export {
   activityTypeSchema,
   activityTypeConfigSchema,
   admitePrograma,
+  seHaceEnLinea,
+  familiaDeFormacion,
   areaUpdateSchema,
   processUpdateSchema,
   jobTitleTypeUpdateSchema,
@@ -85,7 +87,9 @@ export {
   normUpdateSchema,
   activityTypeUpdateSchema,
 } from './schemas/catalogs.js';
-export type { AreaInput, ProcessInput, JobTitleInput, NormInput, ActivityTypeInput, ActivityTypeConfig } from './schemas/catalogs.js';
+export type { AreaInput, ProcessInput, JobTitleInput, NormInput, ActivityTypeInput, ActivityTypeConfig,
+  FamiliaDeFormacion,
+} from './schemas/catalogs.js';
 
 export {
   createUserSchema,

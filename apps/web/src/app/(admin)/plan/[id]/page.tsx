@@ -22,8 +22,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  Unlink,
-} from 'lucide-react';
+  Unlink, Download } from 'lucide-react';
 import { ApiError, motivoDelError } from '@/lib/api';
 import {
   activatePlan,
@@ -66,6 +65,7 @@ import { Table, TBody, Td, Th, THead, Tr } from '@/components/ui/table';
 import { getEjecucionDelPlan, type FilaPlan } from '@/lib/reports-api';
 import { MedicionDelPlan } from '@/components/modules/admin/medicion-del-plan';
 import { Modal } from '@/components/ui/modal';
+import { descargarArchivo } from '@/lib/certificates-api';
 import { Analitica } from '@/components/modules/admin/analitica';
 import { BarraEjecucion } from '@/components/modules/admin/barra-ejecucion';
 import { Textarea } from '@/components/ui/textarea';
@@ -221,6 +221,9 @@ export default function PlanDetallePage() {
   /** Lo que se escribe para BUSCAR una convocatoria: la lista no cabe en un desplegable. */
   const [offeringQuery, setOfferingQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  /* Aprobar ya cita y avisa a gente real (#210): se confirma diciendo lo que pasa. */
+  const [confirmarAprobar, setConfirmarAprobar] = useState(false);
+  const [bajandoPlan, setBajandoPlan] = useState(false);
   const [view, setView] = useState<PlanView>('capacitacion');
 
   /** Cajon de crear la jornada desde el plan. `locked` = "otra jornada de esta misma". */
@@ -481,10 +484,11 @@ export default function PlanDetallePage() {
     setBusy(true);
     try {
       const result = await approvePlan(id);
+      setConfirmarAprobar(false);
       showToast({
         kind: 'success',
         title: 'Plan aprobado',
-        description: `Se congelaron los proyectados y nacieron ${result.assignments} obligaciones del plan.`,
+        description: `Nacieron ${result.assignments} obligaciones.${result.jornadasDeCitacion ? ` ${result.jornadasDeCitacion === 1 ? 'La jornada de citación se está citando' : `Las ${result.jornadasDeCitacion} jornadas de citación se están citando`}: en unos minutos lo ves en cada una.` : ''}`,
       });
       await load();
     } catch (error) {
@@ -719,7 +723,7 @@ export default function PlanDetallePage() {
             es ofrecer algo que el servidor rechaza.
           */}
           {isDraft && canApprove ? (
-            <Button onClick={approve} loading={busy}>
+            <Button onClick={() => setConfirmarAprobar(true)} loading={busy}>
               <CheckCircle2 size={16} />
               Aprobar plan
             </Button>
@@ -808,7 +812,20 @@ export default function PlanDetallePage() {
                 : ` · meta del ${plan.goalPct}%`)
           }
         />
-        <Stat label="Cobertura" value={`${metrics.coveragePct}%`} hint={`${metrics.trained} capacitados de ${metrics.projected} proyectados`} />
+        {/*
+          COBERTURA DE LAS OBLIGATORIAS (2026-12-20): personas con nombre, la que mira el auditor. Las
+          voluntarias se miden aparte, contra lo que se esperaba, en la linea de abajo.
+        */}
+        <Stat
+          label={metrics.voluntarias ? 'Cobertura (obligatorias)' : 'Cobertura'}
+          value={`${metrics.coveragePct}%`}
+          hint={
+            `${metrics.trained} capacitados de ${metrics.projected} proyectados` +
+            (metrics.voluntarias
+              ? ` · Voluntarias: ${metrics.voluntarias.trained} de ${metrics.voluntarias.projected} esperados (${metrics.voluntarias.coveragePct}%)`
+              : '')
+          }
+        />
         <Stat label="Obligaciones del plan" value={metrics.assigned} hint="Solo las nacidas de este plan" />
         <Stat label="Inscritos" value={metrics.enrolled} hint="Obligaciones que llegaron a inscripcion" />
       </div>
@@ -824,17 +841,62 @@ export default function PlanDetallePage() {
         nada que rellenar. Ademas el alcance no se veia en ninguna parte aunque se pudiera escribir:
         estaba guardado y nunca se enseñaba.
       */}
+      <div className="mb-6 flex flex-wrap items-center gap-2">
       {plan.objective || plan.scope || plan.goalPct !== null ? (
         <button
           type="button"
           onClick={() => setFichaAbierta(true)}
-          className="focus-ring mb-6 inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2 text-sm text-ink-700 transition-colors duration-150 hover:border-line-strong hover:text-ink-900"
+          className="focus-ring inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2 text-sm text-ink-700 transition-colors duration-150 hover:border-line-strong hover:text-ink-900"
         >
           <FileText size={15} strokeWidth={1.75} aria-hidden="true" />
           Objetivo, alcance y meta
         </button>
       ) : null}
+        {/* EL PLAN PARA EL AUDITOR (2026-12-20): resumen, cronograma y una hoja por proceso. */}
+        <button
+          type="button"
+          disabled={bajandoPlan}
+          onClick={async () => {
+            setBajandoPlan(true);
+            try {
+              await descargarArchivo(`/plans/${id}/xlsx`, `plan-${plan.year}.xlsx`, 'No se pudo generar el Excel del plan');
+            } catch (error) {
+              showToast({ kind: 'danger', title: 'No se pudo generar el Excel del plan', description: error instanceof Error ? error.message : undefined });
+            } finally {
+              setBajandoPlan(false);
+            }
+          }}
+          className="focus-ring inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2 text-sm text-ink-700 transition-colors duration-150 hover:border-line-strong hover:text-ink-900 disabled:opacity-60"
+        >
+          <Download size={15} strokeWidth={1.75} aria-hidden="true" />
+          {bajandoPlan ? 'Generando...' : 'Exportar a Excel'}
+        </button>
+      </div>
 
+      <Modal
+        open={confirmarAprobar}
+        onOpenChange={setConfirmarAprobar}
+        title="Aprobar el plan"
+        description="Al aprobar pasa esto, en el mismo paso:"
+        icon={CheckCircle2}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setConfirmarAprobar(false)} disabled={busy}>
+              Cancelar
+            </Button>
+            <Button onClick={() => void approve()} loading={busy}>
+              Aprobar
+            </Button>
+          </div>
+        }
+      >
+        <ul className="list-disc space-y-1.5 pl-5 text-sm text-ink-700">
+          <li>Se congelan los proyectados de cada jornada.</li>
+          <li>El grupo de cada jornada pasa a deberla, con vencimiento el último día de su mes.</li>
+          <li>Las jornadas de <strong>citación</strong> citan solas a su grupo, hasta llenar el cupo. Quien no quepa queda en «Faltan por convocar».</li>
+          <li>En las de <strong>inscripción abierta</strong>, cada persona la ve en sus pendientes y se apunta.</li>
+        </ul>
+      </Modal>
       <Modal
         open={fichaAbierta}
         onOpenChange={setFichaAbierta}
@@ -1225,7 +1287,14 @@ export default function PlanDetallePage() {
               onSearchChange={setOfferingQuery}
               searchHint="Se busca en todas las convocatorias, no solo en las que se ven."
               value={attachForm.offeringId}
-              onChange={(offeringId) => setAttachForm({ ...attachForm, offeringId })}
+              // El mes sale de la FECHA de la convocatoria (2026-12-20): una de noviembre va a noviembre.
+              // Sin fecha (sin sesion), el mes actual. Se puede cambiar despues en el selector.
+              onChange={(offeringId) => {
+                const elegida = elegibles.find((offering) => offering.id === offeringId);
+                const fecha = elegida?.scheduledDate ?? elegida?.windowStart ?? null;
+                const mes = fecha ? String(Number(String(fecha).slice(5, 7))) : String(new Date().getMonth() + 1);
+                setAttachForm({ ...attachForm, offeringId, plannedMonth: mes });
+              }}
               emptyLabel='No hay convocatorias que agregar'
               emptyHint="Solo aparecen las capacitaciones DEL PLAN: una induccion o una extraordinaria no puede mover sus indicadores."
               options={elegibles.map((offering) => ({
@@ -1574,6 +1643,8 @@ function ActivityCard({
           <p className="mt-0.5 text-sm text-ink-500">
             {group.processName} · v{group.versionNumber} · {group.items.length}{' '}
             {group.items.length === 1 ? 'jornada' : 'jornadas'} · {group.projected} proyectados
+            {/* Voluntaria (#211): el numero es lo que se espera, no gente obligada. */}
+            {group.items.some((i) => i.offering.voluntaria) ? ' (estimados · voluntaria: nadie la debe)' : ''}
           </p>
         </div>
         <div className="flex items-center gap-4">
@@ -2332,7 +2403,14 @@ function EjecucionDelPlan({
     servidor: son las mismas filas que ya estan en pantalla, y pedirlo aparte abriria la puerta a
     que el total de arriba y el detalle de abajo dejaran de cuadrar.
   */
-  const ejecucion = filas.reduce(
+  /*
+    UNA VEZ POR FORMACION (2026-12-20). El resumen de cada fila es el de su FORMACION, no el de su
+    jornada: dos turnos de «Trabajo en alturas» traian el mismo resumen y se sumaban dos veces (salia
+    «0 de 8» con 6 obligaciones). Se suma cada formacion una sola vez.
+  */
+  const vistas = new Set<string>();
+  const unaPorFormacion = filas.filter((fila) => (vistas.has(fila.activityId) ? false : (vistas.add(fila.activityId), true)));
+  const ejecucion = unaPorFormacion.reduce(
     (acumulado, fila) => ({
       total: acumulado.total + fila.resumen.total,
       terminadas: acumulado.terminadas + fila.resumen.terminadas,
@@ -2390,9 +2468,11 @@ function EjecucionDelPlan({
                     asignados, el renglon puede estar al 100% y aun asi no cubrir lo prometido. Es
                     la clase de hueco que solo se ve poniendo los dos numeros juntos.
                   */}
-                  {fila.projected !== null && fila.projected !== fila.resumen.total
-                    ? ` · se proyectaron ${fila.projected}`
-                    : ''}
+                  {fila.voluntaria
+                    ? ` · voluntaria: se esperaban ${fila.projected ?? 0}`
+                    : fila.projected !== null && fila.projected !== fila.resumen.total
+                      ? ` · se proyectaron ${fila.projected}`
+                      : ''}
                 </p>
               </div>
               <div className="shrink-0 text-right">

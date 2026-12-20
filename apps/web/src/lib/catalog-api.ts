@@ -75,6 +75,8 @@ export interface ActivityDetail extends Omit<ActivityListItem, 'versions'> {
   tracksExternalCertificate: boolean | null;
   /** Acepta certificacion previa de otra empresa. null = lo que diga su tipo (via C, 2.3). */
   admiteConvalidacion: boolean | null;
+  /** ¿Se puede hacer en linea? null = lo que diga su tipo (Decision #205). */
+  seHaceEnLinea?: boolean | null;
   /**
    * Horas que acredita su constancia. `null` = no declara horas, que es un estado normal.
    * La versión la congela al publicar, y la constancia de un PROGRAMA suma las de sus módulos.

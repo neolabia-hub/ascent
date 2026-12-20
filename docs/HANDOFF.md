@@ -24,6 +24,84 @@ abierto estaba repartido en siete documentos y saber que faltaba obligaba a leer
 
 ---
 
+## 2026-12-17 (tarde) y 2026-12-18 — SEGUIMIENTO POR FAMILIA, CONVOCAR SIN DOBLE TRABAJO Y PLAN EN UN SOLO PASO
+
+**En dev, SIN DESPLEGAR.** Producción sigue en `1c3df24`. Lo acumulado desde entonces (esta entrada y la de abajo)
+trae UNA migración: `20261217120000_se_hace_en_linea` (columna vacía, sin datos). Para desplegar: `docs/05`, con
+copia de respaldo antes. Verificación completa al cierre: unitarias 1142/1142, recorridos del plan y de
+convocatorias 7/7, suite de pantalla 36/36.
+
+### Lo que se hizo
+
+- **#208 Seguimiento y Analítica por FAMILIA** (`familiaDeFormacion` en shared, deducida del config del tipo:
+  PLAN, HÁBITO, CAMPAÑA, VIGENCIA, CUMPLIMIENTO). «Qué mirar» abre en «Obligatorias (sin píldoras)» y cada familia
+  dice dónde está lo suyo. `reports/familia.spec.ts`.
+- **#209 Convocar, cerrado:**
+  - «A quién va» dice primero lo que pasa al publicar («Al publicar cita a 22: las que aún no tienen jornada», con
+    cupo, inscripción abierta o plan), con el desglose debajo. Sale de `quienesFaltan`, la cuenta del botón.
+  - **Reprogramar** cubre lo que cambia después de publicar: también quién la dicta (se le avisa), horas (solo si
+    nadie la cumplió) y observaciones. El formulario completo sigue siendo solo para borradores.
+  - **La convocatoria en línea vive solo en la tarjeta** «Convocatoria en línea · CONV-…» (no se repite en la
+    lista). «Dejar de ofrecer en línea» la cierra a NUEVOS en el mismo paso (periodo hasta ayer; quien ya entró
+    termina) y la tarjeta queda apagada (borde punteado, gris) con «Volver a ofrecer en línea».
+  - Con el contenido sin publicar el botón dice «Crear borrador»; al publicar el contenido, el bloque «Cómo se va a
+    hacer» junta en línea / solo jornadas y «Publicar sus N jornadas en borrador» (marcada); lo que falta, arriba.
+  - Aprendiz: dos botones «En línea» / «En jornada» en Inicio y en Mi aprendizaje (antes un enlace de texto, y en
+    Inicio no salía).
+- **#210 Plan en un solo paso** (queja del cliente: «Quiénes y luego convocar, doble trabajo»):
+  - La jornada del plan pregunta «Para quiénes es esta jornada»; guardarla escribe el grupo en «Quiénes» (regla
+    PLAN, no genera nada sola). Proyectados = personas del grupo, calculadas, con de dónde salen. Sin grupo = «los
+    de Quiénes» si ya hay; toda la empresa solo si está vacío (no se pisa lo existente).
+  - En el plan, «Quiénes» es de solo lectura.
+  - **Aprobar el plan cita solas las jornadas de citación** (la más cercana primero, hasta el cupo), con ventana de
+    confirmación. Cancelar o borrar una jornada suelta su grupo de «Quiénes» si nadie más lo usa.
+  - **#62 corregida:** estar citado ya no cuenta como «ya empezó» para impedir borrar un plan; al borrar, las
+    citaciones vacías se retiran.
+  - Recorrido `plan-un-solo-paso.mjs` (crea y borra su propio plan en un año libre). Guía:
+    `docs/informes/2026-12-17-plan-un-solo-paso.pdf`.
+- **Guías al día:** `2026-12-16-guia-tipos-de-formacion.pdf` (tarjeta Disponibilidad paso a paso, «En línea» y
+  «En jornada», cuándo usar los dos) y `2026-12-16-cambios-paso-a-paso.pdf`.
+
+### Lo que quedó a medias o por decidir
+
+- **Charlas VOLUNTARIAS en el plan: HECHO el 2026-12-20 (#211)**, con el diseño acordado. Migración nueva `20261220120000_jornada_voluntaria` (solo columna). Recorrido `plan-voluntaria.mjs`. Ejemplo para revisar en dev: plan **2028 «Ejemplo · Plan 2028 (para revisar)»** con «Ejemplo · Manejo defensivo» (obligatoria, tu cargo, citada al agregarla) y «Ejemplo · Pausas activas ARL» (voluntaria, toda la empresa, 30 esperadas; sale en «Puedes apuntarte»), «Ejemplo · Primeros auxilios» (inscripción abierta, una jornada) y «Ejemplo · Trabajo en alturas» (inscripción abierta, dos turnos), agregadas al plan aprobado con motivo. Se creó con `scripts/recorridos/ejemplo-plan-dos-formas.mjs`. Es un plan de ejemplo: borrarlo cuando ya no sirva (preguntar antes).
+  - Decidido en la misma sesión: en el plan se queda «Cómo se hace» (jornada con fecha / sin sesión): un curso virtual del plan (SARLAFT anual en línea) es sin sesión. La voluntaria solo se ofrece con fecha.
+- **#212 (2026-12-20):** reprogramar o editar una jornada a otro año la pone en el plan de ese año si está en borrador (si no, «Reprogramar» dice por qué); sin pestaña «Quiénes» en las capacitaciones del plan; «Apuntarme» con una sola jornada; «Úsala cuando» en la guía del ícono. Recorrido `plan-reprogramar-de-ano.mjs`. Verificación al cierre: 1142/1142, 7/7 recorridos del plan y convocatorias, 36/36.
+- **#213 (2026-12-20):** cada tipo dice qué formas de inscripción ofrece (citación y abierta encendidas, voluntaria apagada); la jornada y la guía del ícono enseñan solo las encendidas; con varias fechas solo inscripción abierta; el servidor rechaza un modo apagado. `plan-voluntaria.mjs` crea su propio tipo con la voluntaria encendida.
+- **#214 (2026-12-20):** cobertura del plan de las obligatorias y voluntarias aparte; «Exportar a Excel» del plan (Resumen, Cronograma, una hoja por proceso); enlace al Plan anual desde Seguimiento. Guía PDF del plan con la sección «Cómo se sigue el plan».
+- **Limpieza de dev (2026-12-20, con el sí del usuario):** borrados 70 planes de prueba (2029 a 2098, respaldo en `Documentsespaldos-dev6-12-20-planes-de-prueba`), desactivados 108 tipos y 65 reglas de prueba. Quedan 7 tipos (los del sistema), 36 reglas, los planes 2026 y ejemplo 2028, las formaciones «Ejemplo ·» y las del usuario. Script nuevo `dev:limpiar-planes`. Texto de la casilla: «Pide el certificado del tercero que la dicta».
+- **Borrado de datos de prueba en dev (2026-12-20, con el sí del usuario, «de manera segura por base de datos»):** respaldo completo antes (`Documentsespaldos-dev
+eopulse-dev-2026-12-20-antes-de-borrar-tipos.dump`, 391 MB); en una transacción, 416 tipos de prueba con sus 4.174 formaciones, versiones, 5.149 convocatorias, 5.754 inscripciones (174 eran del admin y del usuario de pruebas en formaciones de prueba), 157 constancias y 1,26 millones de obligaciones. Quedan los 7 tipos del sistema, las «Ejemplo ·» y las formaciones del usuario. La pantalla de tipos ahora oculta los desactivados («Ver los N desactivados»).
+- **Aprobar el plan cita en segundo plano** (2026-12-20): con 240 personas tardaba más de 10 s. Responde al nacer las obligaciones y dice cuántas jornadas se están citando.
+- **Producción, caso «Prueba PAC» (solo lectura):** la jornada CONV-2026-000032 se creó para el 15-12-2026 (plan 2026 cerrado) y se reprogramó al 01-01-2027 (plan 2027 en borrador) sin entrar al plan. Lo corrige #212 al desplegar; esa jornada hay que agregarla a mano desde el plan 2027 («Agregar convocatoria existente»). Lo hace el usuario.
+- **Desplegar** todo lo de arriba: se pidió no desplegar sin preguntar.
+- Una pregunta del usuario quedó sin entender («cómo se hace, es necesario»): preguntar a qué se refería.
+
+### Con qué continuar
+
+1. Revisar con el cliente el ejemplo del plan 2028 (obligatoria y voluntaria).
+2. Desplegar cuando el usuario lo pida (`docs/05`, respaldo primero).
+3. Lo de `PENDIENTES.md` §14 y §15.
+
+---
+
+## 2026-12-17 — CÓMO SE HACE CADA FORMACIÓN, «SOLO EN UNA PARTE DEL CARGO» Y PROYECTADOS
+
+**En dev, sin desplegar.** Una migración nueva: `20261217120000_se_hace_en_linea` (columna vacía).
+
+- **#205** «¿Se puede hacer en línea?» por formación; pregunta al publicar si ya hay jornadas; la tarjeta del aprendiz
+  ofrece «Empezar en línea» o «apúntate a una jornada». Corregido además: una jornada con fecha en borrador ya no
+  impide abrir la sin sesión al publicar (`sin-sesion-con-jornada.mjs`).
+- **#206** «Solo en una parte del cargo» en Quiénes de los tipos por cargo; la matriz lo marca.
+- **#207** Proyectados congelados solo en el plan; fuera, «Atiende hoy». «Cómo va» dice «La deben hoy» y, con sin
+  sesión abierta, «Sin empezar · pueden hacerla en línea».
+- El asistente ya no bloquea dos jornadas a la misma hora (recomendación) y la nueva propone el turno siguiente;
+  los turnos para elegir salen por fecha y hora.
+- Recorridos: `como-se-hace-y-solo-en.mjs`, `sin-sesion-con-jornada.mjs`; ejemplos: `ejemplo-en-linea-o-jornada.mjs`,
+  `ejemplo-elegir-tu-jornada.mjs`, `ejemplo-acotamiento.mjs`, `ejemplo-faltan-por-convocar.mjs`.
+
+---
+
 ## 2026-12-14 (tarde) a 2026-12-16 — CONVOCATORIAS, «QUIÉNES» Y TIPOS DE FORMACIÓN
 
 **DESPLEGADO el 2026-12-16 a las 15:17 (hora de Colombia), commit `1c3df24`**, con copia de respaldo antes

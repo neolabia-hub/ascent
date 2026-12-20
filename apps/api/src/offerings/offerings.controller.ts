@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import {
   adjustProjectedSchema,
   cancelOfferingSchema,
@@ -100,6 +100,17 @@ export class OfferingsController {
    * «CONVOCAR TAMBIEN A QUIEN LLEGUE A DEBERLA DESPUES» (Decision #202). Se cambia tambien con la
    * jornada publicada: es una decision de logistica que no mueve indicadores ni lo ya convocado.
    */
+  /**
+   * ¿SE PUEDE HACER EN LINEA ESTA FORMACION? (Decision #205). Va por la formacion, no por una
+   * convocatoria: decide si existe la convocatoria sin sesion. `valor: null` = lo que diga el tipo.
+   */
+  @Put('formacion/:activityId/en-linea')
+  @RequirePermissions('offerings:manage')
+  cambiarEnLinea(@CurrentUser() actor: AuthUser, @Param('activityId', ParseUUIDPipe) activityId: string, @Body() body: unknown) {
+    const valor = (body as { valor?: unknown } | null)?.valor;
+    return this.offerings.cambiarEnLinea(actor, activityId, valor === true ? true : valor === false ? false : null);
+  }
+
   @Patch(':id/convoca-a-nuevos')
   @RequirePermissions('offerings:manage')
   convocaANuevos(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {

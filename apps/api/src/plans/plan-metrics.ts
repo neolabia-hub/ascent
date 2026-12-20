@@ -30,6 +30,8 @@ export interface PlanItemFacts {
    * Grupos distintos (otra tajada, otra sede) se suman. Null = renglon suelto.
    */
   grupoDeFechas?: string | null;
+  /** Jornada VOLUNTARIA (#211): sus proyectados son un estimado y se cuentan aparte. */
+  voluntaria?: boolean;
 }
 
 export interface PlanMonthMetrics {
@@ -51,8 +53,13 @@ export interface PlanMetrics {
   assigned: number;
   enrolled: number;
   trained: number;
-  /** Cobertura = capacitados / proyectados. */
+  /**
+   * Cobertura = capacitados / proyectados, SOLO de las jornadas obligatorias (2026-12-20). Es la que
+   * mira el auditor: personas con nombre. Las voluntarias van aparte, en `voluntarias`.
+   */
   coveragePct: number;
+  /** Las voluntarias: asistentes contra el ESTIMADO. Null si el plan no tiene ninguna. */
+  voluntarias: { projected: number; trained: number; coveragePct: number } | null;
   byMonth: PlanMonthMetrics[];
 }
 
@@ -86,8 +93,17 @@ export function computePlanMetrics(items: PlanItemFacts[]): PlanMetrics {
     const mayor = Math.max(...delGrupo.map((fila) => fila.projectedSnapshot ?? 0));
     proyectadosDe.set(item.itemId, cabeza && cabeza.itemId === item.itemId ? mayor : 0);
   }
-  const projected = live.reduce((sum, item) => sum + (proyectadosDe.get(item.itemId) ?? 0), 0);
-  const trained = live.reduce((sum, item) => sum + item.trained, 0);
+  /*
+    OBLIGATORIAS Y VOLUNTARIAS, APARTE (2026-12-20). Sumar en un mismo numero a los obligados (gente
+    con nombre) y el estimado de una charla voluntaria (una expectativa) dejaba una cobertura que nadie
+    podia leer. La cobertura del plan es la de las obligatorias; la de las voluntarias se dice al lado.
+  */
+  const obligatorias = live.filter((item) => !item.voluntaria);
+  const voluntarias = live.filter((item) => item.voluntaria);
+  const projected = obligatorias.reduce((sum, item) => sum + (proyectadosDe.get(item.itemId) ?? 0), 0);
+  const trained = obligatorias.reduce((sum, item) => sum + item.trained, 0);
+  const vProjected = voluntarias.reduce((sum, item) => sum + (proyectadosDe.get(item.itemId) ?? 0), 0);
+  const vTrained = voluntarias.reduce((sum, item) => sum + item.trained, 0);
 
   const months = new Map<number, PlanMonthMetrics>();
   for (const item of live) {
@@ -100,8 +116,10 @@ export function computePlanMetrics(items: PlanItemFacts[]): PlanMetrics {
     };
     month.programmed += 1;
     month.executed += item.status === 'EXECUTED' ? 1 : 0;
-    month.projected += proyectadosDe.get(item.itemId) ?? 0;
-    month.trained += item.trained;
+    if (!item.voluntaria) {
+      month.projected += proyectadosDe.get(item.itemId) ?? 0;
+      month.trained += item.trained;
+    }
     months.set(item.plannedMonth, month);
   }
 
@@ -115,6 +133,7 @@ export function computePlanMetrics(items: PlanItemFacts[]): PlanMetrics {
     enrolled: live.reduce((sum, item) => sum + item.enrolled, 0),
     trained,
     coveragePct: percentage(trained, projected),
+    voluntarias: voluntarias.length > 0 ? { projected: vProjected, trained: vTrained, coveragePct: percentage(vTrained, vProjected) } : null,
     byMonth: [...months.values()].sort((a, b) => a.month - b.month),
   };
 }

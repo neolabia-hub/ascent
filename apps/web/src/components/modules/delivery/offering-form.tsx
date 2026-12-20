@@ -50,6 +50,14 @@ import { Textarea } from '@/components/ui/textarea';
  * se eligio, no lo que el tipo suponia.
  */
 
+/** Formas de inscripcion que ofrece el TIPO (#213). Sin dato: citacion y abierta si, voluntaria no. */
+export interface ModosDeInscripcion {
+  citacion: boolean;
+  abierta: boolean;
+  voluntaria: boolean;
+}
+const MODOS_POR_DEFECTO: ModosDeInscripcion = { citacion: true, abierta: true, voluntaria: false };
+
 export interface OfferingFormValue {
   /** Nombre opcional para distinguirla de otras jornadas de la misma formacion (Decision #187). */
   name: string;
@@ -89,6 +97,9 @@ export interface OfferingFormValue {
   hastaFechaFija: boolean;
   /** Citacion: convocar tambien a quien llegue a deberla despues (Decision #202). */
   convocaANuevos: boolean;
+  /** Solo en el plan (#211): voluntaria = nadie la debe; se mide contra `estimado`. */
+  voluntaria: boolean;
+  estimado: string;
 }
 
 /**
@@ -157,7 +168,13 @@ export function nuevaConvocatoria(
   const conFecha = esJornada(config);
   return {
     name: '',
-    kind: config.defaultOfferingKind,
+    // Si el tipo no usa la citacion (#213), una jornada nace con inscripcion abierta, y al reves.
+    kind:
+      config.defaultOfferingKind === 'EVENT' && !config.permiteCitacion && config.permiteInscripcionAbierta
+        ? 'HYBRID'
+        : config.defaultOfferingKind === 'HYBRID' && !config.permiteInscripcionAbierta && config.permiteCitacion
+          ? 'EVENT'
+          : config.defaultOfferingKind,
     modality,
     completionRequirement: '',
     takesAttendance: false,
@@ -181,6 +198,8 @@ export function nuevaConvocatoria(
     otrasFechas: [],
     hastaFechaFija: false,
     convocaANuevos: false,
+    voluntaria: false,
+    estimado: '',
   };
 }
 
@@ -212,6 +231,8 @@ export function convocatoriaExistente(offering: OfferingDetail): OfferingFormVal
     otrasFechas: [],
     hastaFechaFija: Boolean(offering.windowEnd && fecha(offering.windowEnd) !== fecha(offering.scheduledDate)),
     convocaANuevos: offering.convocaANuevos === true,
+    voluntaria: offering.voluntaria === true,
+    estimado: offering.voluntaria && offering.projectedCount ? String(offering.projectedCount) : '',
   };
 }
 
@@ -249,7 +270,9 @@ export function cuerpoDeConvocatoria(value: OfferingFormValue, activityVersionId
       ignora acaba leyendose algun dia. `null` = que lo deduzca quien sabe la regla.
     */
     takesAttendance: soloContenido(value) ? value.takesAttendance : null,
-    convocaANuevos: value.kind === 'EVENT' ? value.convocaANuevos : false,
+    convocaANuevos: value.kind === 'EVENT' && !value.voluntaria ? value.convocaANuevos : false,
+    voluntaria: value.voluntaria,
+    proyectadoEstimado: value.voluntaria && value.estimado ? Number(value.estimado) : null,
     scheduledDate: conFecha && value.scheduledDate ? value.scheduledDate : null,
     startTime: conFecha && value.startTime ? value.startTime : null,
     endTime: conFecha && value.endTime ? value.endTime : null,
@@ -292,6 +315,7 @@ export function loQueFaltaEnLaConvocatoria(value: OfferingFormValue): string[] {
   const falta: string[] = [];
   const conFecha = value.kind !== 'PERMANENT';
   if (conFecha && !value.scheduledDate) falta.push('La sesión necesita fecha.');
+  if (value.voluntaria && !(Number(value.estimado) > 0)) falta.push('Escribe cuántas personas esperas en la jornada voluntaria.');
   if (conFecha && value.modality !== 'VIRTUAL' && !value.location.trim()) {
     falta.push('Indica el lugar: una sesión presencial sin lugar no se puede convocar.');
   }
@@ -384,18 +408,30 @@ export function pasosDeLaConvocatoria(value: OfferingFormValue, hoy: string): Pa
   }
   if (value.kind === 'HYBRID' && value.otrasFechas.length > 0) {
     const incompletas = value.otrasFechas.filter((otra) => !otra.fecha || !otra.inicio || !otra.fin || otra.inicio >= otra.fin);
-    const repetidas = new Set(value.otrasFechas.map((otra) => `${otra.fecha} ${otra.inicio}`)).size < value.otrasFechas.length;
     pasos.push({
       texto: `Las otras ${value.otrasFechas.length === 1 ? 'jornada' : `${value.otrasFechas.length} jornadas`}`,
-      listo: incompletas.length === 0 && !repetidas,
+      listo: incompletas.length === 0,
       nivel: 'guardar',
       detalle:
         incompletas.length > 0
           ? 'Cada una necesita fecha, y hora de fin posterior a la de inicio'
-          : repetidas
-            ? 'Hay dos con la misma fecha y hora'
-            : `Se crearán ${value.otrasFechas.length + 1} jornadas para elegir`,
+          : `Se crearán ${value.otrasFechas.length + 1} jornadas para elegir`,
     });
+    /*
+      LA MISMA FECHA Y HORA NO BLOQUEA (2026-12-16, lo cazo el cliente: «no deja crear jornadas el
+      mismo dia»). Dos jornadas a la misma hora en salas distintas es un caso real —cuarenta personas,
+      dos salones—, asi que es una RECOMENDACION, no un muro. Y compara tambien con la principal, que
+      antes no miraba.
+    */
+    const horarios = [`${value.scheduledDate} ${value.startTime}`, ...value.otrasFechas.map((otra) => `${otra.fecha} ${otra.inicio}`)];
+    if (new Set(horarios).size < horarios.length) {
+      pasos.push({
+        texto: 'Dos jornadas a la misma hora',
+        listo: false,
+        nivel: 'recomendado',
+        detalle: 'El mismo día y a la misma hora: si son salas distintas, está bien; si no, cambia la hora de una.',
+      });
+    }
   }
   if (value.kind === 'HYBRID') {
     pasos.push({
@@ -455,9 +491,8 @@ export function AsistenteDeConvocatoria({ value, titulo = 'Antes de publicar' }:
       <div className="flex items-center justify-between gap-3">
         <p className="flex items-center gap-1.5 text-sm font-medium text-ink-900">
           {titulo}
-          <Ayuda sobre="los proyectados">
-            Los proyectados no se escriben: se calculan solos con quienes la deben y atiende esta jornada, y se
-            congelan al publicar. Si después entra gente nueva, se ajustan con motivo desde la convocatoria.
+          <Ayuda sobre="lo que falta">
+            «Para guardar» es lo mínimo para crearla; «Recomendado» se puede completar después, antes de que se dicte.
           </Ayuda>
         </p>
         <span className="text-xs tabular-nums text-ink-500">
@@ -528,11 +563,29 @@ export interface OtraFecha {
 export function nuevaOtraFecha(value: OfferingFormValue): OtraFecha {
   // Copia la fila anterior: lo comun es el mismo dia en otro turno, y se cambia solo lo que difiere.
   const anterior = value.otrasFechas[value.otrasFechas.length - 1];
+  const fecha = anterior?.fecha || value.scheduledDate;
+  const inicio = anterior?.inicio || value.startTime || '08:00';
+  const fin = anterior?.fin || value.endTime || '12:00';
+  /*
+    EL TURNO SIGUIENTE, no la misma hora (2026-12-16). Copiar la hora dejaba dos jornadas iguales y
+    el asistente se quejaba de entrada. Empieza cuando termina la anterior, con la misma duracion; si
+    no cabe en el dia, pasa al dia siguiente a la misma hora.
+  */
+  const aMinutos = (hora: string) => Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5));
+  const aHora = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+  const duracion = Math.max(30, aMinutos(fin) - aMinutos(inicio));
+  const cabeHoy = aMinutos(fin) + duracion <= 23 * 60 + 59;
+  const diaSiguiente = (dia: string) => {
+    if (!dia) return dia;
+    const d = new Date(`${dia}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  };
   return {
     nombre: '',
-    fecha: anterior?.fecha || value.scheduledDate,
-    inicio: anterior?.inicio || value.startTime || '08:00',
-    fin: anterior?.fin || value.endTime || '12:00',
+    fecha: cabeHoy ? fecha : diaSiguiente(fecha),
+    inicio: cabeHoy ? fin : inicio,
+    fin: cabeHoy ? aHora(aMinutos(fin) + duracion) : fin,
     cupo: anterior?.cupo ?? value.capacity,
     // Trae lo de la anterior, o lo de la principal: casi siempre es lo mismo, y se cambia si no.
     lugar: anterior?.lugar ?? value.location,
@@ -580,12 +633,16 @@ function MasJornadas({
   people,
   disabled,
   esEdicion,
+  delPlan = false,
+  modos = MODOS_POR_DEFECTO,
 }: {
   value: OfferingFormValue;
   set: (patch: Partial<OfferingFormValue>) => void;
   people: PickableUser[];
   disabled: boolean;
   esEdicion: boolean;
+  delPlan?: boolean;
+  modos?: ModosDeInscripcion;
 }) {
   const fechaFija = value.hastaFechaFija;
   /*
@@ -648,15 +705,51 @@ function MasJornadas({
       */}
       <p className="flex items-center gap-1 text-[13px] font-medium text-ink-900">
         Cómo se inscribe la gente
-        <GuiaComoSeHace inicial={value.otrasFechas.length > 0 ? 2 : hay ? 1 : 0} />
+        <GuiaComoSeHace
+          inicial={value.voluntaria ? 'VOLUNTARIA' : value.otrasFechas.length > 0 ? 'VARIAS' : hay ? 'ABIERTA' : 'CITACION'}
+          claves={[
+            ...(modos.citacion ? (['CITACION'] as const) : []),
+            ...(modos.abierta ? (['ABIERTA', 'VARIAS'] as const) : []),
+            ...(delPlan && (modos.voluntaria || value.voluntaria) ? (['VOLUNTARIA'] as const) : []),
+          ]}
+        />
       </p>
+      {/* VOLUNTARIA (#211): siempre se apunta cada uno; no hay nada que elegir aqui. */}
+      {value.voluntaria ? (
+        <p className="mt-1 text-xs text-ink-500">
+          Voluntaria: cada persona del grupo la ve en Inicio y se apunta si quiere, hasta llenar el cupo. Nadie la debe.
+        </p>
+      ) : (
+      <>
+      {/*
+        SOLO LOS MODOS QUE SIRVEN (2026-12-20, pedido del cliente). Con varias jornadas la citacion no
+        aplica —no hay a cual mandar a cada uno—, asi que no se ofrece apagada: se dice el unico modo.
+      */}
+      {value.otrasFechas.length > 0 ? (
+        <p className="mt-1.5 text-sm text-ink-700">
+          <span className="font-medium text-ink-900">Inscripción abierta</span>: con varias jornadas, cada uno elige la suya.
+        </p>
+      ) : !modos.citacion || !modos.abierta ? (
+        // El tipo solo usa UNA forma (#213): se dice, sin preguntar.
+        <p className="mt-1.5 text-sm text-ink-700">
+          {hay ? (
+            <>
+              <span className="font-medium text-ink-900">Inscripción abierta</span>: cada uno se apunta
+            </>
+          ) : (
+            <>
+              <span className="font-medium text-ink-900">Citación</span>: se cita a quienes la deben
+            </>
+          )}
+        </p>
+      ) : (
       <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-ink-700">
-        <label className={cn('flex items-center gap-1.5', value.otrasFechas.length > 0 && 'opacity-50')}>
+        <label className="flex items-center gap-1.5">
           <input
             type="radio"
             name="o-inscribe"
             className="accent-[var(--brand-primary)]"
-            disabled={disabled || value.otrasFechas.length > 0}
+            disabled={disabled}
             checked={!hay}
             onChange={() => set({ kind: 'EVENT', windowEnd: '', windowStart: '', hastaFechaFija: false })}
           />
@@ -678,8 +771,14 @@ function MasJornadas({
           </span>
         </label>
       </div>
+      )}
       <p className="mt-1 text-xs text-ink-500">
-        {value.otrasFechas.length > 0
+        {/* En el plan nadie la debe hasta APROBARLO (#76): lo que pasa se dice contra eso (#210). */}
+        {delPlan
+          ? hay || value.otrasFechas.length > 0
+            ? 'Al aprobar el plan, el grupo la ve en sus pendientes y cada uno se apunta a la jornada que le sirva. El plan cuenta al grupo una sola vez.'
+            : 'Al aprobar el plan, se cita sola al grupo, hasta llenar el cupo. Quien no quepa queda en «Faltan por convocar».'
+          : value.otrasFechas.length > 0
           ? 'Con varias jornadas, cada persona que la debe ve todas en sus pendientes y se apunta a la que le sirva.'
           : hay
             ? 'Nadie queda citado: quienes la deben la ven en sus pendientes y se apuntan, hasta llenar el cupo.'
@@ -690,7 +789,8 @@ function MasJornadas({
         inscripcion abierta la persona nueva ya se apunta sola. Nace apagada: con cupo justo o una
         jornada muy cercana, puede no quererse.
       */}
-      {!hay ? (
+      {/* En el plan no hace falta: al aprobar se cita sola (#210). */}
+      {!hay && !delPlan ? (
         <label className="mt-2 flex cursor-pointer items-start gap-2 text-sm text-ink-900">
           <input
             type="checkbox"
@@ -700,13 +800,17 @@ function MasJornadas({
             onChange={(e) => set({ convocaANuevos: e.target.checked })}
           />
           <span>
-            Citar automáticamente a quien llegue a deberla después
+            {delPlan ? 'Citar al grupo apenas se apruebe el plan' : 'Citar automáticamente a quien llegue a deberla después'}
             <span className="block text-xs text-ink-500">
-              Un ingreso nuevo o un cambio de cargo que esta jornada atiende queda citado solo, mientras no haya pasado y haya cupo. Si otra jornada también lo atiende, lo cita la más cercana.
+              {delPlan
+                ? 'Se cita solo a quien la debe y aún no tiene jornada, hasta llenar el cupo. Quien entre después no la debe: el plan ya quedó congelado.'
+                : 'Un ingreso nuevo o un cambio de cargo que esta jornada atiende queda citado solo, mientras no haya pasado y haya cupo. Si otra jornada también lo atiende, lo cita la más cercana.'}
             </span>
           </span>
         </label>
       ) : null}
+      </>
+      )}
 
       {value.otrasFechas.length > 0 && !esEdicion ? (
         <div className="mt-3 space-y-2">
@@ -776,7 +880,7 @@ function MasJornadas({
       ) : null}
 
       {/* Mas jornadas solo con inscripcion abierta: con citacion no hay a cual mandar a cada quien. */}
-      {!esEdicion && !disabled && hay ? (
+      {!esEdicion && !disabled && hay && modos.abierta ? (
         <button
           type="button"
           onClick={() => setEditor({ indice: null, borrador: nuevaOtraFecha(value) })}
@@ -908,6 +1012,12 @@ export function OfferingForm({
   sinOpcionSinSesion = false,
   /** Con ella, «A quién va» abre «Quiénes» en una ventana sin salir del formulario (#204). */
   activityId = null,
+  /** Capacitacion del plan: el numero es de proyectados que se congelan, no de citados. */
+  delPlan = false,
+  /** Editando una en borrador: aun se puede decir a cuantos citara al publicar. */
+  borrador = false,
+  /** Formas de inscripcion que ofrece el tipo de la formacion (#213). */
+  modos = MODOS_POR_DEFECTO,
 }: {
   value: OfferingFormValue;
   onChange: (value: OfferingFormValue) => void;
@@ -919,7 +1029,12 @@ export function OfferingForm({
   esEdicion?: boolean;
   sinOpcionSinSesion?: boolean;
   activityId?: string | null;
+  delPlan?: boolean;
+  borrador?: boolean;
+  modos?: ModosDeInscripcion;
 }) {
+  // Ya publicada no cita a nadie mas al guardar: ahi solo se dice a cuantos atiende.
+  const mostrarACuantos = !soloLogistica && (!esEdicion || borrador);
   /** La tajada arranca plegada: en la mayoria de las jornadas no se toca. */
   const [tajadaAbierta, setTajadaAbierta] = useState(tieneFacetas(value.scope));
   const [quienesAbierto, setQuienesAbierto] = useState(false);
@@ -1016,7 +1131,14 @@ export function OfferingForm({
       <div>
         <p className="mb-1.5 flex items-center gap-1 text-[13px] font-medium text-ink-900">
           Cómo se hace <span className="text-danger">*</span>
-          <GuiaComoSeHace />
+          <GuiaComoSeHace
+            claves={[
+              ...(modos.citacion ? (['CITACION'] as const) : []),
+              ...(modos.abierta ? (['ABIERTA', 'VARIAS'] as const) : []),
+              ...(delPlan && modos.voluntaria ? (['VOLUNTARIA'] as const) : []),
+              ...(sinOpcionSinSesion ? [] : (['SIN_SESION'] as const)),
+            ]}
+          />
         </p>
         <div role="radiogroup" aria-label="Cómo se hace" className="grid gap-2 sm:grid-cols-2">
           {(sinOpcionSinSesion ? (['EVENT'] as const) : (['EVENT', 'PERMANENT'] as const)).map((forma) => {
@@ -1035,7 +1157,7 @@ export function OfferingForm({
                   set(
                     forma === 'EVENT'
                       ? { kind: forma, startTime: value.startTime || '08:00', endTime: value.endTime || '12:00' }
-                      : { kind: forma },
+                      : { kind: forma, voluntaria: false, estimado: '' }, // una voluntaria tiene fecha (#211)
                   );
                 }}
                 className={cn(
@@ -1433,7 +1555,57 @@ export function OfferingForm({
         Pero se ven y se tocan aqui juntas, sin salir del formulario.
       */}
       <div className="rounded-lg border border-line px-4 py-3">
-        <p className="text-sm font-medium text-ink-900">A quién va</p>
+        <p className="text-sm font-medium text-ink-900">{delPlan ? 'Para quiénes es esta jornada' : 'A quién va'}</p>
+        {/*
+          OBLIGATORIA O VOLUNTARIA (2026-12-20, #211), solo en el plan. Obligatoria: el grupo la debe
+          al aprobar el plan y la cobertura se mide contra el grupo. Voluntaria (la charla de la ARL):
+          nadie la debe, va quien quiera, y se mide contra cuantas personas se esperan.
+        */}
+        {delPlan ? (
+          <div className="mt-2 space-y-1.5 text-sm text-ink-700">
+            <label className="flex cursor-pointer items-start gap-2">
+              <input
+                type="radio"
+                name="o-voluntaria"
+                className="mt-1 accent-[var(--brand-primary)]"
+                disabled={soloLogistica}
+                checked={!value.voluntaria}
+                onChange={() => set({ voluntaria: false, estimado: '' })}
+              />
+              <span>
+                <span className="font-medium text-ink-900">Obligatoria para el grupo</span>: al aprobar el plan, todos la deben.
+              </span>
+            </label>
+            {value.kind !== 'PERMANENT' && (modos.voluntaria || value.voluntaria) ? (
+            <label className="flex cursor-pointer items-start gap-2">
+              <input
+                type="radio"
+                name="o-voluntaria"
+                className="mt-1 accent-[var(--brand-primary)]"
+                disabled={soloLogistica}
+                checked={value.voluntaria}
+                onChange={() => set({ voluntaria: true, kind: 'HYBRID', convocaANuevos: false })}
+              />
+              <span>
+                <span className="font-medium text-ink-900">Voluntaria</span>: nadie la debe; va quien quiera del grupo.
+              </span>
+            </label>
+            ) : null}
+            {value.voluntaria ? (
+              <Field htmlFor="o-estimado" label="¿Cuántas personas esperas?" required hint="Es la meta de la cobertura de esta jornada. Se congela al publicar.">
+                <Input
+                  id="o-estimado"
+                  type="number"
+                  min={1}
+                  className="w-40"
+                  disabled={soloLogistica}
+                  value={value.estimado}
+                  onChange={(e) => set({ estimado: e.target.value })}
+                />
+              </Field>
+            ) : null}
+          </div>
+        ) : null}
         {activityId ? (
           <QuienesEnVentana
             activityId={activityId}
@@ -1444,18 +1616,27 @@ export function OfferingForm({
             }}
           />
         ) : null}
+        {/*
+          LO QUE PREGUNTA QUIEN CONVOCA (2026-12-17): «¿a cuantos va a citar esta jornada?». Antes se
+          leian dos numeros sin esa respuesta —«La deben 191» y «Atiende hoy a 191»— y el cliente,
+          con 173 ya citados en otra jornada, no sabia si iba a citar a 191 o a 18. Ahora el numero
+          grande es el que pasa al publicar, segun como se inscribe la gente y si es del plan; el
+          resto (cuantos estan obligados y cuantos ya tienen jornada) va debajo, en pequeño.
+        */}
         <div className="mt-2 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-medium uppercase tracking-[0.08em] text-ink-500">La deben</p>
-            <p className="mt-0.5 text-sm text-ink-700">
-              {proyectados === null
-                ? '...'
-                : proyectados.source === 'NONE'
-                  ? 'Nadie todavía.'
-                  : `${proyectados.total} ${proyectados.total === 1 ? 'persona' : 'personas'}, según «Quiénes»${proyectados.source === 'RULES' ? ' (sus obligaciones nacen al publicar o al aprobar el plan)' : ''}.`}
-            </p>
+            {proyectados === null ? (
+              <p className="text-sm text-ink-500">Calculando...</p>
+            ) : proyectados.source === 'NONE' && !delPlan ? (
+              <p className="text-sm text-ink-700">Nadie está obligado todavía: dilo en «Quiénes».</p>
+            ) : (
+              <>
+                <p className="text-sm text-ink-900">{loQuePasaAlPublicar(proyectados, value, delPlan, mostrarACuantos)}</p>
+                {delPlan ? null : <p className="mt-0.5 text-xs text-ink-500">{elDesglose(proyectados, mostrarACuantos)}</p>}
+              </>
+            )}
           </div>
-          {activityId && !soloLogistica ? (
+          {activityId && !soloLogistica && !delPlan ? (
             <button
               type="button"
               onClick={() => setQuienesAbierto(true)}
@@ -1464,25 +1645,25 @@ export function OfferingForm({
                 proyectados?.source === 'NONE' ? 'text-[var(--brand-primary)]' : 'text-info',
               )}
             >
-              {proyectados?.source === 'NONE' ? 'Decir a quién va' : 'Ver o cambiar'}
+              {proyectados?.source === 'NONE' ? 'Decir a quién va' : 'Quiénes'}
             </button>
           ) : null}
         </div>
         <div className="mt-3 flex items-start justify-between gap-3 border-t border-line pt-3">
-          <div className="min-w-0">
-            <p className="text-xs font-medium uppercase tracking-[0.08em] text-ink-500">Esta jornada atiende a</p>
-            <p className="mt-0.5 text-sm text-ink-700">{resumenDeTajada(value.scope, catalogs)}</p>
-            {proyectados !== null && proyectados.source !== 'NONE' ? (
-              <p className="mt-0.5 text-xs text-ink-500">{loQueProyecta(proyectados)}</p>
-            ) : null}
-          </div>
+          <p className="min-w-0 text-xs text-ink-500">
+            {tieneFacetas(value.scope)
+              ? resumenDeTajada(value.scope, catalogs)
+              : delPlan
+                ? 'Toda la empresa. Elige cargos, áreas o regionales si es para un grupo.'
+                : 'Para todas las personas obligadas. Si esta jornada es solo para una parte (una regional, un área), acótala.'}
+          </p>
           {!soloLogistica ? (
             <button
               type="button"
               onClick={() => setTajadaAbierta((abierta) => !abierta)}
               className="focus-ring shrink-0 rounded text-sm font-medium text-info hover:underline"
             >
-              {tajadaAbierta ? 'Listo' : 'Acotar'}
+              {tajadaAbierta ? 'Listo' : delPlan ? 'Elegir grupo' : 'Acotar'}
             </button>
           ) : null}
         </div>
@@ -1539,7 +1720,7 @@ export function OfferingForm({
       </div>
 
       {value.kind !== 'PERMANENT' ? (
-        <MasJornadas value={value} set={set} people={people} disabled={soloLogistica} esEdicion={esEdicion} />
+        <MasJornadas value={value} set={set} people={people} disabled={soloLogistica} esEdicion={esEdicion} delPlan={delPlan} modos={modos} />
       ) : null}
 
       <Field htmlFor="o-observations" label="Observaciones">
@@ -1556,21 +1737,44 @@ export function OfferingForm({
 }
 
 /**
- * EL NUMERO QUE SE VA A CONGELAR, dicho contra que se lee.
- *
- * "Cubre a 12" no informa: doce ¿de cuantos? Doce de doce es la jornada entera; doce de doscientos
- * es un corte que hay que revisar. Por eso se dicen los dos, y cuando no hay corte se dice el
- * total una sola vez, que es lo mismo sin la aritmetica.
+ * LO QUE PASA AL PUBLICAR, en una frase (2026-12-17). Fuera del plan, a cuantos cita (o cuantos
+ * podran apuntarse); en el plan, los proyectados que se congelan. Con el cupo por debajo, lo dice.
  */
-function loQueProyecta(preview: ProjectedPreview): string {
-  if (preview.source === 'NONE') {
-    return 'Nadie esta obligado a esta formación todavía: se exige en "Quiénes". Al publicar habra que ajustar los proyectados con justificación.';
+function loQuePasaAlPublicar(p: ProjectedPreview, value: OfferingFormValue, delPlan: boolean, aCuantos: boolean): string {
+  const gente = (n: number) => `${n} ${n === 1 ? 'persona' : 'personas'}`;
+  if (delPlan && value.voluntaria) {
+    const n = Number(value.estimado);
+    return n > 0
+      ? `Se mide contra ${gente(n)} esperadas. Pueden apuntarse las ${gente(p.count)} del grupo; quien no vaya no queda debiéndola.`
+      : `Pueden apuntarse las ${gente(p.count)} del grupo. Escribe cuántas esperas: es contra lo que se mide.`;
   }
-  const gente = (n: number) => `${n} ${n === 1 ? 'persona obligada' : 'personas obligadas'}`;
-  const origen =
-    preview.source === 'RULES' ? ' (por ahora, las que alcanzan los requisitos: aun no han nacido las obligaciones)' : '';
-  if (preview.count === preview.total) return `Proyecta ${gente(preview.total)}${origen}.`;
-  return `Proyecta ${preview.count} de las ${gente(preview.total)}${origen}.`;
+  if (delPlan) {
+    // De donde sale el numero, en la misma frase (2026-12-17): un 239 suelto no se entiende.
+    const de = p.alcance === 'EMPRESA' ? 'toda la empresa, porque aún no elegiste grupo' : p.alcance === 'QUIENES' ? 'los grupos que ya tiene esta formación' : 'el grupo elegido';
+    return `Proyectados: ${gente(p.count)} (${de}). Se congelan al publicar; al aprobar el plan, la deben.`;
+  }
+  if (!aCuantos || p.sinJornada === undefined) return `Atiende a ${gente(p.count)}.`;
+  if (p.sinJornada === 0) {
+    return value.kind === 'EVENT' && value.convocaANuevos
+      ? 'Hoy no hay nadie más por citar: todos tienen jornada. Citará a quien llegue a deberla después.'
+      : 'Hoy no hay nadie más por citar: todos tienen jornada o ya la cumplieron.';
+  }
+  if (value.kind === 'HYBRID') return `${gente(p.sinJornada)} sin jornada podrán apuntarse.`;
+  const cupo = value.capacity.trim() === '' ? null : Number(value.capacity);
+  if (cupo !== null && cupo > 0 && cupo < p.sinJornada) {
+    return `Al publicar cita a ${cupo} (el cupo), las que vencen primero. Quedan ${p.sinJornada - cupo} para otra jornada.`;
+  }
+  return `Al publicar cita a ${gente(p.sinJornada)}: las que aún no tienen jornada.`;
+}
+
+/**
+ * Debajo, en pequeño: de donde sale el numero grande. «N de M» cuando la jornada esta acotada,
+ * porque doce sin decir de cuantos no informa.
+ */
+function elDesglose(p: ProjectedPreview, aCuantos: boolean): string {
+  const base = `Obligadas según «Quiénes»: ${p.count === p.total ? p.total : `${p.count} de ${p.total}`}`;
+  if (!aCuantos || p.sinJornada === undefined || p.sinJornada >= p.count) return `${base}.`;
+  return `${base} · ${p.count - p.sinJornada} ya citadas en otra jornada o la cumplieron.`;
 }
 
 /** Lo que hace la tajada AHORA, en una linea, para no tener que abrirla para saberlo. */

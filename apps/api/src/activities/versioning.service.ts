@@ -4,6 +4,7 @@ import {
   activityTypeConfigSchema,
   audienceRuleSchema,
   exigenciaAlPublicarSchema,
+  seHaceEnLinea,
   PLAZO_INDUCCION_DE_INGRESO,
   PLAZO_MINIMO_DE_INGRESO,
   tenantSettingsSchema,
@@ -540,11 +541,11 @@ export class VersioningService {
   private async abrirlaSiElTipoLoDice(actor: AuthUser, activityId: string, versionId: string): Promise<void> {
     const activity = await this.prisma.scoped.activity.findUnique({
       where: { id: activityId },
-      select: { modality: true, activityType: { select: { config: true } } },
+      select: { modality: true, seHaceEnLinea: true, activityType: { select: { config: true } } },
     });
     if (!activity) return;
-    const config = activityTypeConfigSchema.partial().safeParse(activity.activityType.config ?? {});
-    if (!config.success || config.data.defaultOfferingKind !== 'PERMANENT') return;
+    // Lo que diga la FORMACION, y si no dice nada, su tipo (Decision #205).
+    if (!seHaceEnLinea(activity.activityType.config as { defaultOfferingKind?: string } | null, activity.seHaceEnLinea)) return;
     await this.offerings.abrirlaSiEsDisponible(actor, activityId, versionId, activity.modality);
   }
 

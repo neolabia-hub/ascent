@@ -379,9 +379,26 @@ export class AssignmentsService {
     const personasPorCargo = new Map(plantilla.map((fila) => [fila.jobTitleId, fila._count._all]));
 
     const cargosPorAudiencia = new Map<string, string[]>();
+    /*
+      ACOTADAS (2026-12-17, #206): «cargo Y solo en Bucaramanga». La matriz las reconoce por el cargo,
+      y sin esto se verian como nacionales y desmarcarlas aqui tocaria una regla que se armo en
+      Quienes. Se ven con su nota y, como las de varios cargos, se corrigen en Quienes.
+    */
+    const acotadas = new Set<string>();
     for (const audience of audiences) {
-      const cargos = jobTitlesOf(this.audiences.parseRule(audience.rule));
-      if (cargos.length > 0) cargosPorAudiencia.set(audience.id, cargos);
+      const regla = this.audiences.parseRule(audience.rule);
+      const cargos = jobTitlesOf(regla);
+      if (cargos.length > 0) {
+        cargosPorAudiencia.set(audience.id, cargos);
+      } else if (
+        regla.jobTitleIds.length > 0 &&
+        regla.regionalIds.length + regla.areaIds.length + regla.serviceIds.length + regla.jobTitleTypeIds.length +
+          regla.employmentTypes.length + regla.roadActors.length > 0
+      ) {
+        // Cargo + una parte: va en la casilla de su cargo, marcada (y no en «reglas mas amplias»).
+        cargosPorAudiencia.set(audience.id, [...regla.jobTitleIds]);
+        acotadas.add(audience.id);
+      }
     }
 
     const cells = rules.flatMap((rule) => {
@@ -395,8 +412,10 @@ export class AssignmentsService {
         trigger: rule.trigger,
         dueDaysAfterTrigger: rule.dueDaysAfterTrigger,
         assignmentCount: rule._count.assignments,
-        /** Viene de una audiencia de varios cargos: se ve, pero se corrige en "Quienes". */
-        shared: cargos.length > 1,
+        /** Viene de una audiencia de varios cargos o acotada: se ve, pero se corrige en "Quienes". */
+        shared: cargos.length > 1 || acotadas.has(rule.audienceId),
+        /** Solo para una parte del cargo (regional, area, servicio...): #206. */
+        acotada: acotadas.has(rule.audienceId),
       }));
     });
 

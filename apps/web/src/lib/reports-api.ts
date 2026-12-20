@@ -30,9 +30,30 @@ export interface ResumenEjecucion {
   avancePct: number;
 }
 
+/** Familia de una formacion, para no mezclar en un mismo porcentaje (#208). */
+export type FamiliaDeFormacion = 'CUMPLIMIENTO' | 'VIGENCIA' | 'CAMPANA' | 'PLAN' | 'HABITO';
+
+/** Lo que se elige en «Que mirar»: una familia, todas las obligatorias o todo. */
+export const FAMILIAS_A_MIRAR: Array<{ valor: string; texto: string; nota?: string }> = [
+  { valor: 'OBLIGATORIAS', texto: 'Obligatorias (sin píldoras)' },
+  { valor: 'CUMPLIMIENTO', texto: 'Inducciones y obligatorias por persona' },
+  { valor: 'VIGENCIA', texto: 'Recertificaciones (vigencia)', nota: 'Quién está habilitado hoy y a quién le vence se ve en Vencimientos.' },
+  { valor: 'CAMPANA', texto: 'Reinducción (campaña del año)', nota: 'Cada año es su periodo: lo que no se hizo queda como «no realizada».' },
+  { valor: 'PLAN', texto: 'Capacitación del plan', nota: 'El cumplimiento del programa y la cobertura contra los proyectados están en el Plan anual.' },
+  { valor: 'HABITO', texto: 'Píldoras', nota: 'Una píldora sin hacer no es un incumplimiento: aquí se ve si se usan.' },
+  { valor: 'TODAS', texto: 'Todo' },
+];
+
+export function filaEnFamilia(familia: FamiliaDeFormacion | undefined, elegida: string): boolean {
+  if (elegida === 'TODAS') return true;
+  if (elegida === 'OBLIGATORIAS') return familia !== 'HABITO';
+  return familia === elegida;
+}
+
 export interface FilaGeneral {
   activityId: string;
   activityName: string;
+  familia?: FamiliaDeFormacion;
   typeName: string | null;
   typeColor: string | null;
   processName: string | null;
@@ -48,6 +69,8 @@ export interface FilaPlan {
   plannedMonth: number;
   status: string;
   /** Participantes congelados al aprobar el plan: el denominador que se pacto. */
+  /** Voluntaria (#211): `projected` es lo que se esperaba. */
+  voluntaria?: boolean;
   projected: number | null;
   resumen: ResumenEjecucion;
 }

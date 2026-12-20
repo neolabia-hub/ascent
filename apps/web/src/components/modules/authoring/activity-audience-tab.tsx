@@ -178,6 +178,8 @@ export function ActivityAudienceTab({
     no le crea otra.
   */
   const [grupoAbierto, setGrupoAbierto] = useState(false);
+  /** «Solo en una parte del cargo», plegado: casi siempre la matriz es nacional (#206). */
+  const [acotarCargo, setAcotarCargo] = useState(false);
   /*
     COMO SE EXIGIRA AL PUBLICAR, ajustado para ESTA formacion (2026-12-16, Decision #199).
 
@@ -623,6 +625,25 @@ export function ActivityAudienceTab({
   return (
     <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
       <div className="space-y-4">
+        {/*
+          EN EL PLAN, «QUIENES» SE LEE, NO SE LLENA (2026-12-17, #210). El grupo se elige en cada
+          jornada y llega aqui solo; tener ademas el editor era el doble trabajo del que se quejo el
+          cliente, y dos sitios para decir lo mismo acaban diciendo cosas distintas.
+        */}
+        {esDelPlan ? (
+          <section className="card p-5">
+            <h2 className="font-display text-base font-semibold text-ink-900">A quién va</h2>
+            <p className="mt-2 text-sm text-ink-700">
+              En una capacitación del plan se dice en cada jornada: al programarla eliges <strong>para quiénes es</strong>, y
+              ese grupo aparece aquí solo.
+            </p>
+            <p className="mt-2 text-sm text-ink-500">
+              Las obligaciones nacen al aprobar el plan, con el vencimiento del mes en que quedó programada. Quien entre
+              después no la debe.
+            </p>
+          </section>
+        ) : (
+        <>
         <section className="card p-5">
           <h2 className="font-display text-base font-semibold text-ink-900">A quien se le exige</h2>
 
@@ -783,6 +804,71 @@ export function ActivityAudienceTab({
                     onChange={(jobTitleIds) => setScope({ ...scope, jobTitleIds })}
                   />
                 </Field>
+              ) : null}
+
+              {/*
+                SOLO EN UNA PARTE DEL CARGO (2026-12-17, #206, la consulta de corporativo: «solo los
+                auxiliares de bodega de Bucaramanga»). La matriz sigue siendo POR CARGO; esto es un filtro
+                opcional que se CRUZA con el cargo. Plegado: lo normal es que sea para todo el cargo, y
+                con las jornadas acotadas basta cuando lo que cambia es solo donde se dicta.
+              */}
+              {decide === 'POR_CARGO' && !esDelPlan ? (
+                acotarCargo || scope.regionalIds.length + scope.areaIds.length + scope.serviceIds.length > 0 ? (
+                  <div className="space-y-3 rounded-lg border border-line px-3 py-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[13px] font-medium text-ink-900">Solo en una parte del cargo</p>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setScope({ ...scope, regionalIds: [], areaIds: [], serviceIds: [] });
+                          setAcotarCargo(false);
+                        }}
+                      >
+                        Para todo el cargo
+                      </Button>
+                    </div>
+                    <Field htmlFor="q-cargo-regionals" label="Solo en estas regionales">
+                      <MultiSelect
+                        id="q-cargo-regionals"
+                        placeholder="Todas"
+                        options={catalogs.regionals.map((row) => ({ id: row.id, label: row.name }))}
+                        value={scope.regionalIds}
+                        onChange={(regionalIds) => setScope({ ...scope, regionalIds })}
+                      />
+                    </Field>
+                    <Field htmlFor="q-cargo-areas" label="Solo en estas áreas">
+                      <MultiSelect
+                        id="q-cargo-areas"
+                        placeholder="Todas"
+                        options={catalogs.areas.map((row) => ({ id: row.id, label: nombreConRama(row, catalogs.areas) }))}
+                        value={scope.areaIds}
+                        onChange={(areaIds) => setScope({ ...scope, areaIds })}
+                      />
+                    </Field>
+                    <Field htmlFor="q-cargo-services" label="Solo en estos servicios" hint="Solo alcanza a quien lo tenga puesto en su ficha.">
+                      <MultiSelect
+                        id="q-cargo-services"
+                        placeholder="Todos"
+                        options={catalogs.services.map((row) => ({ id: row.id, label: row.name }))}
+                        value={scope.serviceIds}
+                        onChange={(serviceIds) => setScope({ ...scope, serviceIds })}
+                      />
+                    </Field>
+                    <p className="text-xs text-ink-500">
+                      Se cruza con el cargo: la deben solo quienes tengan el cargo <strong>y</strong> estén en lo marcado. Si lo
+                      que cambia es solo dónde se dicta, basta acotar la jornada en Convocatorias.
+                    </p>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setAcotarCargo(true)}
+                    className="focus-ring rounded text-xs font-medium text-ink-500 hover:text-ink-900 hover:underline"
+                  >
+                    Solo en una parte del cargo (una regional, un área, un servicio)
+                  </button>
+                )
               ) : null}
 
               {retirada && ajustando === null && !grupoAbierto ? (
@@ -1084,8 +1170,10 @@ export function ActivityAudienceTab({
                 <p className="flex items-start gap-2 rounded-md bg-info-soft px-3 py-2 text-sm text-info">
                   <Info size={15} className="mt-0.5 shrink-0" strokeWidth={2} />
                   <span>
-                    Aqui solo se decide <strong>a quienes</strong>. El vencimiento lo pone el mes en el que quede
-                    programada en el plan, y las obligaciones nacen al aprobarlo — no ahora.
+                    {/* #210: en el plan no hace falta llenar esto antes de convocar. */}
+                    <strong>No hace falta llenarlo:</strong> al programar cada jornada se elige para quiénes es, y
+                    ese grupo queda aquí solo. El vencimiento lo pone el mes del plan, y las obligaciones nacen al
+                    aprobarlo.
                   </span>
                 </p>
               ) : null}
@@ -1254,6 +1342,8 @@ export function ActivityAudienceTab({
             </Button>
           </div>
         </section>
+        )}
+        </>
         )}
       </div>
 

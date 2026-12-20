@@ -319,16 +319,27 @@ Decisiones #191 a #204. Lo hecho está en `docs/HANDOFF.md` (2026-12-16). Lo que
     hoy NO se exige sola a quien ingresa. En dev está en «Sola al publicar». ¿Es a propósito?
   - **Capacitación extraordinaria tiene plazo por defecto de 1 día.** Lo normal son 30. ¿A propósito?
   - **Píldora puede formar parte de un programa** (sin marcar = sí). Normalmente una píldora va suelta.
-- **Renombrar «Normalmente la acredita un tercero»** a algo que diga lo que hace (propuesta:
-  «Pide el certificado del tercero que la dicta»), en el tipo y en la ficha. Esperando el sí.
 - **Revisar el acotamiento de la convocatoria** con las jornadas varias (pedido el 2026-12-16).
-- **Limpiar los tipos de prueba de dev** (320 de 327). Es un borrado: se decide antes con el usuario.
 - **Volver a revisar la queja «Quiénes y luego convocar es doble trabajo»** (pedido el 2026-12-16).
   Lo atendido: #192 (publicar y convocar en un solo botón, con «Convocar ya a quienes la deben»),
   #195 (crear y publicar desde el formulario) y, en los tipos sin sesión, que la convocatoria se
   cree sola (#199). El 2026-12-16 se agregó: «Quiénes» en una ventana desde la convocatoria (#204), la
-  casilla de convocar a quien llegue después (#202) y el aviso del aprendiz sin jornada (#203). Falta
-  comprobar con los administradores si queda algún paso repetido.
+  casilla de convocar a quien llegue después (#202) y el aviso del aprendiz sin jornada (#203). **El
+  2026-12-17, en el plan: #210** (a quién va se dice una vez, en la jornada, y aprobar cita solo).
+  Falta comprobar con los administradores si queda algún paso repetido fuera del plan.
+
+## 15. Seguimiento por familia, convocar, plan en un solo paso y jornadas voluntarias — 2026-12-17 a 2026-12-20, **EN DEV, SIN DESPLEGAR**
+
+Decisiones #205 a #214. Lo hecho está en `docs/HANDOFF.md` (2026-12-17 y 2026-12-18). Lo que queda:
+
+- **Desplegar** (dos migraciones, solo columnas: `20261217120000_se_hace_en_linea` y `20261220120000_jornada_voluntaria`). Esperando el sí.
+- **En producción, agregar CONV-2026-000032 («Prueba PAC») al plan 2027** con «Agregar convocatoria existente» (lo hace el usuario; ver HANDOFF 2026-12-20).
+- **La voluntaria nace apagada (#213):** para usarla, encender «Voluntaria» en el tipo del plan (Configuración → Tipos de formación). En dev el tipo del sistema la tiene apagada; el ejemplo 2028 se creó antes.
+- **Plan anual, pedido el 2026-12-20 y dejado para después:** el cajón «Agregar convocatoria nueva» es estrecho (480 px) para todo lo que lleva: ensancharlo.
+- **Mostrar al cliente el ejemplo del plan 2028 en dev** (obligatoria y voluntaria, #211) y borrarlo después (preguntar antes).
+- **Preguntar al usuario** qué quiso decir con «cómo se hace, es necesario».
+- **Grupos en «Quiénes» de formaciones del plan ANTERIORES a #210:** siguen ahí y una jornada sin grupo los
+  usa. Si en producción hay formaciones del plan con «Quiénes» lleno a mano, revisarlas al desplegar.
 
 ## Lo que NO está pendiente, para no volver a abrirlo
 

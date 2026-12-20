@@ -158,6 +158,14 @@ export const activityTypeConfigSchema = z
     participatesInPlan: z.boolean().default(false),
     isMicro: z.boolean().default(false),
     /**
+     * QUE FORMAS DE INSCRIPCION OFRECE (2026-12-20, #213): cada empresa usa las suyas. Citacion e
+     * inscripcion abierta nacen ENCENDIDAS (es lo de siempre); la voluntaria nace APAGADA —lo nuevo no
+     * le cambia nada a nadie— y solo aplica a los tipos del plan.
+     */
+    permiteCitacion: z.boolean().default(true),
+    permiteInscripcionAbierta: z.boolean().default(true),
+    permiteVoluntaria: z.boolean().default(false),
+    /**
      * CUAL encuesta usa este tipo (Decision #116). Se engancha sola al final de cada formacion.
      *
      * Faltaba declararla aqui, y este esquema es `.strict()`: elegirla en la pantalla devolvia un
@@ -248,6 +256,50 @@ export type ActivityTypeInput = z.infer<typeof activityTypeSchema>;
  * contaria en dos sitios con dos maneras de cumplirla. El resto, lo que diga el tipo, y por defecto
  * si. Un solo criterio para la ficha, el armado del programa y el servidor.
  */
+/**
+ * ¿SE PUEDE HACER EN LINEA ESTA FORMACION? (2026-12-17, Decision #205). El tipo propone —«Disponible:
+ * sin sesion» = si, «Jornada con fecha» = no— y cada formacion puede decir otra cosa: una especifica
+ * de montacargas solo en practica presencial, o una extraordinaria que tambien se puede hacer en linea.
+ * `null` en la formacion = lo que diga su tipo.
+ */
+export function seHaceEnLinea(
+  config: { defaultOfferingKind?: string | null } | null | undefined,
+  deLaFormacion: boolean | null | undefined,
+): boolean {
+  if (deLaFormacion === true || deLaFormacion === false) return deLaFormacion;
+  return (config?.defaultOfferingKind ?? 'PERMANENT') === 'PERMANENT';
+}
+
+/**
+ * LA FAMILIA DE UNA FORMACION, para seguimiento y analitica (2026-12-17, Decision #208). Cada familia
+ * responde una pregunta distinta y no se mezclan en un mismo porcentaje: una pildora sin hacer no es
+ * un incumplimiento legal, y una recertificacion se mira por su vigencia, no por «cumplio alguna vez».
+ * Se deduce de la CONFIGURACION del tipo, no de su nombre: vale para cualquier empresa.
+ *
+ *   PLAN          participa del plan anual: cumplimiento del programa y cobertura (proyectados)
+ *   HABITO        pildora (recordatorios en su horario): uso, no incumplimiento
+ *   CAMPANA       vuelve en campaña anual o por aniversario de ingreso: cumplimiento del periodo
+ *   VIGENCIA      vuelve contando desde que se cumplio (habilitacion que caduca): vigentes y vencidos
+ *   CUMPLIMIENTO  lo demas: obligatorias por persona (inducciones, especifica, extraordinaria)
+ */
+export type FamiliaDeFormacion = 'CUMPLIMIENTO' | 'VIGENCIA' | 'CAMPANA' | 'PLAN' | 'HABITO';
+export function familiaDeFormacion(
+  config: {
+    participatesInPlan?: boolean | null;
+    isMicro?: boolean | null;
+    defaultAnnualDate?: string | null;
+    defaultRecurrenceMonths?: number | null;
+    defaultRecurrenceAnchor?: string | null;
+  } | null | undefined,
+): FamiliaDeFormacion {
+  if (config?.participatesInPlan === true) return 'PLAN';
+  if (config?.isMicro === true) return 'HABITO';
+  if (config?.defaultAnnualDate) return 'CAMPANA';
+  if (config?.defaultRecurrenceMonths && (config.defaultRecurrenceAnchor === 'HIRE' || config.defaultRecurrenceAnchor === 'INDUCTION')) return 'CAMPANA';
+  if (config?.defaultRecurrenceMonths) return 'VIGENCIA';
+  return 'CUMPLIMIENTO';
+}
+
 export function admitePrograma(config: { allowsPrograms?: boolean | null; participatesInPlan?: boolean } | null | undefined): boolean {
   if (config?.participatesInPlan === true) return false;
   return config?.allowsPrograms ?? true;

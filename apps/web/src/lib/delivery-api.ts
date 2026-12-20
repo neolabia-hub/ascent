@@ -136,6 +136,8 @@ export interface OfferingDetail extends Omit<OfferingListItem, '_count'> {
   takesAttendance: boolean | null;
   /** Convocar tambien a quien llegue a deberla despues (solo citacion, Decision #202). */
   convocaANuevos?: boolean;
+  /** Jornada voluntaria del plan (#211): nadie la debe; `projectedCount` es el estimado. */
+  voluntaria?: boolean;
   planItems: Array<{ id: string; plannedMonth: number; status: string; plan: { id: string; name: string; year: number; status: string } }>;
   /** La TAJADA: a que parte de los obligados atiende esta jornada (Decision #68). */
   audience: { id: string; name: string; rule: AudienceRule } | null;
@@ -146,6 +148,8 @@ export interface OfferingDetail extends Omit<OfferingListItem, '_count'> {
 export interface OfferingBody {
   activityVersionId?: string;
   convocaANuevos?: boolean;
+  voluntaria?: boolean;
+  proyectadoEstimado?: number | null;
   name?: string | null;
   kind: OfferingKind;
   modality: Modality;
@@ -332,6 +336,14 @@ export function getRoster(id: string): Promise<{ total: number; items: RosterRow
 
 /** Reprogramar una convocatoria publicada: solo la logistica, con motivo. Avisa a los citados. */
 /** La casilla «Convocar también a quien llegue a deberla después» (se cambia también publicada). */
+/** ¿Se puede hacer en linea esta formacion? null = lo que diga su tipo (#205). */
+export function cambiarEnLinea(
+  activityId: string,
+  valor: boolean | null,
+): Promise<{ seHaceEnLinea: boolean; deLaFormacion: boolean | null; seAbrioAhora: boolean; sinSesionAbierta: boolean; cerradaALosNuevos?: boolean; siguenTerminando: number }> {
+  return apiFetch(`/offerings/formacion/${activityId}/en-linea`, { method: 'PUT', body: { valor } });
+}
+
 export function cambiarConvocaANuevos(id: string, valor: boolean): Promise<{ convocaANuevos: boolean }> {
   return apiFetch(`/offerings/${id}/convoca-a-nuevos`, { method: 'PATCH', body: { valor } });
 }
@@ -347,9 +359,14 @@ export function reprogramOffering(
     windowEnd?: string | null;
     location?: string | null;
     capacity?: number | null;
+    instructorUserId?: string | null;
+    instructorExternalName?: string | null;
+    intensityTheoryHours?: number | null;
+    intensityPracticeHours?: number | null;
+    observations?: string | null;
     reason: string;
   },
-): Promise<GatedResult<OfferingDetail & { avisados?: number }>> {
+): Promise<GatedResult<OfferingDetail & { avisados?: number; fueraDelPlan?: { year: number; estado: string | null } | null }>> {
   return apiFetch(`/offerings/${id}/reprogramar`, { method: 'POST', body });
 }
 
@@ -447,6 +464,10 @@ export interface ProjectedPreview {
   detail: string;
   /** De los que atiende, cuantos vencen antes del ultimo dia de la convocatoria (2026-10-01). */
   vencimientos: { antes: number; yaVencidas: number } | null;
+  /** De los que atiende, cuantos la deben y no tienen jornada: a quienes citaria (2026-12-17). */
+  sinJornada?: number;
+  /** Solo en el plan (#210): de donde sale el numero. */
+  alcance?: 'GRUPO' | 'QUIENES' | 'EMPRESA';
   facets: {
     jobTitles: FacetCount[];
     areas: FacetCount[];
@@ -533,8 +554,10 @@ export interface JobTitleMatrix {
     trigger: string;
     dueDaysAfterTrigger: number | null;
     assignmentCount: number;
-    /** Viene de un requisito de VARIOS cargos: se ve, pero se corrige en la ficha. */
+    /** Viene de un requisito de VARIOS cargos o acotado: se ve, pero se corrige en la ficha. */
     shared: boolean;
+    /** Solo para una parte del cargo: una regional, un area, un servicio (#206). */
+    acotada?: boolean;
   }>;
   broaderRules: number;
 }
@@ -741,6 +764,8 @@ export interface PlanMetrics {
   enrolled: number;
   trained: number;
   coveragePct: number;
+  /** Voluntarias aparte (#211): asistentes contra el estimado. Null si no hay. */
+  voluntarias?: { projected: number; trained: number; coveragePct: number } | null;
   byMonth: Array<{ month: number; programmed: number; executed: number; projected: number; trained: number }>;
 }
 
@@ -758,6 +783,8 @@ export interface PlanItemRow {
     status: OfferingStatus;
     scheduledDate: string | null;
     projectedCount: number | null;
+    /** Voluntaria (#211): sus proyectados son un estimado. */
+    voluntaria?: boolean;
     /** Nombre opcional de la jornada (2026-12-14). */
     name?: string | null;
     regional: { id: string; name: string } | null;
@@ -868,7 +895,7 @@ export function removePlanItem(itemId: string): Promise<{ ok: true }> {
   return apiFetch(`/plans/items/${itemId}`, { method: 'DELETE' });
 }
 
-export function approvePlan(id: string): Promise<{ plan: PlanRow; assignments: number }> {
+export function approvePlan(id: string): Promise<{ plan: PlanRow; assignments: number; jornadasDeCitacion?: number }> {
   return apiFetch(`/plans/${id}/approve`, { method: 'POST', body: { confirm: true } });
 }
 

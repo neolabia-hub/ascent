@@ -402,6 +402,13 @@ jornada es LOGISTICA. Juntarlas haria que la obligacion siguiera a la logistica.
 Si no tiene ninguna jornada a la que ir, el aprendiz puede **«Avisar que no tengo jornada»**: le
 llega al responsable de la formacion y lo lleva a sus convocatorias (Decision #203).
 
+**Que se pueda hacer EN LINEA lo decide cada formacion** (Decision #205): el tipo propone y la formacion
+puede decir «solo en jornadas con fecha» (en Convocatorias) o «permitir tambien en linea». Con la sin
+sesion abierta y turnos para elegir, la persona ve dos botones en su tarjeta: «En linea» y «En jornada».
+
+**Proyectados congelados solo en el plan** (Decision #207). Fuera del plan, cada jornada dice a cuantos
+«atiende hoy». «La deben hoy» (en «Como va esta formacion») son los obligados de hoy, cumplidas incluidas.
+
 **En los tipos «sin sesion» la convocatoria la crea la plataforma al publicar** (Decision #199). En
 su pestaña Convocatorias no hay boton «Programar»: hay una tarjeta **«Disponibilidad»** que dice
 el estado en una frase («Abierta: disponible siempre», «del 1 al 31 de octubre», «Se abrira sola
@@ -411,6 +418,18 @@ fecha**, presencial o en vivo, para el grupo que la haga en sesion; los demas la
 la plataforma. El periodo casi nunca hace falta: sirve para una campaña («octubre, mes de la
 seguridad vial»), para contenido que deja de valer en una fecha o para un lanzamiento. Al cerrar el
 periodo, quien no la hizo ya no puede hacerla: no reemplaza el plazo de cada persona.
+
+**La convocatoria en linea vive SOLO en esa tarjeta** (Decision #209), rotulada «Convocatoria en linea ·
+CONV-…»; la lista de abajo tiene solo jornadas con fecha. **«Dejar de ofrecer en linea»** la cierra a
+nuevos (periodo hasta ayer): quien ya la empezo la termina, y la tarjeta queda apagada con «Volver a
+ofrecer en linea».
+
+**«A quien va» en una jornada dice primero lo que pasa al publicar** (Decision #209): «Al publicar cita a
+22: las que aun no tienen jornada». Inscripcion abierta NO es voluntaria: la ve y la debe el grupo; lo
+unico abierto es que nadie queda citado a la fuerza.
+
+**Una jornada publicada se corrige con «Reprogramar»** (fecha, lugar, cupo, quien la dicta, horas si nadie
+la cumplio, observaciones). A quien atiende no: ya cito a gente.
 
 ##### Los dos casos completos, de punta a punta
 
@@ -688,6 +707,17 @@ partirla en dos sedes, no obliga a reescribir el plan.
 **Ejemplo:** el Plan 2026 tiene 24 renglones. El renglon 7 es "Seguridad Vial, marzo, Cali, 50
 proyectados". La actividad "Seguridad Vial" sigue existiendo por su cuenta en el catalogo y
 tambien se usa fuera del plan.
+
+**A quien va una capacitacion del plan se dice UNA vez, en la jornada** (Decision #210): «Para quienes es
+esta jornada». Ese grupo llega solo a «Quienes» (que en el plan es de solo lectura) y sus personas son los
+proyectados. **Al aprobar el plan, las jornadas de citacion citan solas** a su grupo, hasta el cupo; las de
+inscripcion abierta aparecen en pendientes. Quien entra despues de aprobado no la debe.
+
+**Jornada VOLUNTARIA del plan** (Decision #211): nadie la debe; se escribe cuantas personas se esperan
+(el estimado, que se congela al publicar y es el denominador de su cobertura). El grupo la ve en Inicio en
+«Puedes apuntarte», no en pendientes; al apuntarse, la persona pasa a deberla y cuenta para el plan. La
+charla de la ARL es el ejemplo. Guia con ejemplos:
+`docs/informes/2026-12-17-plan-un-solo-paso.pdf`.
 
 ### Los seis numeros, y cual es de quien
 

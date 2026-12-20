@@ -134,6 +134,24 @@ export function avisarSinJornada(activityId: string): Promise<{ avisados: number
   return apiFetch(`/me/pendientes/${activityId}/avisar-sin-jornada`, { method: 'POST', body: {} });
 }
 
+/** Una jornada VOLUNTARIA del plan a la que puede apuntarse (#211). */
+export interface JornadaVoluntaria {
+  offeringId: string;
+  titulo: string;
+  nombre: string | null;
+  tipo: string | null;
+  color: string | null;
+  fecha: string | null;
+  inicio: string | null;
+  fin: string | null;
+  lugar: string | null;
+  cuposLibres: number | null;
+}
+
+export function listVoluntarias(): Promise<JornadaVoluntaria[]> {
+  return apiFetch<JornadaVoluntaria[]>('/me/voluntarias', { method: 'GET' });
+}
+
 export function selfEnroll(offeringId: string): Promise<{ enrollmentId: string; created: boolean }> {
   return apiFetch<{ enrollmentId: string; created: boolean }>('/me/enroll', {
     method: 'POST',

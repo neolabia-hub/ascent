@@ -15,6 +15,8 @@ import type {
   ReprogramOfferingInput,
   UpdateOfferingInput,
 } from '@neo-pulse/shared';
+import { seHaceEnLinea, setActivityRequirementSchema } from '@neo-pulse/shared';
+import { AssignmentsService } from '../assignments/assignments.service.js';
 import { assertScopeAllows, processScopeWhere, scopeAllows } from '../common/analyst-scope.js';
 import { renglonAutomatico } from './plan-auto-item.js';
 import { AuditService } from '../common/audit.service.js';
@@ -98,7 +100,74 @@ export class OfferingsService {
     // Cerrar por ASISTENCIA usa la MISMA pieza que cierra por contenido (Decision #157): dos
     // caminos para dar por cumplida una obligacion acabarian cerrandola de dos formas distintas.
     private readonly completion: CompletionService,
+    // En el plan, el grupo de la jornada ES su «Quiénes» (2026-12-17, #210).
+    private readonly assignments: AssignmentsService,
   ) {}
+
+  /**
+   * EN EL PLAN, A QUIEN VA SE DICE UNA VEZ: EN LA JORNADA (2026-12-17, Decision #210).
+   *
+   * El cliente: «toca decir en Quiénes y luego convocar, doble trabajo». En el plan la obligacion
+   * la dispara el plan (#76), asi que «Quiénes» solo guardaba A QUIENES — lo mismo que el grupo de
+   * la jornada. Ahora guardar la jornada escribe ese grupo en «Quiénes» (regla PLAN, que no genera
+   * nada sola): los proyectados salen de personas reales y al aprobar el plan nacen sus
+   * obligaciones, como siempre. Sin grupo = toda la empresa.
+   */
+  /**
+   * Y AL REVES: cancelar o borrar la jornada SUELTA su grupo de «Quiénes» si ninguna otra jornada
+   * viva lo usa (2026-12-17, #210). Si no, el grupo se quedaba ahi y seguia contando en los
+   * proyectados de las jornadas sin grupo propio. Solo en el plan, y solo la regla PLAN de ESE grupo.
+   */
+  private async soltarGrupoSiNadieLoUsa(actor: AuthUser, offeringId: string, activityId: string, audienceId: string | null) {
+    if (!audienceId) return;
+    const tipo = await this.prisma.scoped.activity.findUnique({ where: { id: activityId }, select: { activityType: { select: { config: true } } } });
+    if ((tipo?.activityType?.config as { participatesInPlan?: boolean } | null)?.participatesInPlan !== true) return;
+    const otras = await this.prisma.scoped.offering.count({
+      where: { id: { not: offeringId }, audienceId, status: { not: 'CANCELLED' }, activityVersion: { activityId } },
+    });
+    if (otras > 0) return;
+    const reglas = await this.prisma.scoped.assignmentRule.findMany({
+      where: { active: true, targetType: 'ACTIVITY', targetId: activityId, audienceId, trigger: 'PLAN' },
+      select: { id: true },
+    });
+    for (const r of reglas) await this.assignments.retireActivityRequirement(actor, r.id);
+  }
+
+  /**
+   * LAS FORMAS QUE EL TIPO OFRECE (2026-12-20, #213). La pantalla solo ensena las encendidas; esto
+   * cierra la puerta a una llamada directa. Sin dato: citacion y abierta si, voluntaria no.
+   */
+  private validarModos(typeConfig: unknown, kind: string | undefined, voluntaria: boolean) {
+    const c = (typeConfig ?? {}) as { permiteCitacion?: boolean; permiteInscripcionAbierta?: boolean; permiteVoluntaria?: boolean; participatesInPlan?: boolean };
+    if (voluntaria && (c.permiteVoluntaria !== true || c.participatesInPlan !== true)) {
+      throw new ConflictException({ code: 'MODO_NO_PERMITIDO', message: 'Este tipo de formación no usa jornadas voluntarias. Se enciende en Configuración, Tipos de formación.' });
+    }
+    if (!voluntaria && kind === 'EVENT' && c.permiteCitacion === false) {
+      throw new ConflictException({ code: 'MODO_NO_PERMITIDO', message: 'Este tipo de formación no usa citación: usa inscripción abierta.' });
+    }
+    if (!voluntaria && kind === 'HYBRID' && c.permiteInscripcionAbierta === false) {
+      throw new ConflictException({ code: 'MODO_NO_PERMITIDO', message: 'Este tipo de formación no usa inscripción abierta: usa citación.' });
+    }
+  }
+
+  private async quienesDesdeLaJornada(actor: AuthUser, activityId: string, typeConfig: unknown, scope: AudienceRule | null | undefined) {
+    if ((typeConfig as { participatesInPlan?: boolean } | null)?.participatesInPlan !== true) return;
+    /*
+      SIN GRUPO no se escribe nada si «Quiénes» ya tiene grupos: ahi la jornada atiende a «los de
+      Quiénes», como siempre —escribir «toda la empresa» cambiaria el sentido de las formaciones
+      del plan que ya existen—. Solo con «Quiénes» vacio, sin grupo quiere decir toda la empresa.
+    */
+    if (!scope || ruleReachesEveryone(scope)) {
+      const yaHay = await this.prisma.scoped.assignmentRule.count({
+        where: { active: true, targetType: 'ACTIVITY', targetId: activityId, audience: { active: true } },
+      });
+      if (yaHay > 0) return;
+    }
+    await this.assignments.setActivityRequirement(
+      actor,
+      setActivityRequirementSchema.parse({ activityId, scope: scope ?? {}, trigger: 'PLAN' }),
+    );
+  }
 
   /**
    * MARCAR LA ASISTENCIA DE UNA JORNADA (Decision #157).
@@ -657,6 +726,7 @@ export class OfferingsService {
 
     // La tajada se resuelve ANTES de la transaccion: buscar o crear la audiencia toca varias
     // tablas y no tiene por que alargar la transaccion que reserva el consecutivo.
+    this.validarModos(version.activity.activityType.config, input.voluntaria === true ? 'HYBRID' : input.kind, input.voluntaria === true);
     const tajada = await this.resolveAudience(tenantId, input.audienceScope);
 
     const year = input.scheduledDate ? Number(input.scheduledDate.slice(0, 4)) : new Date().getFullYear();
@@ -684,7 +754,11 @@ export class OfferingsService {
       newValues: { code: offering.code, activity: version.activity.name, kind: input.kind },
     });
 
-    await this.entraSolaAlPlan(actor, tenantId, offering.id, offering.code, version.activity.activityType.config, input);
+    await this.entraSolaAlPlan(actor, tenantId, offering.id, offering.code, version.activity.activityType.config, input.scheduledDate ?? input.windowStart ?? null);
+    // Una voluntaria no obliga a nadie: su grupo no va a «Quiénes» (#211).
+    if (input.voluntaria !== true) {
+      await this.quienesDesdeLaJornada(actor, version.activity.id, version.activity.activityType.config, input.audienceScope);
+    }
     return this.getById(actor, offering.id);
   }
 
@@ -709,10 +783,9 @@ export class OfferingsService {
     offeringId: string,
     offeringCode: string,
     typeConfig: unknown,
-    input: CreateOfferingInput,
+    fecha: string | null,
   ): Promise<void> {
     const config = (typeConfig ?? {}) as Record<string, unknown>;
-    const fecha = input.scheduledDate ?? input.windowStart ?? null;
     const planes = await this.prisma.scoped.trainingPlan.findMany({ select: { id: true, year: true, status: true } });
 
     const destino = renglonAutomatico(config.participatesInPlan === true, fecha, planes, new Date());
@@ -745,6 +818,35 @@ export class OfferingsService {
     });
   }
 
+  /**
+   * MOVERLA DE AÑO TAMBIEN LA PONE EN EL PLAN DE ESE AÑO (2026-12-20). La regla #75 solo corria al
+   * CREAR: en produccion una jornada de «Prueba PAC» se creo para diciembre de 2026 (plan cerrado, no
+   * entro, bien) y se reprogramo a enero de 2027 con el plan 2027 en borrador... y no entro. Ahora, al
+   * reprogramar o editar un borrador, si la jornada no esta en ningun plan vivo, se aplica la misma
+   * regla con la fecha nueva. Si ya esta en un renglon, no se toca: cambiar de mes es cosa del plan.
+   */
+  private async entraSolaSiCambioDeAno(actor: AuthUser, offeringId: string): Promise<{ year: number; estado: string | null } | null> {
+    const o = await this.prisma.scoped.offering.findUnique({
+      where: { id: offeringId },
+      select: { code: true, scheduledDate: true, windowStart: true, activityVersion: { select: { activity: { select: { activityType: { select: { config: true } } } } } } },
+    });
+    if (!o) return null;
+    const enUnPlan = await this.prisma.scoped.planItem.count({ where: { offeringId, status: { not: 'CANCELLED' } } });
+    if (enUnPlan > 0) return null;
+    const fecha = (o.scheduledDate ?? o.windowStart)?.toISOString().slice(0, 10) ?? null;
+    await this.entraSolaAlPlan(actor, this.prisma.currentTenantId, offeringId, o.code, o.activityVersion.activity.activityType?.config, fecha);
+    /*
+      Si NO entro y es del plan, se dice por que (2026-12-20): el plan de ese año esta aprobado o en
+      ejecucion (entra desde el plan, con motivo, porque obliga a gente), cerrado, o no existe.
+    */
+    if ((o.activityVersion.activity.activityType?.config as { participatesInPlan?: boolean } | null)?.participatesInPlan !== true || !fecha) return null;
+    const ahora = await this.prisma.scoped.planItem.count({ where: { offeringId, status: { not: 'CANCELLED' } } });
+    if (ahora > 0) return null;
+    const year = Number(fecha.slice(0, 4));
+    const plan = await this.prisma.scoped.trainingPlan.findFirst({ where: { year }, select: { status: true } });
+    return { year, estado: plan?.status ?? null };
+  }
+
   async update(actor: AuthUser, id: string, input: UpdateOfferingInput) {
     const before = await this.requireOffering(id);
     if (!EDITABLE_STATUSES.includes(before.status as (typeof EDITABLE_STATUSES)[number])) {
@@ -772,6 +874,14 @@ export class OfferingsService {
       oldValues: { scheduledDate: before.scheduledDate, location: before.location, kind: before.kind },
       newValues: input,
     });
+    if (input.audienceScope !== undefined && (input.voluntaria ?? before.voluntaria) !== true) {
+      const de = await this.prisma.scoped.activityVersion.findUnique({
+        where: { id: before.activityVersionId },
+        select: { activity: { select: { id: true, activityType: { select: { config: true } } } } },
+      });
+      if (de) await this.quienesDesdeLaJornada(actor, de.activity.id, de.activity.activityType?.config, input.audienceScope);
+    }
+    await this.entraSolaSiCambioDeAno(actor, id);
     return this.getById(actor, id);
   }
 
@@ -780,6 +890,101 @@ export class OfferingsService {
    * nadie. Ver `reprogramOfferingSchema`. Las mismas reglas de forma que al crearla, el cupo no baja
    * de los ya inscritos, y si cambia la fecha, el lugar o la ventana se avisa a quien esta citado.
    */
+  /**
+   * ¿SE PUEDE HACER EN LINEA? (Decision #205). Guarda lo que diga la formacion y, si pasa a SI con el
+   * contenido publicado, abre la convocatoria sin sesion en ese momento —no hay que esperar a la
+   * siguiente version—. Si pasa a NO y hay una sin sesion abierta, NO se cierra sola: puede haber
+   * gente a mitad; se dice (`sinSesionAbierta`) y se cierra a proposito desde su ficha.
+   */
+  async cambiarEnLinea(actor: AuthUser, activityId: string, valor: boolean | null) {
+    const activity = await this.prisma.scoped.activity.findUnique({
+      where: { id: activityId },
+      select: { modality: true, seHaceEnLinea: true, activityType: { select: { config: true } } },
+    });
+    if (!activity) throw new NotFoundException({ code: 'ACTIVITY_NOT_FOUND' });
+    await this.prisma.scoped.activity.update({ where: { id: activityId }, data: { seHaceEnLinea: valor } });
+    await this.audit.record({
+      tenantId: this.prisma.currentTenantId,
+      userId: actor.id,
+      action: 'ACTIVITY_EN_LINEA_CHANGED',
+      resourceType: 'activities',
+      resourceId: activityId,
+      oldValues: { seHaceEnLinea: activity.seHaceEnLinea },
+      newValues: { seHaceEnLinea: valor },
+    });
+    const efectivo = seHaceEnLinea(activity.activityType.config as { defaultOfferingKind?: string } | null, valor);
+    let abierta = false;
+    if (efectivo) {
+      const publicada = await this.prisma.scoped.activityVersion.findFirst({
+        where: { activityId, status: 'PUBLISHED' },
+        select: { id: true },
+        orderBy: { versionNumber: 'desc' },
+      });
+      if (publicada) abierta = await this.abrirlaSiEsDisponible(actor, activityId, publicada.id, activity.modality);
+    }
+    /*
+      CON LA SIN SESION YA ABIERTA, EL CAMBIO SE HACE ENTERO (2026-12-17). Antes solo cambiaba la
+      opcion y la convocatoria en linea seguia abierta, con un aviso de «cierrala desde su ficha»:
+      la gente seguia viendo «En linea». Ahora se le cierra el periodo a AYER: nadie nuevo la empieza
+      en linea, y quien ya entro la termina —cerrarla del todo le quitaria lo que lleva hecho—. Y al
+      revés, permitir otra vez en linea reabre la que se cerro asi.
+    */
+    const ayer = new Date(Date.now() - 5 * 3600000 - 86400000).toISOString().slice(0, 10);
+    const hoy = new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
+    const permanentes = await this.prisma.scoped.offering.findMany({
+      where: { activityVersion: { activityId }, kind: 'PERMANENT', status: { in: ['PUBLISHED', 'IN_PROGRESS'] } },
+      select: { id: true, windowStart: true, windowEnd: true },
+    });
+    let siguenTerminando = 0;
+    let reabierta = false;
+    for (const p of permanentes) {
+      const fin = p.windowEnd ? p.windowEnd.toISOString().slice(0, 10) : null;
+      if (!efectivo && (fin === null || fin > ayer)) {
+        const inicio = p.windowStart ? p.windowStart.toISOString().slice(0, 10) : null;
+        await this.prisma.scoped.offering.update({
+          where: { id: p.id },
+          data: { windowEnd: this.toDate(ayer), ...(inicio && inicio > ayer ? { windowStart: null } : {}), updatedBy: actor.id, version: { increment: 1 } },
+        });
+        await this.audit.record({
+          tenantId: this.prisma.currentTenantId,
+          userId: actor.id,
+          action: 'OFFERING_REPROGRAMMED',
+          resourceType: 'offerings',
+          resourceId: p.id,
+          oldValues: { windowEnd: fin },
+          newValues: { windowEnd: ayer, motivo: 'Solo en jornadas con fecha: deja de ofrecerse en línea' },
+        });
+      }
+      if (efectivo && fin !== null && fin < hoy) {
+        await this.prisma.scoped.offering.update({ where: { id: p.id }, data: { windowEnd: null, updatedBy: actor.id, version: { increment: 1 } } });
+        await this.audit.record({
+          tenantId: this.prisma.currentTenantId,
+          userId: actor.id,
+          action: 'OFFERING_REPROGRAMMED',
+          resourceType: 'offerings',
+          resourceId: p.id,
+          oldValues: { windowEnd: fin },
+          newValues: { windowEnd: null, motivo: 'Otra vez también en línea' },
+        });
+        reabierta = true;
+      }
+    }
+    if (!efectivo && permanentes.length > 0) {
+      siguenTerminando = await this.prisma.scoped.enrollment.count({
+        where: { offeringId: { in: permanentes.map((p) => p.id) }, status: { in: ['ENROLLED', 'IN_PROGRESS'] } },
+      });
+    }
+    return {
+      seHaceEnLinea: efectivo,
+      deLaFormacion: valor,
+      seAbrioAhora: abierta || reabierta,
+      // Se mantiene por compatibilidad: ahora una sin sesion abierta queda cerrada a nuevos.
+      sinSesionAbierta: false,
+      cerradaALosNuevos: !efectivo && permanentes.length > 0,
+      siguenTerminando,
+    };
+  }
+
   /** Ver el endpoint. Solo en citacion (`EVENT`) y en una jornada que no esta cancelada ni cerrada. */
   async cambiarConvocaANuevos(actor: AuthUser, id: string, valor: boolean) {
     const offering = await this.requireOffering(id);
@@ -830,9 +1035,31 @@ export class OfferingsService {
       instructorExternalName:
         input.instructorExternalName !== undefined ? input.instructorExternalName : before.instructorExternalName,
       capacity: input.capacity !== undefined ? input.capacity : before.capacity,
+      intensityTheoryHours:
+        input.intensityTheoryHours !== undefined ? input.intensityTheoryHours : before.intensityTheoryHours === null ? null : Number(before.intensityTheoryHours),
+      intensityPracticeHours:
+        input.intensityPracticeHours !== undefined ? input.intensityPracticeHours : before.intensityPracticeHours === null ? null : Number(before.intensityPracticeHours),
+      observations: input.observations !== undefined ? input.observations?.trim() || null : before.observations,
     };
 
-    // Las mismas reglas de forma que al crearla: reprogramar no puede dejar una jornada sin fecha.
+    /*
+      LAS HORAS, SOLO MIENTRAS NADIE LA HAYA CUMPLIDO (2026-12-17). Van en la constancia y en el
+      acumulado del PESV y de BPM: cambiarlas despues dejaria a dos personas de la misma jornada con
+      horas distintas en su papel. Si ya hay cumplidos, lo honesto es decirlo, no corregir a medias.
+    */
+    const horasCambian =
+      despues.intensityTheoryHours !== (before.intensityTheoryHours === null ? null : Number(before.intensityTheoryHours)) ||
+      despues.intensityPracticeHours !== (before.intensityPracticeHours === null ? null : Number(before.intensityPracticeHours));
+    if (horasCambian) {
+      const cumplidos = await this.prisma.scoped.enrollment.count({ where: { offeringId: id, status: { in: ['COMPLETED', 'PASSED'] } } });
+      if (cumplidos > 0) {
+        throw new ConflictException({
+          code: 'OFFERING_HOURS_LOCKED',
+          message: `Ya ${cumplidos === 1 ? 'hay 1 persona que la cumplió' : `hay ${cumplidos} personas que la cumplieron`} con estas horas: van en su constancia y no se cambian.`,
+        });
+      }
+    }
+
     const problema =
       (before.kind === 'EVENT' || before.kind === 'HYBRID') && !despues.scheduledDate
         ? 'La sesión necesita fecha.'
@@ -889,10 +1116,38 @@ export class OfferingsService {
         instructorUserId: despues.instructorUserId,
         instructorExternalName: despues.instructorExternalName,
         capacity: despues.capacity,
+        intensityTheoryHours: despues.intensityTheoryHours,
+        intensityPracticeHours: despues.intensityPracticeHours,
+        observations: despues.observations,
         updatedBy: actor.id,
         version: { increment: 1 },
       },
     });
+
+    // Quien la dicta ahora se entera, igual que al publicar.
+    if (despues.instructorUserId && despues.instructorUserId !== before.instructorUserId) {
+      const instructor = await this.prisma.scoped.user.findUnique({
+        where: { id: despues.instructorUserId },
+        select: { id: true, email: true },
+      });
+      const nombreDeLaFormacion = (
+        await this.prisma.scoped.activityVersion.findUnique({
+          where: { id: before.activityVersionId },
+          select: { activity: { select: { name: true } } },
+        })
+      )?.activity.name;
+      if (instructor) {
+        await this.notifications.notify(this.prisma.currentTenantId, {
+          eventType: 'OFFERING_PUBLISHED',
+          recipientUserId: instructor.id,
+          recipientEmail: instructor.email,
+          subject: 'Te asignaron una convocatoria',
+          body: `Vas a dictar ${nombreDeLaFormacion ?? 'una formación'} (${before.code}).`,
+          referenceType: 'offerings',
+          referenceId: id,
+        });
+      }
+    }
 
     const antes = {
       name: before.name,
@@ -905,6 +1160,9 @@ export class OfferingsService {
       instructorUserId: before.instructorUserId,
       instructorExternalName: before.instructorExternalName,
       capacity: before.capacity,
+      intensityTheoryHours: before.intensityTheoryHours === null ? null : Number(before.intensityTheoryHours),
+      intensityPracticeHours: before.intensityPracticeHours === null ? null : Number(before.intensityPracticeHours),
+      observations: before.observations,
     };
     await this.audit.record({
       tenantId: this.prisma.currentTenantId,
@@ -915,6 +1173,7 @@ export class OfferingsService {
       oldValues: antes,
       newValues: { ...despues, motivo: input.reason },
     });
+    const fueraDelPlan = await this.entraSolaSiCambioDeAno(actor, id);
 
     // A quien esta citado le cambia lo que le importa: cuando y donde. Se le avisa con lo nuevo.
     const cambioParaLaGente =
@@ -953,7 +1212,7 @@ export class OfferingsService {
       avisados = citados.length;
     }
 
-    return { ...(await this.getById(actor, id)), avisados };
+    return { ...(await this.getById(actor, id)), avisados, fueraDelPlan };
   }
 
   /**
@@ -1058,6 +1317,8 @@ export class OfferingsService {
       resourceId: id,
       oldValues: { code: offering.code, scheduledDate: offering.scheduledDate, renglonesDelPlan: renglones.length },
     });
+    const deLaVersion = await this.prisma.scoped.activityVersion.findUnique({ where: { id: offering.activityVersionId }, select: { activityId: true } });
+    if (deLaVersion) await this.soltarGrupoSiNadieLoUsa(actor, id, deLaVersion.activityId, offering.audienceId);
     return { ok: true as const };
   }
 
@@ -1080,14 +1341,39 @@ export class OfferingsService {
   async previewProjectedForForm(input: PreviewProjectedInput) {
     const version = await this.prisma.scoped.activityVersion.findUnique({
       where: { id: input.activityVersionId },
-      select: { activityId: true },
+      select: { activityId: true, activity: { select: { activityType: { select: { config: true } } } } },
     });
+    // En el plan el grupo de la jornada ES a quien va (#210): se cuenta aunque «Quiénes» este vacio.
+    if (version && (version.activity.activityType?.config as { participatesInPlan?: boolean } | null)?.participatesInPlan === true) {
+      // Mismo criterio que al guardar (`quienesDesdeLaJornada`): con grupo, sus personas; sin
+      // grupo, «los de Quiénes» si los hay, y si no, toda la empresa.
+      const conGrupo = input.scope && !ruleReachesEveryone(input.scope);
+      const base = await this.projected.preview(
+        version.activityId,
+        { audienceId: null, regionalId: input.regionalId, rule: input.scope },
+        input.hasta,
+      );
+      if (!conGrupo && base.source !== 'NONE') return { ...base, alcance: 'QUIENES' as const };
+      const grupo = await this.projected.contarGrupo({ audienceId: null, regionalId: input.regionalId, rule: input.scope });
+      return { ...grupo, total: base.source === 'NONE' ? grupo.count : Math.max(base.total, grupo.count), vencimientos: null, sinJornada: undefined, alcance: conGrupo ? ('GRUPO' as const) : ('EMPRESA' as const) };
+    }
     if (!version) throw new NotFoundException({ code: 'ACTIVITY_VERSION_NOT_FOUND' });
-    return this.projected.preview(
+    const preview = await this.projected.preview(
       version.activityId,
       { audienceId: null, regionalId: input.regionalId, rule: input.scope },
       input.hasta,
     );
+    /*
+      A QUIEN CITARIA DE VERDAD (2026-12-17). «Atiende hoy a 191» es el alcance, no la cita: al
+      publicar se cita solo a quien la debe y no tiene ya jornada. El cliente vio 191 con 179 ya
+      inscritos en otra jornada y no sabia a quien iba a llamar. Es la MISMA cuenta que usa
+      «Convocar a todos» (`quienesFaltan`), con un id que no es de ninguna jornada.
+    */
+    const faltan = await this.quienesFaltan(
+      { id: '00000000-0000-0000-0000-000000000000', audienceId: null, regionalId: input.regionalId, rule: input.scope },
+      version.activityId,
+    );
+    return { ...preview, sinJornada: faltan.faltanIds.length };
   }
 
   /**
@@ -1123,7 +1409,8 @@ export class OfferingsService {
     }
 
     const derived = await this.projected.derive(version.activityId, { audienceId: offering.audienceId, regionalId: offering.regionalId });
-    const projectedCount = input.projectedOverride ?? derived.count;
+    // VOLUNTARIA (#211): se congela el ESTIMADO, no los obligados (que no hay).
+    const projectedCount = input.projectedOverride ?? (offering.voluntaria ? (offering.projectedCount ?? 0) : derived.count);
 
     const published = await this.prisma.scoped.offering.update({
       where: { id },
@@ -1329,6 +1616,8 @@ export class OfferingsService {
       oldValues: { status: offering.status },
       newValues: { status: 'CANCELLED', cancelledReason: input.cancelledReason },
     });
+    const deLaVersion = await this.prisma.scoped.activityVersion.findUnique({ where: { id: offering.activityVersionId }, select: { activityId: true } });
+    if (deLaVersion) await this.soltarGrupoSiNadieLoUsa(actor, id, deLaVersion.activityId, offering.audienceId);
     return this.getById(actor, id);
   }
 
@@ -1686,7 +1975,15 @@ export class OfferingsService {
       select: { id: true, status: true, kind: true, activityVersionId: true },
       orderBy: { createdAt: 'asc' },
     });
-    if (vivas.some((fila) => fila.status !== 'DRAFT')) return false;
+    /*
+      SOLO CUENTA OTRA «SIN SESION» (2026-12-16). Contaba cualquier convocatoria viva, tambien una
+      JORNADA CON FECHA: en dev se programo una jornada con citacion en borrador antes de publicar el
+      contenido de una induccion especifica, y al publicar no se abrio la puerta sin sesion. Nadie
+      podia hacerla en linea y nada lo decia. En un tipo «sin sesion» las jornadas con fecha conviven
+      con ella («Agregar una jornada con fecha», #199): no la reemplazan.
+    */
+    const permanentes = vivas.filter((fila) => fila.kind === 'PERMANENT');
+    if (permanentes.some((fila) => fila.status !== 'DRAFT')) return false;
     /*
       LA QUE QUEDO EN BORRADOR SE ABRE, en vez de no hacer nada (2026-12-14). Se puede programar con el
       contenido en borrador (Decision #77) pero no publicar; si alguien creo la convocatoria «sin
@@ -1694,7 +1991,7 @@ export class OfferingsService {
       seguia en borrador: nadie podia hacer la formacion y nada lo decia. Se publica la primera
       «sin sesion» en borrador, apuntada a esta version.
     */
-    const enBorrador = vivas.find((fila) => fila.kind === 'PERMANENT');
+    const enBorrador = permanentes[0];
     if (enBorrador) {
       try {
         if (enBorrador.activityVersionId !== versionId) {
@@ -1706,7 +2003,6 @@ export class OfferingsService {
         return false;
       }
     }
-    if (vivas.length > 0) return false;
 
     try {
       const offering = await this.create(actor, {
@@ -1874,12 +2170,13 @@ export class OfferingsService {
    * esta en los proyectados porque cuenta para la cobertura, pero no hay nada que convocarle.
    */
   private async quienesFaltan(
-    offering: { id: string; audienceId: string | null; regionalId: string | null },
+    offering: { id: string; audienceId: string | null; regionalId: string | null; rule?: PreviewProjectedInput['scope'] },
     activityId: string,
   ) {
     const proyectados = await this.projected.resolve(activityId, {
       audienceId: offering.audienceId,
       regionalId: offering.regionalId,
+      ...(offering.rule ? { rule: offering.rule } : {}),
     });
 
     /*
@@ -2402,15 +2699,19 @@ export class OfferingsService {
     return {
       // `undefined` = no vino y no se toca; vacio = sin nombre, se ve el codigo.
       name: input.name === undefined ? undefined : input.name?.trim() || null,
-      kind: input.kind,
+      // Una VOLUNTARIA es siempre inscripcion abierta: nadie queda citado (#211).
+      kind: input.voluntaria === true ? 'HYBRID' : input.kind,
       modality: input.modality,
+      voluntaria: input.voluntaria,
+      // Su proyectado es el ESTIMADO, y se guarda desde el borrador para que la ficha lo diga.
+      ...(input.voluntaria === true ? { projectedCount: input.proyectadoEstimado ?? null } : input.voluntaria === false ? { projectedCount: null } : {}),
       // `undefined` = no vino y la columna no se toca; `null` = "lo que diga su modalidad", que es
       // un valor con significado y hay que poder volver a el (ver `cierre-de-la-jornada.ts`).
       completionRequirement: input.completionRequirement,
       takesAttendance: input.takesAttendance,
       // Solo tiene sentido en una citacion: en inscripcion abierta la persona se apunta sola y sin
       // sesion no hay a quien citar.
-      convocaANuevos: input.convocaANuevos === undefined ? undefined : input.convocaANuevos && input.kind === 'EVENT',
+      convocaANuevos: input.convocaANuevos === undefined ? undefined : input.convocaANuevos && input.kind === 'EVENT' && input.voluntaria !== true,
       scheduledDate: this.toDate(input.scheduledDate),
       startTime: input.startTime ?? null,
       endTime: input.endTime ?? null,

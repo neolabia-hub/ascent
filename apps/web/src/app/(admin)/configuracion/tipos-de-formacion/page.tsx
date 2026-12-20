@@ -85,6 +85,10 @@ interface TipoConfig {
    * a abrir si la cierran. EVENT = sesion con fecha: la convocatoria la crea una persona.
    */
   defaultOfferingKind?: 'PERMANENT' | 'EVENT' | 'HYBRID';
+  /** Formas de inscripcion que ofrece (#213). Sin dato: citacion y abierta si, voluntaria no. */
+  permiteCitacion?: boolean;
+  permiteInscripcionAbierta?: boolean;
+  permiteVoluntaria?: boolean;
   /** El plazo de la regla automatica, en dias. `null` = 8 al ingresar, 30 a la plantilla. */
   defaultDueDays?: number | null;
   /** Quien decide a quien se le exige (2026-09-30: se puede cambiar aqui). Ver `aQuienSeExige`. */
@@ -196,7 +200,7 @@ const REGLAS: ReadonlyArray<{
   {
     clave: 'tracksExternalCertificate' as const,
     icono: BadgeCheck,
-    titulo: 'Normalmente la acredita un tercero',
+    titulo: 'Pide el certificado del tercero que la dicta',
     /*
       APAGADO EN SEIS DE LOS SIETE, y encendido solo en Recertificacion (Decision #157).
 
@@ -242,6 +246,7 @@ const REGLAS: ReadonlyArray<{
 export default function TiposDeFormacionPage() {
   const { showToast } = useToast();
   const [tipos, setTipos] = useState<TipoDeFormacion[] | null>(null);
+  const [verDesactivados, setVerDesactivados] = useState(false);
   const [encuestas, setEncuestas] = useState<SurveyTemplate[]>([]);
   const [creando, setCreando] = useState(false);
   const [nuevo, setNuevo] = useState({ code: '', name: '' });
@@ -384,7 +389,12 @@ export default function TiposDeFormacionPage() {
             <Skeleton className="h-44 w-full rounded-xl" />
           </>
         ) : (
-          tipos.map((tipo) => (
+          /*
+            LOS DESACTIVADOS, GUARDADOS (2026-12-20). Se listaban todos, solo mas claros: en dev eran
+            407 desactivados debajo de 7 activos. Se ensenan los activos y, aparte, un boton con
+            cuantos hay desactivados para quien necesite reactivar uno.
+          */
+          tipos.filter((tipo) => tipo.active || verDesactivados).map((tipo) => (
             <Tarjeta
               key={tipo.id}
               tipo={tipo}
@@ -412,6 +422,17 @@ export default function TiposDeFormacionPage() {
             />
           ))
         )}
+        {tipos !== null && tipos.some((tipo) => !tipo.active) ? (
+          <button
+            type="button"
+            onClick={() => setVerDesactivados((v) => !v)}
+            className="focus-ring w-full rounded-xl border border-dashed border-line-strong px-4 py-3 text-sm font-medium text-ink-700 hover:bg-paper"
+          >
+            {verDesactivados
+              ? 'Ocultar los desactivados'
+              : `Ver los ${tipos.filter((tipo) => !tipo.active).length} desactivados`}
+          </button>
+        ) : null}
       </div>
 
       <div className="mt-6 flex flex-wrap justify-end gap-2">
@@ -1320,6 +1341,62 @@ function Tarjeta({
               <option value="EVENT">Jornada con fecha (la programa una persona)</option>
             </Select>
           </Field>
+          {/*
+            QUE FORMAS DE INSCRIPCION OFRECE (2026-12-20, #213): cada empresa usa las suyas, y la jornada
+            solo ofrece las encendidas —en el formulario y en la guia del icono—. Al menos una de las
+            dos primeras queda encendida: sin ninguna no habria forma de convocar.
+          */}
+          <p className="mt-4 text-[13px] font-medium text-ink-900">Formas de inscripción que se ofrecen</p>
+          {/*
+            En un tipo «sin sesión» la convocatoria en linea no tiene inscripcion: estas formas solo
+            aplican a las jornadas con fecha que se le agreguen. Se dice para que nadie crea que
+            cambiarlas toca la convocatoria en linea (2026-12-20).
+          */}
+          {(tipo.config.defaultOfferingKind ?? 'PERMANENT') === 'PERMANENT' ? (
+            <p className="mt-0.5 text-xs text-ink-500">
+              Solo para las jornadas con fecha que se agreguen. La convocatoria en línea no cambia.
+            </p>
+          ) : null}
+          <div className="mt-2 space-y-2 text-sm text-ink-700">
+            <label className="flex cursor-pointer items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-1 h-4 w-4 accent-[var(--brand-primary)]"
+                checked={tipo.config.permiteCitacion ?? true}
+                disabled={(tipo.config.permiteCitacion ?? true) && !(tipo.config.permiteInscripcionAbierta ?? true)}
+                onChange={(e) => alternar('permiteCitacion', e.target.checked)}
+              />
+              <span>
+                <span className="font-medium text-ink-900">Citación</span>: se cita a quienes la deben.
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-1 h-4 w-4 accent-[var(--brand-primary)]"
+                checked={tipo.config.permiteInscripcionAbierta ?? true}
+                disabled={(tipo.config.permiteInscripcionAbierta ?? true) && !(tipo.config.permiteCitacion ?? true)}
+                onChange={(e) => alternar('permiteInscripcionAbierta', e.target.checked)}
+              />
+              <span>
+                <span className="font-medium text-ink-900">Inscripción abierta</span>: cada uno se apunta, en una o varias jornadas.
+              </span>
+            </label>
+            {tipo.config.participatesInPlan ? (
+              <label className="flex cursor-pointer items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4 accent-[var(--brand-primary)]"
+                  checked={tipo.config.permiteVoluntaria ?? false}
+                  onChange={(e) => alternar('permiteVoluntaria', e.target.checked)}
+                />
+                <span>
+                  <span className="font-medium text-ink-900">Voluntaria</span>: nadie la debe; va quien quiera y se mide contra cuántas
+                  personas se esperan. Para charlas opcionales, como las de la ARL.
+                </span>
+              </label>
+            ) : null}
+          </div>
         </div>
       </div>
       </Drawer>

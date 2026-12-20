@@ -18,6 +18,7 @@
     "cuenta:plataforma": "tsx scripts/crear-cuenta-plataforma.ts",
     "dev:limpiar-reglas": "tsx scripts/limpiar-reglas-de-prueba.ts",
     "dev:limpiar-pruebas": "tsx scripts/limpiar-datos-de-prueba.ts",
+    "dev:limpiar-planes": "tsx scripts/limpiar-planes-de-prueba.ts",
     "dev:sincronizar-permisos": "tsx scripts/sincronizar-permisos.ts",
     "dev:clave-igual-a-documento": "tsx scripts/clave-igual-a-documento.ts",
     "dev:verificar-programas": "tsx scripts/verificar-programas.ts",

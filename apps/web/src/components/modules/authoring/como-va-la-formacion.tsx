@@ -12,7 +12,20 @@ import { getEjecucionDeActividad, type FilaPersona } from '@/lib/reports-api';
  * —«¿cuantos la deben, cuantos van, a quien falta citar?»— y se responde POR PERSONA, con el mismo
  * dato del Seguimiento: una fila por persona, cuente en la jornada que cuente.
  */
-export function ComoVaLaFormacion({ activityId, recargar }: { activityId: string; recargar?: number }) {
+export function ComoVaLaFormacion({
+  activityId,
+  recargar,
+  haySinSesion = false,
+}: {
+  activityId: string;
+  recargar?: number;
+  /**
+   * Hay una convocatoria «sin sesion» abierta (2026-12-16). Entonces quien no la ha empezado NO esta
+   * «sin jornada»: la puede hacer en linea cuando quiera. Decirlo como un hueco hacia creer que habia
+   * que citar a alguien.
+   */
+  haySinSesion?: boolean;
+}) {
   const [filas, setFilas] = useState<FilaPersona[] | null>(null);
   const [sinPermiso, setSinPermiso] = useState(false);
 
@@ -61,10 +74,15 @@ export function ComoVaLaFormacion({ activityId, recargar }: { activityId: string
         <span className="block h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: 'var(--brand-primary)' }} />
       </div>
       <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
-        {cifra(deben.length, 'La deben', 'Según «Quiénes»')}
+        {/* HOY, no la foto de ninguna jornada: los proyectados de cada una se congelan al publicarla. */}
+        {cifra(deben.length, 'La deben hoy', 'Por «Quiénes» o a mano · cumplidas incluidas')}
         {cifra(cumplieron.length, 'Ya cumplieron', `${pct}%`)}
-        {cifra(citadas.length, 'Con jornada, sin terminar', porJornada.size > 1 ? `En ${porJornada.size} jornadas` : undefined)}
-        {cifra(sinCitar.length, 'Sin jornada', sinCitar.length > 0 ? 'Ni citadas ni apuntadas' : 'Nadie se quedó fuera')}
+        {haySinSesion
+          ? cifra(citadas.length, 'Empezadas o citadas', porJornada.size > 1 ? `En ${porJornada.size} convocatorias` : undefined)
+          : cifra(citadas.length, 'Con jornada, sin terminar', porJornada.size > 1 ? `En ${porJornada.size} jornadas` : undefined)}
+        {haySinSesion
+          ? cifra(sinCitar.length, 'Sin empezar', sinCitar.length > 0 ? 'Pueden hacerla en línea cuando quieran' : 'Todas la empezaron')
+          : cifra(sinCitar.length, 'Sin jornada', sinCitar.length > 0 ? 'Ni citadas ni apuntadas' : 'Nadie se quedó fuera')}
       </div>
       {porJornada.size > 1 ? (
         <p className="mt-3 text-xs text-ink-500">

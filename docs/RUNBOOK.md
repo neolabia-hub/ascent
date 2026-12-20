@@ -4501,3 +4501,43 @@ nombre; no se borra nada.
    Regla para los recorridos: **solo se restablece la clave de una persona creada por el propio recorrido.**
 3. *Dos suites a la vez.* Lanzar una verificacion sin detener la anterior las pone a competir por
    la misma base y el mismo usuario: los resultados de las dos dejan de valer.
+
+## Lo aprendido el 2026-12-17 y 2026-12-18
+
+**Automatizar un paso cambia lo que significaban los datos de antes.** Al hacer que aprobar el plan cite
+solo, la regla «un plan con alguien que empezó no se borra» (#62) empezó a bloquear cualquier plan aprobado:
+contaba como «empezó» tener inscripción, y la suposición escrita era «la inscripción solo nace cuando la
+persona entra». Desde ese día una inscripción puede ser una citación vacía. Al automatizar algo, buscar las
+reglas que suponían que eso lo hacía una persona.
+
+**Escribir datos «por detrás» no puede cambiar el sentido de lo que ya existe.** La jornada del plan escribe su
+grupo en «Quiénes»; la primera versión escribía «toda la empresa» para una jornada sin grupo, y en las
+formaciones del plan que ya tenían «Quiénes» lleno eso habría inflado sus proyectados. Lo cazaron los
+recorridos `tajadas` y `capacitacion-del-plan`, no la prueba nueva: correr siempre los recorridos viejos
+del área que se toca.
+
+**`getByRole('option')` cuenta también las opciones de un `<select>` nativo.** Una prueba que contaba las filas
+de una lista desplegable falló al cambiar a un tipo cuyo formulario tiene desplegables nativos. Acotar al
+contenedor (`getByRole('listbox')`) o a `[role="option"]`.
+
+**Un recorrido que deja datos en una formación compartida entre casos los contamina.** Desde #210 cada jornada
+del plan suma su grupo a «Quiénes»; el recorrido `tajadas` reutiliza la formación entre casos y los grupos
+del anterior inflaban el total del siguiente. Ahora retira todos los grupos al cerrar cada caso.
+
+**Un plan de prueba se hace en un año libre y se borra al terminar** (`plan-un-solo-paso.mjs`, desde 2060):
+nunca sobre el plan del año de dev, que es el que mira el usuario.
+
+**Cambiar un texto de pantalla rompe pruebas que nadie relaciona con él.** Tres veces en esta sesión
+(«Crear y guardar» → «Guardar borrador», «Atiende a todos los obligados…», la frase de «Quiénes» en el plan):
+antes de cambiar un texto, `grep` en `e2e/` y `scripts/`.
+
+**La pantalla y el usuario pueden ver versiones distintas.** Dos veces el usuario probó con el stack viejo y
+reportó como fallo algo ya cambiado: decir siempre que hay que recargar con Ctrl + Shift + R, y que
+`mirar.ps1` recompila.
+
+**`/auth/me` trae el NOMBRE del cargo (`jobTitle: string`), no su id** (2026-12-20). Un ejemplo que armo una jornada para «el cargo de quien administra» con ese campo fallo en silencio y el plan se aprobo sin esa jornada. Para el id: la ficha de la persona o el catalogo de cargos.
+
+
+**Los planes de prueba se comen los años** (2026-12-20). Hay un plan por año y el máximo es 2100; cada corrida crea uno en un año libre y los que tienen avance no se borran desde la plataforma. Ya iban por 2098. Limpieza: `pnpm --filter @neo-pulse/api dev:limpiar-planes` (ensayo) y `-- --si` (lo hace). Es seguro porque la base borra los renglones en cascada y a las obligaciones solo les quita el sello (`ON DELETE SET NULL`): nada de lo que hicieron las personas se pierde. El 2026-12-20 se borraron 70 (2029 a 2098), con respaldo en `C:UsersPruebaDocumentsespaldos-dev6-12-20-planes-de-prueba`, y se desactivaron 108 tipos y 65 reglas de prueba.
+
+**Una prueba no puede depender de cómo esté configurado dev** (2026-12-20). `plan-voluntaria.mjs` daba por hecho que el tipo del sistema tenía la voluntaria apagada; el usuario la encendió para probar y la prueba falló sin que nada estuviera mal. Si una prueba necesita una configuración, se crea su propio tipo.

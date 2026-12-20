@@ -182,9 +182,7 @@ test.describe('Quiénes, desde la ficha de la formacion', () => {
  *      creaba OTRA al aprobarse: cada quien acababa con dos obligaciones de la misma formacion,
  *      con dos vencimientos que competian.
  */
-test('la capacitacion del plan solo pregunta a quienes: ni plazo, ni recurrencia, ni obligaciones', async ({
-  page,
-}) => {
+test('la capacitacion del plan no tiene «Quiénes»: el grupo se elige en cada jornada (#210)', async ({ page }) => {
   await loginAsAdmin(page);
   const suffix = unique();
 
@@ -200,31 +198,8 @@ test('la capacitacion del plan solo pregunta a quienes: ni plazo, ni recurrencia
   await page.getByRole('button', { name: 'Crear actividad' }).click();
   await page.waitForURL('**/contenido-formativo/**', { timeout: 20_000 });
 
-  await page.getByRole('tab', { name: 'Quiénes', exact: true }).click();
-
-  // 1. El alcance SI se pregunta: en el plan, a quienes lo decide el analista.
-  await expect(page.locator('#q-jobs')).toBeVisible();
-
-  // Y el plazo, el disparador y la recurrencia NO estan. No basta con que esten ocultos por CSS:
-  // si el campo existe, el formulario lo manda y el usuario cree que hace algo.
-  await expect(page.locator('#q-trigger')).toHaveCount(0);
-  await expect(page.locator('#q-dias')).toHaveCount(0);
-  await expect(page.locator('#q-repite-modo')).toHaveCount(0);
-
-  // En su lugar se dice de donde sale la fecha, que es la pregunta que esos campos dejan abierta.
-  await expect(page.getByText(/El vencimiento lo pone el mes/)).toBeVisible();
-
-  await page.locator('#q-jobs').click();
-  await page.getByRole('option', { name: /Director de Gestion Humana/ }).click();
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Exigirla' }).click();
-
-  // 2. Lo que de verdad importa: se guardo el alcance y NO nacio ninguna obligacion.
-  await expect(page.getByText(/quedan en el alcance/)).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText('el vencimiento lo pone el mes en el plan').first()).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator('tbody tr').filter({ hasText: 'Requisito' })).toHaveCount(0);
-
-  // Se retira al terminar: un requisito vivo de una prueba envenena a las siguientes.
-  await page.getByRole('button', { name: 'Retirar' }).first().click();
-  await expect(page.getByText('Todavía no hay ninguna regla')).toBeVisible({ timeout: 20_000 });
+  // EN EL PLAN NO HAY PESTAÑA «QUIÉNES» (2026-12-20, #210): el grupo se elige en cada jornada, y una
+  // pestaña donde no hay nada que hacer hacia pensar que faltaba un paso.
+  await expect(page.getByRole('tab', { name: 'Convocatorias', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Quiénes', exact: true })).toHaveCount(0);
 });

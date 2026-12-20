@@ -70,7 +70,7 @@ test.describe('La convocatoria y la version vigente', () => {
     await page.locator('#o-modality').selectOption('PRESENCIAL');
     await page.locator('#o-date').fill('2026-05-12');
     await page.locator('#o-location').fill('Sala de formacion');
-    await page.getByRole('button', { name: 'Crear y guardar' }).click();
+    await page.getByRole('button', { name: 'Guardar borrador' }).click();
     await page.waitForURL('**/convocatorias/**', { timeout: 20_000 });
     const offeringUrl = page.url();
 

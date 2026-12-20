@@ -23,10 +23,10 @@ test.describe('Buscar personas por cédula', () => {
     await loginAsAdmin(page);
     const suffix = unique();
 
-    // Una capacitacion del plan: su pestaña Quienes tiene «O a personas concretas».
+    // Una extraordinaria: su pestaña Quienes tiene «O a personas concretas» (en el plan ya no, #210).
     await page.goto('/contenido-formativo');
     await page.getByRole('button', { name: 'Nueva actividad' }).click();
-    await page.locator('#a-type').selectOption({ label: 'Capacitacion del plan' });
+    await page.locator('#a-type').selectOption({ label: 'Capacitacion extraordinaria' });
     await page.locator('#a-code-open').click();
     await page.locator('#a-code').fill(`CED_${suffix}`);
     await page.locator('#a-name').fill(`Buscar por cedula E2E${suffix}`);
@@ -41,7 +41,8 @@ test.describe('Buscar personas por cédula', () => {
 
     // 1. Una cedula suelta encuentra a su persona, y la fila la ensena.
     await buscador.fill(E2E_DOCUMENT);
-    const opciones = page.getByRole('option');
+    // Solo las de la lista de personas: la extraordinaria tiene desplegables nativos cuyas opciones tambien son «option».
+    const opciones = page.locator('[role="option"]');
     await expect(opciones).toHaveCount(1);
     await expect(opciones.first()).toContainText('Usuario Pruebas Automatizadas');
     await expect(opciones.first()).toContainText(E2E_DOCUMENT);

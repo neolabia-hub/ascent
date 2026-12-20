@@ -8,6 +8,7 @@ const item = (partial: Partial<PlanItemFacts>): PlanItemFacts => ({
   assigned: partial.assigned ?? 10,
   enrolled: partial.enrolled ?? 0,
   trained: partial.trained ?? 0,
+  voluntaria: partial.voluntaria,
 });
 
 describe('indicadores del plan anual', () => {
@@ -129,5 +130,21 @@ describe('plan aprobado: cada renglon ya trae solo su gente', () => {
       itemId, plannedMonth: 3, status: 'PLANNED' as const, projectedSnapshot, assigned: 0, enrolled: 0, trained: 0, grupoDeFechas: 'f|todas',
     });
     expect(computePlanMetrics([fila('a', 30), fila('b', 30), fila('c', 31)]).projected).toBe(31);
+  });
+
+  it('separa las voluntarias: la cobertura del plan es la de las obligatorias (2026-12-20)', () => {
+    const m = computePlanMetrics([
+      item({ itemId: 'o', projectedSnapshot: 200, trained: 150 }),
+      item({ itemId: 'v', projectedSnapshot: 30, trained: 27, voluntaria: true }),
+    ]);
+    expect(m.projected).toBe(200);
+    expect(m.trained).toBe(150);
+    expect(m.coveragePct).toBe(75);
+    expect(m.voluntarias).toEqual({ projected: 30, trained: 27, coveragePct: 90 });
+    expect(m.programmed).toBe(2);
+  });
+
+  it('sin voluntarias no hay cobertura aparte', () => {
+    expect(computePlanMetrics([item({ itemId: 'o', projectedSnapshot: 10, trained: 5 })]).voluntarias).toBeNull();
   });
 });

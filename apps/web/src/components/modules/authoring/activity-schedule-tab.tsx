@@ -19,8 +19,7 @@ import {
   addPlanItem,
   type OfferingDetail,
   type OfferingKind,
-  type OfferingListItem,
-} from '@/lib/delivery-api';
+  type OfferingListItem, cambiarEnLinea } from '@/lib/delivery-api';
 import { NOMBRE_DE_LA_FORMA, cuandoEsLaConvocatoria } from '@/lib/offering-kind';
 import type { Modality } from '@/lib/catalog-api';
 import type { ActivityTypeConfig } from '@/lib/activity-type';
@@ -48,6 +47,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusPill } from '@/components/ui/status-pill';
 import { useToast } from '@/components/ui/toast';
+import { seHaceEnLinea } from '@neo-pulse/shared';
 import { ComoVaLaFormacion } from './como-va-la-formacion';
 import { TarjetaDisponibilidad } from './tarjeta-disponibilidad';
 
@@ -69,6 +69,8 @@ export function ActivityScheduleTab({
   draftVersionId,
   activityModality,
   typeConfig,
+  seHaceEnLineaDeLaFormacion = null,
+  onCambioDeFormacion,
 }: {
   activityId: string;
   publishedVersionId: string | null;
@@ -80,6 +82,9 @@ export function ActivityScheduleTab({
   draftVersionId: string | null;
   activityModality: Modality;
   typeConfig: ActivityTypeConfig;
+  /** ¿Se puede hacer en linea? null = lo del tipo (#205). */
+  seHaceEnLineaDeLaFormacion?: boolean | null;
+  onCambioDeFormacion?: () => void;
 }) {
   /**
    * Sobre que version se programa: la publicada si la hay, y si no, el borrador.
@@ -91,6 +96,8 @@ export function ActivityScheduleTab({
   const versionId = publishedVersionId ?? draftVersionId;
   const sinPublicar = publishedVersionId === null;
   const { showToast } = useToast();
+  /** Cambiando si la formacion se hace en linea (#205). Arriba: va antes de cualquier return. */
+  const [cambiandoEnLinea, setCambiandoEnLinea] = useState(false);
   const [rows, setRows] = useState<OfferingListItem[] | null>(null);
   const [people, setPeople] = useState<PickableUser[]>([]);
   const [catalogs, setCatalogs] = useState<OfferingFormCatalogs>({
@@ -350,7 +357,11 @@ export function ActivityScheduleTab({
                 : entroAlPlan
                   ? `Convocatoria creada y agregada al plan ${planVivo?.year}`
                   : 'Convocatoria creada en borrador',
-            description: 'Al publicarla se congelan sus proyectados.',
+            description: sinPublicar
+              ? 'Al publicar el contenido se te ofrece publicarla en el mismo paso.'
+              : typeConfig.participatesInPlan
+                ? 'Al publicarla se congelan sus proyectados.'
+                : 'Publícala cuando esté lista: ahí se cita a quienes la deben.',
           });
         }
       }
@@ -455,7 +466,32 @@ export function ActivityScheduleTab({
   */
   const enBorrador = (rows ?? []).filter((row) => row.status === 'DRAFT');
   const soloCanceladas = (rows ?? []).length > 0 && (rows ?? []).every((row) => row.status === 'CANCELLED');
-  const esPermanente = typeConfig.defaultOfferingKind === 'PERMANENT';
+  /*
+    ¿SE HACE EN LINEA? Lo dice la FORMACION y, si no dice nada, su tipo (2026-12-17, #205). Antes
+    solo el tipo: una especifica de montacargas que solo se hace en practica presencial abria igual
+    la convocatoria sin sesion.
+  */
+  const esPermanente = seHaceEnLinea(typeConfig, seHaceEnLineaDeLaFormacion);
+  const tipoEsSinSesion = typeConfig.defaultOfferingKind === 'PERMANENT';
+  const cambiarDondeSeHace = async (valor: boolean) => {
+    setCambiandoEnLinea(true);
+    try {
+      const r = await cambiarEnLinea(activityId, valor === (tipoEsSinSesion) ? null : valor);
+      await load();
+      onCambioDeFormacion?.();
+      showToast(
+        valor
+          ? { kind: 'success', title: 'Se puede hacer en línea', description: r.seAbrioAhora ? 'Se abrió la convocatoria sin sesión.' : 'Al publicar el contenido se abre la convocatoria sin sesión.' }
+          : r.cerradaALosNuevos
+            ? { kind: 'success', title: 'Solo en jornadas con fecha', description: r.siguenTerminando > 0 ? `Ya nadie nuevo la empieza en línea. ${r.siguenTerminando === 1 ? 'La persona que ya la empezó puede terminarla' : `Las ${r.siguenTerminando} que ya la empezaron pueden terminarla`}.` : 'Ya nadie la empieza en línea.' }
+            : { kind: 'success', title: 'Solo en jornadas con fecha', description: 'No se abrirá ninguna convocatoria sin sesión.' },
+      );
+    } catch (error) {
+      showToast({ kind: 'danger', title: 'No se pudo cambiar', description: motivoDelError(error) });
+    } finally {
+      setCambiandoEnLinea(false);
+    }
+  };
 
   /*
     Y EN UNA CAPACITACION DEL PLAN FALTA UN PASO MAS (2026-09-04).
@@ -469,19 +505,52 @@ export function ActivityScheduleTab({
     sale al aprendiz pero no hasta que este aprobado".
   */
   const hayPublicada = (rows ?? []).some((row) => row.status === 'PUBLISHED' || row.status === 'IN_PROGRESS');
+  /*
+    LA CONVOCATORIA EN LINEA VIVE EN UN SOLO SITIO: la tarjeta (2026-12-17). Salia dos veces —en la
+    tarjeta y en la lista— y al pasar a «solo en jornadas» la tarjeta desaparecia mientras la lista
+    la seguia enseñando «Publicada» al lado de «no hay convocatoria en linea». Ahora la tarjeta se
+    queda mientras exista (abierta o cerrada a nuevos) y la lista solo tiene las jornadas con fecha.
+  */
+  const sinSesionViva = (rows ?? []).some((row) => row.kind === 'PERMANENT' && (row.status === 'PUBLISHED' || row.status === 'IN_PROGRESS'));
+  const conTarjeta = esPermanente || sinSesionViva;
+  const filasDeLaLista = conTarjeta ? (rows ?? []).filter((row) => row.kind !== 'PERMANENT') : (rows ?? []);
   const faltaAprobarElPlan =
     typeConfig.participatesInPlan && !sinPublicar && hayPublicada && planDelAno !== null && planDelAno.status === 'DRAFT';
 
   return (
     <div className="space-y-6">
-      <ComoVaLaFormacion activityId={activityId} recargar={rows?.length ?? 0} />
+      <ComoVaLaFormacion
+        activityId={activityId}
+        recargar={rows?.length ?? 0}
+        // Cerrada a nuevos («dejar de ofrecer en linea») ya no es «pueden hacerla en linea».
+        haySinSesion={esPermanente && (rows ?? []).some((row) => row.kind === 'PERMANENT' && (row.status === 'PUBLISHED' || row.status === 'IN_PROGRESS'))}
+      />
       {/*
         FORMACIONES «SIN SESION» (2026-12-14): su convocatoria la crea la plataforma al publicar. Lo
         que se ve primero es su disponibilidad, no un boton de programar que invita a duplicarla. Lo
         decide el TIPO (Configuracion > Tipos de formacion), no el nombre de la formacion.
       */}
-      {esPermanente && rows ? (
+      {/* Una formacion de tipo «sin sesion» que esta solo se hace en jornadas: se dice, y se deshace. */}
+      {!esPermanente && !sinSesionViva && (tipoEsSinSesion || seHaceEnLineaDeLaFormacion === false) ? (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line bg-paper px-4 py-3 text-sm text-ink-700">
+          <span>
+            <strong className="font-medium text-ink-900">Se hace solo en jornadas con fecha:</strong> no hay convocatoria en línea.
+          </span>
+          <button
+            type="button"
+            onClick={() => void cambiarDondeSeHace(true)}
+            disabled={cambiandoEnLinea}
+            className="focus-ring rounded text-sm font-medium text-info hover:underline"
+          >
+            Permitir también en línea
+          </button>
+        </p>
+      ) : null}
+      {conTarjeta && rows ? (
         <TarjetaDisponibilidad
+          onSoloJornadas={() => void cambiarDondeSeHace(false)}
+          enLinea={esPermanente}
+          onEnLinea={() => void cambiarDondeSeHace(true)}
           activityId={activityId}
           exigeSola={typeConfig.defaultAssignmentMode === 'ON_HIRE'}
           rows={rows} sinPublicar={sinPublicar} versionId={versionId} modality={activityModality} onCambio={load} />
@@ -635,6 +704,9 @@ export function ActivityScheduleTab({
             activityId={activityId}
             esEdicion={editing !== null}
             sinOpcionSinSesion={esPermanente && editing === null}
+            delPlan={typeConfig.participatesInPlan}
+            modos={{ citacion: typeConfig.permiteCitacion, abierta: typeConfig.permiteInscripcionAbierta, voluntaria: typeConfig.permiteVoluntaria }}
+            borrador={editing?.status === 'DRAFT'}
           />
 
           {/*
@@ -692,7 +764,9 @@ export function ActivityScheduleTab({
           {planVivo && !editing ? <p className="mt-2 text-xs text-ink-500">Al crearla entra en el plan {planVivo.year}.</p> : null}
           {!editing || editing.status === 'DRAFT' ? (
             <p className="mt-3 text-right text-xs text-ink-500">
-              {convocaAlPublicar(form.kind)
+              {sinPublicar
+                ? 'Queda en borrador. Al publicar el contenido se publica con él.'
+                : convocaAlPublicar(form.kind)
                 ? 'Publicar también cita a quienes la deben y no están en otra jornada, hasta llenar el cupo.'
                 : form.kind === 'HYBRID'
                   ? 'Al publicar, quienes la deben pueden elegirla en sus pendientes.'
@@ -709,9 +783,20 @@ export function ActivityScheduleTab({
               loading={busy && !publicando}
               disabled={busy || falta.length > 0 || (planVivo !== null && !editing && motivoDelPlan.trim().length < 10)}
             >
-              {editing ? (editing.status === 'DRAFT' ? 'Guardar' : 'Guardar cambios') : 'Crear y guardar'}
+              {editing
+                ? editing.status === 'DRAFT'
+                  ? 'Guardar'
+                  : 'Guardar cambios'
+                : sinPublicar
+                  ? 'Crear borrador'
+                  : 'Guardar borrador'}
             </Button>
-            {editing && editing.status !== 'DRAFT' ? null : (
+            {/*
+              CON EL CONTENIDO EN BORRADOR NO SE OFRECE «CREAR Y PUBLICAR» (2026-12-17). Prometia publicar y
+              solo podia guardar: una jornada no se publica sobre un contenido que todavia puede cambiar.
+              Se guarda, y al publicar el contenido se ofrece publicarla con el en el mismo paso.
+            */}
+            {(editing && editing.status !== 'DRAFT') || sinPublicar ? null : (
               <Button
                 onClick={() => void submit(true)}
                 loading={busy && publicando}
@@ -731,7 +816,8 @@ export function ActivityScheduleTab({
 
       {!rows ? (
         <Skeleton className="h-48 w-full" />
-      ) : rows.length === 0 && !creating ? (
+      ) : filasDeLaLista.length === 0 && !creating ? (
+        conTarjeta ? null : (
         <div className="card">
           <EmptyState
             icon={CalendarDays}
@@ -745,10 +831,11 @@ export function ActivityScheduleTab({
             }
           />
         </div>
+        )
       ) : (
         <ul className="space-y-2">
-          {ordenarPorGrupo(rows).map((offering) => {
-            const grupo = grupoDeFechas(rows, offering);
+          {ordenarPorGrupo(filasDeLaLista).map((offering) => {
+            const grupo = grupoDeFechas(filasDeLaLista, offering);
             const encabezado = grupo && grupo[0]?.id === offering.id ? grupo : null;
             return (
             <Fragment key={offering.id}>
@@ -765,7 +852,8 @@ export function ActivityScheduleTab({
                     {offering.regional ? ` · ${offering.regional.name}` : ''}
                     {offering.location ? ` · ${offering.location}` : ''}
                     {` · ${offering._count.enrollments} inscritos`}
-                    {offering.projectedCount !== null ? ` de ${offering.projectedCount} proyectados` : ''}
+                    {/* Los proyectados congelados solo significan algo en el plan (#207). */}
+                    {offering.projectedCount !== null && typeConfig.participatesInPlan ? ` de ${offering.projectedCount} proyectados` : ''}
                   </p>
                   {/*
                     Es EL sitio donde se nota: se acaba de publicar una version desde la pestana de
@@ -819,7 +907,7 @@ export function ActivityScheduleTab({
                     {offering.status === 'PUBLISHED' || offering.status === 'IN_PROGRESS' ? (
                       <AccionDeJornada
                         texto="Reprogramar"
-                        detalle="Fecha, hora, lugar o cupo, sin desconvocar a nadie"
+                        detalle="Fecha, lugar, quién la dicta, horas o cupo, sin desconvocar a nadie"
                         onClick={() => {
                           cerrar();
                           router.push(`/convocatorias/${offering.id}?desde=formacion&accion=reprogramar`);

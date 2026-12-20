@@ -61,6 +61,8 @@ sufijo, para poder limpiarlo.
 
 ## Limpiar despues
 
+- Planes de prueba (ocupan años y el máximo es 2100): `pnpm --filter @neo-pulse/api dev:limpiar-planes` muestra qué borraría; con `-- --si` lo hace. Es seguro: solo planes de 2029 en adelante con firma de prueba, y las obligaciones no se borran, solo pierden el sello.
+
 Cada corrida deja una formacion, una persona, una leccion, un examen y una convocatoria. Se borran
 por prefijo (ver el RUNBOOK, entrada del 2026-09-03). **Ojo con no borrar lo de Playwright**: sus
 nombres tambien llevan "E2E", pero con un espacio detras ("Bienvenida E2E 12345678"); los de estos

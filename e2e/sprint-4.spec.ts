@@ -93,7 +93,7 @@ test.describe('Sprint 4 — experiencia del aprendiz', () => {
     // LA SEDE NO ACOTA SOLA, PERO LO OFRECE (2026-10-08): al elegirla sigue atendiendo a todos, y
     // un toque la pasa a «Regionales a las que atiende». Se comprueba y se vuelve a empezar limpio.
     await page.locator('#o-regional').selectOption({ index: 1 });
-    await expect(page.getByText('Atiende a todos los obligados de esta formacion.')).toBeVisible();
+    await expect(page.getByText(/^Para todas las personas obligadas/)).toBeVisible();
     await page.locator('#o-regional-acotar').click();
     await expect(page.getByText(/^Solo a /)).toBeVisible();
     await expect(page.locator('#o-regional-acotar')).toHaveCount(0);
@@ -102,7 +102,7 @@ test.describe('Sprint 4 — experiencia del aprendiz', () => {
     await elegirEnCombo(page, 'o-version', pillName);
     await page.getByRole('radio', { name: /^Disponible: sin sesión/ }).click();
     await page.locator('#o-modality').selectOption('VIRTUAL');
-    await page.getByRole('button', { name: 'Crear y guardar' }).click();
+    await page.getByRole('button', { name: 'Guardar borrador' }).click();
     await page.waitForURL('**/convocatorias/**', { timeout: 20_000 });
     await page.getByRole('button', { name: 'Publicar', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Publicar', exact: true }).click();

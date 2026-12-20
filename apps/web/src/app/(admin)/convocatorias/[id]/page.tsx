@@ -60,6 +60,7 @@ import {
   OfferingForm,
   type OfferingFormCatalogs,
   type OfferingFormValue,
+  esExterna,
 } from '@/components/modules/delivery/offering-form';
 import { EximirObligacion } from '@/components/modules/admin/eximir-obligacion';
 import { ListaDeAsistencia } from '@/components/modules/delivery/lista-de-asistencia';
@@ -67,6 +68,8 @@ import { useCan } from '@/components/providers/session-provider';
 import { MultiSelect } from '@/components/ui/multi-select';
 import { SesionEnSala } from '@/components/modules/delivery/sesion-en-sala';
 import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { PersonPicker } from '@/components/ui/person-picker';
 import { cn } from '@/components/ui/cn';
 import { Drawer } from '@/components/ui/drawer';
 import { Modal } from '@/components/ui/modal';
@@ -177,7 +180,10 @@ function QuienesAtiende({
   onConvocarGrupo,
   onEximir,
   onAjustar,
+  delPlan,
 }: {
+  /** Del plan anual: el congelado es el denominador de la cobertura. Fuera del plan solo vale el de hoy (#207). */
+  delPlan: boolean;
   abierta: boolean;
   onCerrar: () => void;
   /** FALTAN = se abre filtrando a quienes faltan por convocar. */
@@ -346,9 +352,11 @@ function QuienesAtiende({
       icon={Users}
       title="A quiénes atiende esta jornada"
       description={
-        congelados !== null && congeladosEl
-          ? `Se congelaron ${congelados} el ${formatDate(congeladosEl)}: es el denominador de la cobertura. Hoy atiende a ${pendientes.proyectados}.`
-          : `Hoy atiende a ${pendientes.proyectados}. Se congela al publicarla.`
+        !delPlan
+          ? `Hoy atiende a ${pendientes.proyectados}: los que la deben y esta jornada atiende.`
+          : congelados !== null && congeladosEl
+            ? `Se congelaron ${congelados} el ${formatDate(congeladosEl)}: es el denominador de la cobertura del plan. Hoy atiende a ${pendientes.proyectados}.`
+            : `Hoy atiende a ${pendientes.proyectados}. Se congela al publicarla.`
       }
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -595,6 +603,11 @@ export default function ConvocatoriaDetallePage() {
     windowEnd: '',
     location: '',
     capacity: '',
+    instructorUserId: '',
+    instructorExternalName: '',
+    teoricas: '',
+    practicas: '',
+    observations: '',
     reason: '',
   });
 
@@ -838,8 +851,14 @@ export default function ConvocatoriaDetallePage() {
       windowEnd: dia(offering.windowEnd),
       location: offering.location ?? '',
       capacity: offering.capacity === null ? '' : String(offering.capacity),
+      instructorUserId: offering.instructorUserId ?? '',
+      instructorExternalName: offering.instructorExternalName ?? '',
+      teoricas: offering.intensityTheoryHours === null ? '' : String(Number(offering.intensityTheoryHours)),
+      practicas: offering.intensityPracticeHours === null ? '' : String(Number(offering.intensityPracticeHours)),
+      observations: offering.observations ?? '',
       reason: '',
     });
+    if (gente.length === 0) void listPickableUsers().then(setGente).catch(() => undefined);
     setReprogramarOpen(true);
   };
 
@@ -855,9 +874,35 @@ export default function ConvocatoriaDetallePage() {
         ...(offering.kind !== 'EVENT' ? { windowStart: repro.windowStart || null, windowEnd: repro.windowEnd || null } : {}),
         ...(offering.modality !== 'VIRTUAL' && offering.kind !== 'PERMANENT' ? { location: repro.location || null } : {}),
         capacity: repro.capacity === '' ? null : Number(repro.capacity),
+        ...(offering.kind !== 'PERMANENT'
+          ? esExterna(offering.executedBy)
+            ? { instructorExternalName: repro.instructorExternalName.trim() || null }
+            : { instructorUserId: repro.instructorUserId || null }
+          : {}),
+        intensityTheoryHours: repro.teoricas === '' ? null : Number(repro.teoricas),
+        intensityPracticeHours: repro.practicas === '' ? null : Number(repro.practicas),
+        observations: repro.observations.trim() || null,
         reason: repro.reason.trim(),
       });
       const avisados = result.executed ? (result.result?.avisados ?? 0) : 0;
+      /*
+        SI QUEDO FUERA DEL PLAN, se dice por que y que hacer (2026-12-20). En borrador entra sola; si
+        no entro es porque el plan de ese año esta aprobado (se agrega desde el plan, con motivo),
+        cerrado o no existe.
+      */
+      const fuera = result.executed ? result.result?.fueraDelPlan : null;
+      if (fuera) {
+        showToast({
+          kind: 'warning',
+          title: `No entró al plan ${fuera.year}`,
+          description:
+            fuera.estado === 'APPROVED' || fuera.estado === 'ACTIVE'
+              ? `El plan ${fuera.year} ya está aprobado: agrégala desde el plan con «Agregar convocatoria existente» (pide motivo, porque obliga a gente).`
+              : fuera.estado === 'CLOSED'
+                ? `El plan ${fuera.year} está cerrado: no admite jornadas nuevas. Si debe contar, cambia la fecha.`
+                : `No hay plan de ${fuera.year}. Créalo en «Plan anual» y agrégala con «Agregar convocatoria existente».`,
+        });
+      }
       showToast(
         result.executed
           ? {
@@ -1075,6 +1120,8 @@ export default function ConvocatoriaDetallePage() {
   };
   /** Solo la capacitacion del plan participa del programa anual (Decision #78). */
   const entraAlPlan = offering.activityVersion.activity.activityType.config?.participatesInPlan === true;
+  /** Cuenta para el plan: su tipo es del plan o ya tiene un renglon (#207). */
+  const delPlan = entraAlPlan || offering.planItems.length > 0;
   /** Lo que se revisa antes de publicar, con el mismo criterio que al crearla. */
   const comoQuedo = convocatoriaExistente(offering);
   const bloqueosAlPublicar = bloqueosDeLaConvocatoria(comoQuedo, hoyEnBogota());
@@ -1217,7 +1264,7 @@ export default function ConvocatoriaDetallePage() {
                   <AccionDelMenu
                     icono={CalendarClock}
                     texto="Reprogramar"
-                    detalle="Fecha, hora, lugar o cupo, sin desconvocar a nadie"
+                    detalle="Fecha, lugar, quién la dicta, horas o cupo, sin desconvocar a nadie"
                     onClick={() => {
                       cerrar();
                       abrirReprogramar();
@@ -1295,6 +1342,24 @@ export default function ConvocatoriaDetallePage() {
         de verdad y que antes no estaba en ninguna pantalla: habia que cruzar dos listas a ojo.
       */}
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {/*
+          PROYECTADOS CONGELADOS, SOLO EN EL PLAN (2026-12-17, #207). La foto del dia en que se
+          publico es el denominador de la cobertura que pide el auditor, y por eso se congela. Fuera del
+          plan no la mira nadie y confundia: «4 proyectados, 5 inscritos». Ahi se dice a cuantos atiende HOY.
+        */}
+        {!delPlan ? (
+          <Stat
+            label="Atiende hoy"
+            value={pendientes ? pendientes.proyectados : offering.derivedProjected.count}
+            hint={
+              offering.kind === 'HYBRID'
+                ? 'Los que la deben y esta jornada atiende: la misma gente en cada fecha para elegir'
+                : 'Los que la deben y esta jornada atiende, contados hoy'
+            }
+            onAbrir={pendientes ? () => setAtiende('TODOS') : undefined}
+            abrirEtiqueta="Ver a quiénes atiende esta jornada"
+          />
+        ) : (
         <Stat
           label="Proyectados"
           value={offering.projectedCount ?? '—'}
@@ -1309,6 +1374,7 @@ export default function ConvocatoriaDetallePage() {
           onAbrir={pendientes ? () => setAtiende('TODOS') : undefined}
           abrirEtiqueta="Ver a quiénes atiende esta jornada"
         />
+        )}
         {/*
           INSCRITOS, y no "convocados": eran DOS NOMBRES para la misma fila de la base. La tarjeta
           decia una cosa y la tabla de abajo otra, y quien las lee cree que son dos cifras. Se
@@ -1693,6 +1759,7 @@ export default function ConvocatoriaDetallePage() {
           onCerrar={() => setAtiende(null)}
           enfoque={atiende ?? 'TODOS'}
           pendientes={pendientes}
+          delPlan={delPlan}
           congelados={offering.projectedFrozenAt ? offering.projectedCount : null}
           congeladosEl={offering.projectedFrozenAt}
           puedeConvocar={isOpen && !esAutoservicio}
@@ -1709,7 +1776,7 @@ export default function ConvocatoriaDetallePage() {
             setAEximir(persona);
           }}
           onAjustar={
-            offering.projectedFrozenAt
+            delPlan && offering.projectedFrozenAt
               ? () => {
                   setAtiende(null);
                   setAjusteCount(String(offering.projectedCount ?? ''));
@@ -1838,7 +1905,7 @@ export default function ConvocatoriaDetallePage() {
         open={reprogramarOpen}
         onOpenChange={setReprogramarOpen}
         title="Reprogramar"
-        description="Cambia cuándo, dónde o el cupo sin desconvocar a nadie. A quien esté citado se le avisa del cambio."
+        description="Cambia cuándo, dónde, quién la dicta, las horas o el cupo sin desconvocar a nadie. A quien esté citado se le avisa del cambio."
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setReprogramarOpen(false)}>
@@ -1910,6 +1977,29 @@ export default function ConvocatoriaDetallePage() {
               <Input id="r-loc" value={repro.location} onChange={(event) => setRepro({ ...repro, location: event.target.value })} />
             </Field>
           ) : null}
+          {/*
+            QUIEN LA DICTA, LAS HORAS Y LAS OBSERVACIONES (2026-12-17): lo que cambia de verdad despues de
+            publicar —el instructor se enferma, las horas se escribieron mal— y no tenia donde corregirse.
+            A quien atiende NO: eso ya cito a gente (ver la nota de abajo). Las horas el servidor las
+            bloquea si alguien ya la cumplio: van en su constancia.
+          */}
+          {offering.kind !== 'PERMANENT' ? (
+            <Field htmlFor="r-dicta" label="Quién la dicta" hint="Si cambia, se le avisa a la persona nueva.">
+              {esExterna(offering.executedBy) ? (
+                <Input id="r-dicta" value={repro.instructorExternalName} placeholder="Nombre y apellido" onChange={(event) => setRepro({ ...repro, instructorExternalName: event.target.value })} />
+              ) : (
+                <PersonPicker id="r-dicta" people={gente} value={repro.instructorUserId || null} onChange={(personId) => setRepro({ ...repro, instructorUserId: personId ?? '' })} placeholder="Quién la dicta" />
+              )}
+            </Field>
+          ) : null}
+          <div className="grid grid-cols-2 gap-3">
+            <Field htmlFor="r-teo" label="Horas teóricas">
+              <Input id="r-teo" type="number" min={0} step="0.5" value={repro.teoricas} onChange={(event) => setRepro({ ...repro, teoricas: event.target.value })} />
+            </Field>
+            <Field htmlFor="r-pra" label="Horas prácticas">
+              <Input id="r-pra" type="number" min={0} step="0.5" value={repro.practicas} onChange={(event) => setRepro({ ...repro, practicas: event.target.value })} />
+            </Field>
+          </div>
           <Field htmlFor="r-cap" label="Cupo" hint="Vacío: sin límite. No puede ser menor que los ya citados.">
             <Input
               id="r-cap"
@@ -1918,6 +2008,9 @@ export default function ConvocatoriaDetallePage() {
               value={repro.capacity}
               onChange={(event) => setRepro({ ...repro, capacity: event.target.value })}
             />
+          </Field>
+          <Field htmlFor="r-obs" label="Observaciones">
+            <Textarea id="r-obs" rows={2} value={repro.observations} maxLength={2000} onChange={(event) => setRepro({ ...repro, observations: event.target.value })} />
           </Field>
           <Field
             htmlFor="r-reason"
@@ -1971,6 +2064,8 @@ export default function ConvocatoriaDetallePage() {
             suggestedAreaId={null}
             activityVersionId={offering.activityVersion.id}
             esEdicion
+            delPlan={delPlan}
+            borrador={offering.status === 'DRAFT'}
           />
           {loQueFaltaEnLaConvocatoria(formEditar).length > 0 ? (
             <ul className="mt-4 space-y-1 rounded-md bg-warn-soft px-3 py-2">

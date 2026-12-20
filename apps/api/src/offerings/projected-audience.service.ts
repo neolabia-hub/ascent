@@ -96,6 +96,24 @@ export class ProjectedAudienceService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Solo el numero (lo que necesita la pantalla y el congelado al publicar). */
+  /**
+   * Cuantas personas activas tiene un grupo, sin mirar obligaciones (#210): es lo que proyecta una
+   * jornada del plan mientras se arma, porque su grupo se convierte en «Quiénes» al guardarla.
+   */
+  async contarGrupo(scope: OfferingScope): Promise<Omit<ProjectedPreview, 'vencimientos'>> {
+    const tajada = await this.tajadaWhere(scope);
+    const userIds = await this.findUserIds({ active: true, deletedAt: null, terminatedAt: null, ...tajada.where });
+    return {
+      count: userIds.length,
+      total: userIds.length,
+      source: 'RULES',
+      detail: `Personas del grupo de esta jornada${tajada.detail}.`,
+      // Las opciones del selector, de TODA la empresa: con las del grupo, al elegir un cargo los
+      // demas desaparecerian de la lista.
+      facets: await this.facetsOf(await this.findUserIds({ active: true, deletedAt: null, terminatedAt: null })),
+    };
+  }
+
   async derive(activityId: string, scope: OfferingScope): Promise<ProjectedAudience> {
     const { userIds: _userIds, ...summary } = await this.resolve(activityId, scope);
     return summary;

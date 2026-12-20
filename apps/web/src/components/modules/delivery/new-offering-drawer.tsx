@@ -381,6 +381,7 @@ export function NewOfferingDrawer({
 
   return (
     <Drawer
+      ancho="amplio"
       open={open}
       onOpenChange={onOpenChange}
       title={lockedVersion ? 'Otra convocatoria de esta capacitación' : 'Nueva convocatoria'}
@@ -403,7 +404,7 @@ export function NewOfferingDrawer({
             Cancelar
           </Button>
           <Button variant="outline" onClick={() => void submit(false)} loading={creating && !publicando} disabled={!valid || creating}>
-            Crear y guardar
+            Guardar borrador
           </Button>
           <Button
             onClick={() => void submit(true)}
@@ -530,6 +531,12 @@ export function NewOfferingDrawer({
           people={people}
           activityVersionId={activityVersionId || null}
           activityId={versions.find((version) => version.versionId === activityVersionId)?.activityId ?? null}
+          delPlan={esDelPlan}
+          modos={
+            elegida
+              ? { citacion: elegida.config.permiteCitacion, abierta: elegida.config.permiteInscripcionAbierta, voluntaria: elegida.config.permiteVoluntaria }
+              : undefined
+          }
         />
 
         <AsistenteDeConvocatoria value={form} />

@@ -51,8 +51,9 @@ export function ElegirJornada({
     <Modal
       open={open}
       onOpenChange={onOpenChange}
-      title="Elige tu jornada"
-      description={`${titulo}. Apúntate a la fecha que te sirva.`}
+      // Con UNA sola no hay nada que elegir: se confirma la fecha y se apunta (2026-12-20).
+      title={jornadas.length === 1 ? 'Apúntate a la jornada' : 'Elige tu jornada'}
+      description={jornadas.length === 1 ? `${titulo}. Revisa la fecha y el lugar, y apúntate.` : `${titulo}. Apúntate a la fecha que te sirva.`}
       icon={CalendarDays}
     >
       <ul className="space-y-2">

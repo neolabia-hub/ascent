@@ -1,7 +1,7 @@
 'use client';
 
 import { Activity, ArrowLeft, Award, CalendarClock, ChevronRight, Download, Layers, PieChart, Search } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ESTADOS,
@@ -18,8 +18,7 @@ import {
   type CicloDePersona,
   type FilaPersona,
   type ResumenEjecucion,
-  conteoPorEstado,
-} from '@/lib/reports-api';
+  conteoPorEstado, FAMILIAS_A_MIRAR, filaEnFamilia } from '@/lib/reports-api';
 import { descargarPdf } from '@/lib/certificates-api';
 import { BarraEjecucion, ChipEstado } from '@/components/modules/admin/barra-ejecucion';
 import { Ayuda } from '@/components/ui/ayuda';
@@ -381,7 +380,17 @@ function VistaEjecucion() {
     con la induccion, las pildoras y las demas: no se sabia cuales eran del plan. Elegir un tipo deja
     solo esas y el resumen de arriba se recalcula con ellas. Solo aparece si hay mas de un tipo.
   */
-  const [tipo, setTipo] = useState('');
+  /*
+    «QUE MIRAR» (2026-12-17, #208): una FAMILIA (`f:...`) o un tipo suelto. Abre en las obligatorias sin
+    pildoras: el porcentaje de arriba no puede mezclar una pildora sin hacer con una induccion vencida.
+  */
+  const [tipo, setTipo] = useState('f:OBLIGATORIAS');
+  const coincide = useCallback(
+    (fila: FilaGeneral) =>
+      tipo.startsWith('f:') ? filaEnFamilia(fila.familia, tipo.slice(2)) : (fila.typeName ?? 'Sin tipo') === tipo,
+    [tipo],
+  );
+  const queSeMira = tipo.startsWith('f:') ? FAMILIAS_A_MIRAR.find((f) => f.valor === tipo.slice(2)) : null;
   const [bajando, setBajando] = useState(false);
 
   /*
@@ -443,7 +452,7 @@ function VistaEjecucion() {
         cuales estan. Pulsar el chip deja las que tienen al menos una, y dentro de cada una el mismo
         chip lleva a los nombres. Del numero a la persona en dos clics.
       */
-      if (tipo && (fila.typeName ?? 'Sin tipo') !== tipo) return false;
+      if (!coincide(fila)) return false;
       if (filtro && conteoPorEstado(fila.resumen)[filtro] === 0) return false;
       if (!texto) return true;
       return (
@@ -452,7 +461,7 @@ function VistaEjecucion() {
         (fila.processName ?? '').toLowerCase().includes(texto)
       );
     });
-  }, [datos, busqueda, filtro, tipo]);
+  }, [datos, busqueda, filtro, coincide]);
 
   const tipos = useMemo(
     () => [...new Set((datos?.items ?? []).map((fila) => fila.typeName ?? 'Sin tipo'))].sort((a, b) => a.localeCompare(b, 'es')),
@@ -461,10 +470,10 @@ function VistaEjecucion() {
   /** El resumen de arriba: el de todo, o la suma de las formaciones del tipo elegido. */
   const resumen = useMemo(() => {
     if (!datos) return vacio();
-    if (!tipo) return datos.resumen;
+    if (tipo === 'f:TODAS') return datos.resumen;
     const suma = vacio();
     for (const fila of datos.items) {
-      if ((fila.typeName ?? 'Sin tipo') !== tipo) continue;
+      if (!coincide(fila)) continue;
       for (const clave of ['total', 'terminadas', 'enCurso', 'sinEmpezar', 'atrasadas', 'reprobadas', 'esperando', 'noRealizadas', 'eximidas'] as const) {
         suma[clave] += fila.resumen[clave];
       }
@@ -472,7 +481,7 @@ function VistaEjecucion() {
     const base = suma.total - suma.eximidas;
     suma.avancePct = base > 0 ? Math.round((suma.terminadas / base) * 100) : 0;
     return suma;
-  }, [datos, tipo]);
+  }, [datos, tipo, coincide]);
 
   // El filtro VIAJA al detalle: quien pulso "atrasadas" y entra a una formacion viene a ver esas
   // mismas, no la lista entera. Tener que volver a filtrar dentro seria repetir el gesto.
@@ -518,7 +527,7 @@ function VistaEjecucion() {
           </div>
           <div className="flex flex-wrap items-center gap-4">
             <p className="text-sm text-ink-500">
-              {resumen.terminadas} de {resumen.total} {tipo ? `en ${tipo}` : 'en toda la formación viva'}
+              {resumen.terminadas} de {resumen.total} {queSeMira ? `· ${queSeMira.texto.toLowerCase()}` : `en ${tipo}`}
             </p>
             {/*
               EL EXCEL ES LO QUE SE LLEVA EL AUDITOR: sigue arriba del todo, pero en la misma linea
@@ -535,6 +544,17 @@ function VistaEjecucion() {
         <div className="mt-4">
           <BarraEjecucion resumen={resumen} onFiltrar={setFiltro} activo={filtro} />
         </div>
+        {queSeMira?.nota ? (
+          <p className="mt-3 text-xs text-ink-500">
+            {queSeMira.nota}{' '}
+            {/* Del plan: un clic al Plan anual, donde estan el cumplimiento y la cobertura (2026-12-20). */}
+            {queSeMira.valor === 'PLAN' ? (
+              <Link href="/plan" className="font-medium text-[var(--brand-primary)] hover:underline">
+                Abrir el Plan anual
+              </Link>
+            ) : null}
+          </p>
+        ) : null}
       </section>
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
@@ -542,16 +562,24 @@ function VistaEjecucion() {
           {filtro ? `Con ${ESTADOS[filtro].label.toLowerCase()}` : 'Por formación'}
           <span className="ml-2 text-sm font-normal text-ink-500">{filtradas.length}</span>
         </h2>
-        {tipos.length > 1 ? (
-          <Select aria-label="Tipo de formación" className="w-full sm:w-56" value={tipo} onChange={(evento) => setTipo(evento.target.value)}>
-            <option value="">Todos los tipos</option>
-            {tipos.map((nombre) => (
-              <option key={nombre} value={nombre}>
-                {nombre}
+        <Select aria-label="Qué mirar" className="w-full sm:w-64" value={tipo} onChange={(evento) => setTipo(evento.target.value)}>
+          <optgroup label="Qué mirar">
+            {FAMILIAS_A_MIRAR.map((f) => (
+              <option key={f.valor} value={`f:${f.valor}`}>
+                {f.texto}
               </option>
             ))}
-          </Select>
-        ) : null}
+          </optgroup>
+          {tipos.length > 1 ? (
+            <optgroup label="Un tipo">
+              {tipos.map((nombre) => (
+                <option key={nombre} value={nombre}>
+                  {nombre}
+                </option>
+              ))}
+            </optgroup>
+          ) : null}
+        </Select>
         <div className="relative min-w-[240px] flex-1 sm:max-w-xs">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-300"

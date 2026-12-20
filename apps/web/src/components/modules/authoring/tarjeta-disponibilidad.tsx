@@ -1,12 +1,14 @@
 'use client';
 
 import { CalendarRange, CheckCircle2, Clock, Lock, Pencil } from 'lucide-react';
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { motivoDelError } from '@/lib/api';
 import {
   createOffering,
   getOffering,
   listActivityRequirements,
+  listAssignments,
   publishOffering,
   reprogramOffering,
   updateOffering,
@@ -38,6 +40,9 @@ import { QuienesEnVentana } from './quienes-en-ventana';
 export function TarjetaDisponibilidad({
   activityId,
   exigeSola,
+  onSoloJornadas,
+  enLinea = true,
+  onEnLinea,
   rows,
   sinPublicar,
   versionId,
@@ -47,6 +52,12 @@ export function TarjetaDisponibilidad({
   activityId: string;
   /** El tipo se exige solo al publicar: «Quiénes» se llena solo y no hay que avisar que esta vacio. */
   exigeSola: boolean;
+  /** Pasa la formacion a «solo en jornadas con fecha» (#205). */
+  onSoloJornadas?: () => void;
+  /** false: la formacion paso a «solo en jornadas» y esta convocatoria quedo cerrada a nuevos. */
+  enLinea?: boolean;
+  /** Vuelve a ofrecerla en linea (la reabre). */
+  onEnLinea?: () => void;
   rows: OfferingListItem[];
   sinPublicar: boolean;
   versionId: string;
@@ -66,8 +77,9 @@ export function TarjetaDisponibilidad({
   const [quienesAbierto, setQuienesAbierto] = useState(false);
   const contarReglas = useCallback(() => {
     if (exigeSola) return;
-    void listActivityRequirements(activityId)
-      .then((filas) => setReglas(filas.length))
+    // Reglas de «Quienes» u obligaciones puestas a mano: con cualquiera, alguien la debe.
+    void Promise.all([listActivityRequirements(activityId), listAssignments({ targetId: activityId, pageSize: 1 })])
+      .then(([filas, sueltas]) => setReglas(filas.length + sueltas.total))
       .catch(() => setReglas(null));
   }, [activityId, exigeSola]);
   useEffect(() => contarReglas(), [contarReglas]);
@@ -75,6 +87,7 @@ export function TarjetaDisponibilidad({
   const vivas = rows.filter((row) => row.kind === 'PERMANENT' && ['DRAFT', 'PUBLISHED', 'IN_PROGRESS'].includes(row.status));
   const puerta = vivas.find((row) => row.status !== 'DRAFT') ?? vivas[0] ?? null;
   const abierta = puerta !== null && puerta.status !== 'DRAFT';
+  const hoy = new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
   const dia = (iso: string | null) => (iso ? formatCalendarDate(iso) : '');
   const periodo = (fila: OfferingListItem | null) => {
     const d = fila?.windowStart ? dia(fila.windowStart) : '';
@@ -140,7 +153,14 @@ export function TarjetaDisponibilidad({
   };
 
   // El estado, en una frase.
-  const estado = sinPublicar
+  const estado = !enLinea
+    ? {
+        // Paso a «solo en jornadas» con gente dentro: la tarjeta se queda y lo dice (2026-12-17).
+        icono: Lock,
+        titulo: 'Ya no se ofrece en línea',
+        texto: 'Se hace solo en jornadas con fecha. Nadie nuevo la empieza en línea; quien ya la empezó puede terminarla.',
+      }
+    : sinPublicar
     ? {
         icono: Clock,
         titulo: 'Se abrirá sola al publicar el contenido',
@@ -148,11 +168,25 @@ export function TarjetaDisponibilidad({
           ? `Quedará disponible ${periodo(puerta)}. No hay que programar nada.`
           : 'No hay que programar nada. Si quieres que solo esté abierta un periodo (una campaña), defínelo ahora.',
       }
-    : abierta
+    : abierta && hoy < (puerta?.windowStart ?? "").slice(0, 10)
+      ? {
+          // Publicada pero el periodo aun no empieza: decir «abierta» seria falso (2026-12-17).
+          icono: Clock,
+          titulo: `Se abre el ${dia(puerta!.windowStart!.slice(0, 10))}`,
+          texto: `Hasta entonces nadie la ve. Disponible ${periodo(puerta)}.`,
+        }
+      : abierta && puerta?.windowEnd && hoy > puerta.windowEnd.slice(0, 10)
+      ? {
+          icono: Lock,
+          titulo: `Cerró el ${dia(puerta.windowEnd.slice(0, 10))}`,
+          texto: "El periodo terminó: ya nadie puede empezarla. Cambia el periodo para reabrirla.",
+        }
+      : abierta
       ? {
           icono: CheckCircle2,
-          titulo: `Abierta: disponible ${periodo(puerta)}`,
-          texto: 'La convocatoria se creó sola. Cada persona que la debe la hace en la plataforma cuando pueda, antes de su vencimiento.',
+          // Ya publicada, lo que importa es el estado y que hacer; como se creo ya no (2026-12-17).
+          titulo: `En línea: abierta ${periodo(puerta)}`,
+          texto: 'Quien la debe la empieza cuando quiera, antes de su vencimiento.',
         }
       : {
           icono: Lock,
@@ -163,16 +197,36 @@ export function TarjetaDisponibilidad({
         };
 
   return (
-    <section className="card p-5">
+    /*
+      APAGADA SE VE APAGADA (2026-12-17): sin superficie de tarjeta, borde punteado, icono y titulo en
+      gris. Que solo cambiara el icono dejaba la tarjeta igual de «viva» que cuando se ofrece.
+    */
+    <section className={enLinea ? 'card p-5' : 'rounded-xl border border-dashed border-line-strong bg-paper p-5'}>
       <div className="flex flex-wrap items-start gap-3">
-        <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]">
+        <span
+          className={
+            enLinea
+              ? 'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]'
+              : 'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-line text-ink-500'
+          }
+        >
           <estado.icono size={18} aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">Disponibilidad · sin sesión</p>
-          <h3 className="mt-0.5 font-display text-base font-semibold text-ink-900">{estado.titulo}</h3>
-          <p className="mt-1 text-sm text-ink-700">{estado.texto}</p>
-          {puerta ? <p className="mt-1 text-xs text-ink-500">Convocatoria {puerta.code}</p> : null}
+          {/* A QUE CONVOCATORIA se refieren los botones, en el rotulo mismo (2026-12-17). */}
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">
+            Convocatoria en línea
+            {puerta && !sinPublicar ? (
+              <>
+                {' · '}
+                <Link href={`/convocatorias/${puerta.id}`} className="focus-ring rounded normal-case tracking-normal hover:text-ink-900 hover:underline">
+                  {puerta.code}
+                </Link>
+              </>
+            ) : null}
+          </p>
+          <h3 className={`mt-0.5 font-display text-base font-semibold ${enLinea ? 'text-ink-900' : 'text-ink-500'}`}>{estado.titulo}</h3>
+          <p className={`mt-1 text-sm ${enLinea ? 'text-ink-700' : 'text-ink-500'}`}>{estado.texto}</p>
           {reglas === 0 ? (
             <p className="mt-2 text-sm text-ink-700">
               Nadie la debe todavía: así no le aparece a nadie.{' '}
@@ -187,15 +241,30 @@ export function TarjetaDisponibilidad({
           ) : null}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {!enLinea ? (
+            onEnLinea ? (
+              <Button variant="outline" onClick={onEnLinea} disabled={busy}>
+                Volver a ofrecer en línea
+              </Button>
+            ) : null
+          ) : (
+          <>
           {!sinPublicar && !abierta ? (
             <Button onClick={() => void reabrir()} loading={busy}>
               Dejarla disponible
+            </Button>
+          ) : null}
+          {onSoloJornadas ? (
+            <Button variant="ghost" onClick={onSoloJornadas} disabled={busy} title="Desde hoy solo en jornadas con fecha. Quien ya la empezó la termina.">
+              Dejar de ofrecer en línea
             </Button>
           ) : null}
           <Button variant="outline" onClick={abrirEditor} disabled={busy}>
             {puerta?.windowStart || puerta?.windowEnd ? <Pencil size={15} aria-hidden="true" /> : <CalendarRange size={15} aria-hidden="true" />}
             {puerta?.windowStart || puerta?.windowEnd ? 'Cambiar periodo' : 'Definir periodo'}
           </Button>
+          </>
+          )}
         </div>
       </div>
 

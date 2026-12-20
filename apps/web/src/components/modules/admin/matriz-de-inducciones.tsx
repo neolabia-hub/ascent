@@ -319,7 +319,12 @@ export function MatrizDeInducciones({ matrix, onChanged }: { matrix: JobTitleMat
                             nadie mire los avisos que si importan. Se dice, en gris, y ya.
                           */}
                           {actividad && !actividad.published ? <span>Sin contenido publicado</span> : null}
-                          {celda.shared ? (
+                          {celda.acotada ? (
+                            <span className="inline-flex items-center gap-1 text-info">
+                              <Link2 size={12} strokeWidth={2} />
+                              Solo para una parte del cargo
+                            </span>
+                          ) : celda.shared ? (
                             <span className="inline-flex items-center gap-1 text-info">
                               <Link2 size={12} strokeWidth={2} />
                               Declarada para varios cargos
@@ -332,9 +337,11 @@ export function MatrizDeInducciones({ matrix, onChanged }: { matrix: JobTitleMat
                         size="sm"
                         disabled={busy || celda.shared}
                         title={
-                          celda.shared
-                            ? 'Viene de un requisito de varios cargos: se retira desde la ficha de la formación.'
-                            : undefined
+                          celda.acotada
+                            ? 'Es solo para una parte del cargo (una regional, un área...): se cambia desde «Quiénes» de la formación.'
+                            : celda.shared
+                              ? 'Viene de un requisito de varios cargos: se retira desde la ficha de la formación.'
+                              : undefined
                         }
                         onClick={() => {
                           setNovedad('');

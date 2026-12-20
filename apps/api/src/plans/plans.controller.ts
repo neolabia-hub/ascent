@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, ParseUUIDPipe, Patch, Post, Query, Res, StreamableFile } from '@nestjs/common';
 import {
   addPlanItemSchema,
   approvePlanSchema,
@@ -25,6 +25,21 @@ export class PlansController {
   @RequirePermissions('plans:manage')
   list(@CurrentUser() actor: AuthUser, @Query() query: Record<string, string>) {
     return this.plans.list(actor, listPlansQuerySchema.parse(query));
+  }
+
+  /** El plan anual en Excel, para el auditor (Res. 0312, item 1.2.1). */
+  @Get(':id/xlsx')
+  @RequirePermissions('plans:manage')
+  @Header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  async excel(
+    @CurrentUser() actor: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) res: { setHeader: (k: string, v: string) => void },
+  ) {
+    const { archivo, nombre } = await this.plans.excel(actor, id);
+    res.setHeader('Content-Disposition', `attachment; filename="${nombre}"`);
+    // StreamableFile y no el Buffer: un Buffer se serializaria como JSON y el archivo llegaria roto.
+    return new StreamableFile(archivo);
   }
 
   @Get(':id')

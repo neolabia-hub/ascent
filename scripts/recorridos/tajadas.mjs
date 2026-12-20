@@ -181,6 +181,16 @@ async function probarReparto({ activityId, versionId }, faceta, etiquetaTipo) {
     const jVacia = await crearJornada(versionId, `Sin obligados ${faceta.nombre} ${SUFIJO}`, { [faceta.clave]: [faceta.vacio.id] });
     if (jVacia) {
       const pV = await proyectadosDe(jVacia);
+      // EN EL PLAN, el grupo de la jornada se SUMA a «Quiénes» al guardarla (#210, 2026-12-17): un
+      // grupo sin obligados proyecta a sus personas, que al aprobar el plan la deberan.
+      if (etiquetaTipo === 'Plan') {
+        const delGrupo = (await admin.post('/offerings/proyectados', { activityVersionId: versionId, scope: { match: 'ALL', [faceta.clave]: [faceta.vacio.id] }, regionalId: null, hasta: null })).cuerpo?.count;
+        comprobar(
+          pV?.count === delGrupo,
+          `${etiquetaTipo} · ${faceta.nombre}: un grupo que no estaba en Quiénes se suma y proyecta a sus ${pV?.count} personas`,
+          `${etiquetaTipo} · ${faceta.nombre}: proyecta ${pV?.count}`,
+        );
+      } else
       comprobar(
         pV?.count === 0,
         `${etiquetaTipo} · ${faceta.nombre}: una tajada sin obligados ("${faceta.vacio.etiqueta}") proyecta 0`,
@@ -190,6 +200,11 @@ async function probarReparto({ activityId, versionId }, faceta, etiquetaTipo) {
   }
 
   await admin.pedir(`/activities/${activityId}/requirements/${ruleId}`, { method: 'DELETE' });
+  // En el plan, las jornadas suman sus grupos a «Quiénes» (#210): se retiran todos para que el
+  // caso siguiente empiece limpio.
+  for (const r of (await admin.get(`/activities/${activityId}/requirements`)).cuerpo ?? []) {
+    if (r.id !== ruleId) await admin.pedir(`/activities/${activityId}/requirements/${r.id}`, { method: 'DELETE' });
+  }
 }
 
 paso(2, 'EL PLAN, por TODAS las facetas: es donde el reparto decide la cobertura del año');

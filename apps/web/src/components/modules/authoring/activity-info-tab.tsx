@@ -386,7 +386,7 @@ export function ActivityInfoTab({
               */}
               <Field
                 htmlFor="i-cert-externo"
-                label="La acredita un tercero"
+                label="Pide el certificado del tercero que la dicta"
                 ayuda="Si emite su propio certificado, la lista de asistencia pedira su número y su vencimiento, y esa fecha manda. QUIEN lo expide no se dice aquí: sale de cada convocatoria, porque la misma formación la puede dictar la ARL en marzo y un centro en septiembre."
                 hint={
                   certExternoEsExplicito
@@ -396,7 +396,7 @@ export function ActivityInfoTab({
               >
                 <div className="flex flex-wrap items-center gap-3">
                   <Segmented
-                    label="La acredita un tercero"
+                    label="Pide el certificado del tercero que la dicta"
                     disabled={!canEdit}
                     value={certExternoVisible}
                     onChange={(valor) => setForm({ ...form, tracksExternalCertificate: valor })}

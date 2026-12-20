@@ -121,7 +121,8 @@ export class LearnerService {
           activityVersion: { select: { activityId: true } },
           _count: { select: { enrollments: { where: { status: { notIn: ['WITHDRAWN', 'EXPIRED'] } } } } },
         },
-        orderBy: { scheduledDate: 'asc' },
+        // Por fecha y, el mismo dia, por hora: el turno de la mañana antes que el de la tarde.
+        orderBy: [{ scheduledDate: 'asc' }, { startTime: 'asc' }],
       }),
     ]);
 
@@ -330,6 +331,7 @@ export class LearnerService {
         scheduledDate: true,
         audienceId: true,
         regionalId: true,
+        voluntaria: true,
         activityVersionId: true,
         activityVersion: {
           select: {
@@ -485,6 +487,43 @@ export class LearnerService {
       }),
     ]);
 
+    /*
+      APUNTARSE A UNA VOLUNTARIA ES LO QUE CREA LA OBLIGACION (2026-12-20, #211). Nadie la debia;
+      quien se apunta se compromete, y su obligacion nace colgada del renglon del plan para que cuente
+      en la cobertura (asistentes / estimado). Si ya la debia por otra regla, se ADOPTA, como hace el
+      plan al aprobar (#73): una obligacion por persona y formacion.
+    */
+    let obligacionDeLaVoluntaria: string | null = null;
+    if (offering.voluntaria) {
+      const renglon = await this.prisma.scoped.planItem.findFirst({
+        where: { offeringId: offering.id, status: { not: 'CANCELLED' }, plan: { status: { not: 'DRAFT' } } },
+        select: { id: true },
+      });
+      if (assignment) {
+        if (renglon) await this.prisma.scoped.assignment.updateMany({ where: { id: assignment.id, planItemId: null }, data: { planItemId: renglon.id } });
+      } else {
+        // Vence al final del dia de la jornada, en hora de Colombia.
+        const dia = (offering.scheduledDate ?? offering.windowEnd)?.toISOString().slice(0, 10);
+        const vence = dia ? new Date(`${dia}T23:59:59.999-05:00`) : new Date(Date.now() + 30 * 86400000);
+        const nueva = await this.prisma.scoped.assignment.create({
+          data: {
+            tenantId,
+            userId: actor.id,
+            targetType: 'ACTIVITY',
+            targetId: offering.activityVersion.activityId,
+            source: 'PLAN',
+            planItemId: renglon?.id ?? null,
+            assignedBy: actor.id,
+            cycleNumber: 1,
+            dueAt: vence,
+            status: 'PENDING',
+          },
+          select: { id: true },
+        });
+        obligacionDeLaVoluntaria = nueva.id;
+      }
+    }
+
     if (perdidasEnOtra.length > 0) {
       await this.prisma.scoped.enrollment.updateMany({
         where: { id: { in: perdidasEnOtra.map((fila) => fila.id) } },
@@ -498,7 +537,7 @@ export class LearnerService {
         offeringId: offering.id,
         userId: actor.id,
         activityVersionId: offering.activityVersionId,
-        assignmentId: assignment?.id ?? null,
+        assignmentId: assignment?.id ?? obligacionDeLaVoluntaria,
         round: decision.crear,
         status: 'ENROLLED',
         scoreSnapshot: {
@@ -529,6 +568,61 @@ export class LearnerService {
 
   /** Una ventana vacia significa "siempre disponible". */
   /** Dia contra dia en hora de Colombia, ambos extremos incluidos. Ver `ventanaAbierta`. */
+  /**
+   * «PUEDES APUNTARTE» (2026-12-20, #211): las jornadas voluntarias del plan que le corresponden
+   * —de su grupo, o de su sede si no tienen grupo—, con fecha por venir, de un plan ya aprobado, y a
+   * las que todavia no esta apuntado. Nadie las debe: por eso no salen en pendientes.
+   */
+  async voluntariasParaMi(actor: AuthUser) {
+    const hoy = new Date(`${formatCalendarDate(toBogotaDate(new Date()))}T00:00:00Z`);
+    const candidatas = await this.prisma.scoped.offering.findMany({
+      where: {
+        voluntaria: true,
+        status: { in: ['PUBLISHED', 'IN_PROGRESS'] },
+        scheduledDate: { gte: hoy },
+        planItems: { some: { status: { not: 'CANCELLED' }, plan: { status: { not: 'DRAFT' } } } },
+        activityVersion: { activity: { active: true, deletedAt: null } },
+      },
+      orderBy: [{ scheduledDate: 'asc' }, { startTime: 'asc' }],
+      select: {
+        id: true, name: true, scheduledDate: true, startTime: true, endTime: true, location: true, capacity: true,
+        audienceId: true, regionalId: true,
+        activityVersion: { select: { activityId: true, activity: { select: { name: true, activityType: { select: { name: true, colorHex: true } } } } } },
+        _count: { select: { enrollments: { where: { status: { in: ['ENROLLED', 'IN_PROGRESS', 'COMPLETED', 'PASSED'] } } } } },
+      },
+    });
+    if (candidatas.length === 0) return [];
+    const regional = await this.regionalDe(actor.id);
+    const grupos = new Set(
+      (await this.prisma.scoped.audienceMember.findMany({
+        where: { userId: actor.id, leftAt: null, audienceId: { in: candidatas.map((c) => c.audienceId).filter((x): x is string => !!x) } },
+        select: { audienceId: true },
+      })).map((m) => m.audienceId),
+    );
+    const yaApuntado = new Set(
+      (await this.prisma.scoped.enrollment.findMany({
+        where: { userId: actor.id, status: { in: ['ENROLLED', 'IN_PROGRESS', 'COMPLETED', 'PASSED'] }, offeringId: { in: candidatas.map((c) => c.id) } },
+        select: { offeringId: true },
+      })).map((x) => x.offeringId),
+    );
+    return candidatas
+      .filter((c) => (c.audienceId ? grupos.has(c.audienceId) : !c.regionalId || c.regionalId === regional))
+      .filter((c) => !yaApuntado.has(c.id))
+      .map((c) => ({
+        offeringId: c.id,
+        titulo: c.activityVersion.activity.name,
+        nombre: c.name,
+        tipo: c.activityVersion.activity.activityType?.name ?? null,
+        color: c.activityVersion.activity.activityType?.colorHex ?? null,
+        fecha: c.scheduledDate ? c.scheduledDate.toISOString().slice(0, 10) : null,
+        inicio: c.startTime,
+        fin: c.endTime,
+        lugar: c.location,
+        cuposLibres: c.capacity === null ? null : Math.max(0, c.capacity - c._count.enrollments),
+      }))
+      .filter((c) => c.cuposLibres === null || c.cuposLibres > 0);
+  }
+
   private async regionalDe(userId: string): Promise<string | null> {
     const persona = await this.prisma.scoped.user.findUnique({ where: { id: userId }, select: { regionalId: true } });
     return persona?.regionalId ?? null;

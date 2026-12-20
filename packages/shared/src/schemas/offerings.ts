@@ -59,6 +59,12 @@ const offeringBaseSchema = z.object({
   takesAttendance: z.boolean().nullable().optional(),
   /** Convocar tambien a quien llegue a deberla despues (solo citacion, Decision #202). */
   convocaANuevos: z.boolean().optional(),
+  /**
+   * VOLUNTARIA (#211, solo en el plan): nadie la debe; quien quiera del grupo se apunta. El
+   * proyectado es el ESTIMADO que se escribe aqui, y se congela al publicar.
+   */
+  voluntaria: z.boolean().optional(),
+  proyectadoEstimado: z.number().int().min(1).max(100000).nullable().optional(),
 
   scheduledDate: dateOnly.nullable().optional(),
   startTime: timeOfDay.nullable().optional(),
@@ -160,6 +166,10 @@ export const reprogramOfferingSchema = z.object({
   instructorUserId: z.string().uuid().nullable().optional(),
   instructorExternalName: z.string().min(3).max(160).nullable().optional(),
   capacity: z.number().int().min(1).max(10000).nullable().optional(),
+  // 2026-12-17: tambien las horas y las observaciones, que en una publicada no tenian donde corregirse.
+  intensityTheoryHours: z.number().min(0).max(999).nullable().optional(),
+  intensityPracticeHours: z.number().min(0).max(999).nullable().optional(),
+  observations: z.string().max(2000).nullable().optional(),
   reason: z.string().trim().min(10, 'Escribe por qué se reprograma (mínimo 10 caracteres).').max(500),
 });
 export type ReprogramOfferingInput = z.infer<typeof reprogramOfferingSchema>;

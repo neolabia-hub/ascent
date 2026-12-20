@@ -56,6 +56,12 @@ export function ActivityCard({ item, index = 0 }: { item: PendingItem; index?: n
   const jornadas = canEnter ? [] : (item.jornadasParaElegir ?? []);
   const canChoose = !canEnter && !canSelfStart && jornadas.length > 0;
   const blocked = !canEnter && !canSelfStart && !canChoose;
+  /*
+    EN LINEA O EN UNA JORNADA (2026-12-17, #205). Con la sin sesion abierta y ademas jornadas con
+    inscripcion abierta que la atienden, se ofrecen las DOS: antes la sin sesion mandaba y los turnos
+    quedaban invisibles —nadie se podia apuntar y nadie sabia por que—.
+  */
+  const tambienJornada = canSelfStart && !item.started && jornadas.length > 0;
 
   const open = async () => {
     if (blocked || starting) return;
@@ -90,15 +96,18 @@ export function ActivityCard({ item, index = 0 }: { item: PendingItem; index?: n
       style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }}
       className="animate-card-in"
     >
+      <div
+        className={cn(
+          'overflow-hidden rounded-xl border border-line bg-surface transition-shadow duration-150 ease-pulse',
+          blocked ? 'opacity-70' : 'hover:shadow-card-hover',
+        )}
+      >
       <button
         type="button"
         disabled={blocked}
         onClick={() => void open()}
         aria-busy={starting}
-        className={cn(
-          'focus-ring group block w-full overflow-hidden rounded-xl border border-line bg-surface text-left transition-shadow duration-150 ease-pulse',
-          blocked ? 'cursor-not-allowed opacity-70' : 'hover:shadow-card-hover',
-        )}
+        className={cn('focus-ring group block w-full text-left', blocked && 'cursor-not-allowed')}
       >
         <div className="relative">
           <ActivityCover seed={item.activityId} colorHex={item.type?.colorHex} label={item.type?.name} />
@@ -128,13 +137,38 @@ export function ActivityCard({ item, index = 0 }: { item: PendingItem; index?: n
               {/* Si su jornada ya paso, lo que paso y que la sigue debiendo; si no, que no esta abierta. */}
               {item.aviso ? `${item.stateLabel}. ${item.aviso}` : 'Todavia no esta abierta'}
             </p>
-          ) : (
+          ) : tambienJornada ? null : (
             <p className="mt-3 text-sm font-medium" style={{ color: 'var(--brand-primary)' }}>
-              {starting ? 'Abriendo...' : item.started ? 'Continuar' : canChoose ? 'Elegir jornada' : 'Empezar'}
+              {starting ? 'Abriendo...' : item.started ? 'Continuar' : canChoose ? (jornadas.length === 1 ? 'Apuntarme' : 'Elegir jornada') : 'Empezar'}
             </p>
           )}
         </div>
       </button>
+      {/*
+        DOS CAMINOS, DOS BOTONES (2026-12-17): en linea o en una jornada. Antes era un enlace de texto
+        debajo de la tarjeta y no se leia como opcion.
+      */}
+      {tambienJornada ? (
+        <div className="grid grid-cols-2 gap-2 px-4 pb-4">
+          <button
+            type="button"
+            onClick={() => void open()}
+            disabled={starting}
+            className="focus-ring inline-flex h-10 items-center justify-center rounded-xl text-sm font-semibold text-white transition-opacity duration-150 hover:opacity-90 disabled:opacity-60"
+            style={{ backgroundColor: 'var(--brand-primary)' }}
+          >
+            {starting ? 'Abriendo...' : 'En línea'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setEligiendo(true)}
+            className="focus-ring inline-flex h-10 items-center justify-center rounded-xl border border-line-strong bg-surface text-sm font-semibold text-ink-900 transition-colors duration-150 hover:bg-paper"
+          >
+            En jornada
+          </button>
+        </div>
+      ) : null}
+      </div>
       {blocked ? (
         <div className="mt-1.5 px-1">
           {avisado ? (
@@ -152,7 +186,7 @@ export function ActivityCard({ item, index = 0 }: { item: PendingItem; index?: n
           )}
         </div>
       ) : null}
-      {canChoose ? (
+      {canChoose || tambienJornada ? (
         <ElegirJornada
           open={eligiendo}
           onOpenChange={setEligiendo}

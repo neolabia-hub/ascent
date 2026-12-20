@@ -120,8 +120,11 @@ export class ReportsController {
    */
   @Get('analitica')
   @RequirePermissions('reports:read_scope')
-  async analitica(@CurrentUser() actor: AuthUser, @Query('plan') planId?: string) {
-    return this.reports.analiticaCompleta(planId ?? null, await this.reports.formacionesVisibles(actor));
+  async analitica(@CurrentUser() actor: AuthUser, @Query('plan') planId?: string, @Query('familia') familia?: string) {
+    const visibles = await this.reports.formacionesVisibles(actor);
+    // Con plan, el plan manda: su universo ya es el suyo. Sin plan, la familia elegida (#208).
+    const universo = planId ? visibles : await this.reports.formacionesDeFamilia(familia ?? 'TODAS', visibles);
+    return this.reports.analiticaCompleta(planId ?? null, universo);
   }
 
   /**

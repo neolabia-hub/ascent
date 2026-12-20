@@ -12,13 +12,18 @@ export interface DrawerProps {
   description?: string;
   children: ReactNode;
   footer?: ReactNode;
+  /**
+   * 'amplio' (760px) para un formulario largo con secciones lado a lado, como una convocatoria
+   * (2026-12-20, pedido del cliente: «no tan ancho o cómodo»). Por defecto, 480px.
+   */
+  ancho?: 'normal' | 'amplio';
 }
 
 /**
  * Panel lateral derecho, 480px, para crear/editar registros de catalogo.
  * NUNCA modal centrado ni pagina nueva (ver skill Pulso, seccion Admin).
  */
-export function Drawer({ open, onOpenChange, title, description, children, footer }: DrawerProps) {
+export function Drawer({ open, onOpenChange, title, description, children, footer, ancho = 'normal' }: DrawerProps) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -30,7 +35,8 @@ export function Drawer({ open, onOpenChange, title, description, children, foote
         />
         <Dialog.Content
           className={cn(
-            'fixed inset-y-0 right-0 z-50 flex w-full max-w-[480px] flex-col bg-surface shadow-card-hover focus:outline-none',
+            'fixed inset-y-0 right-0 z-50 flex w-full flex-col bg-surface shadow-card-hover focus:outline-none',
+            ancho === 'amplio' ? 'max-w-[760px]' : 'max-w-[480px]',
             'data-[state=open]:animate-drawer-in data-[state=closed]:animate-drawer-out',
           )}
         >

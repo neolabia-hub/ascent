@@ -11,8 +11,7 @@ import {
   Layers,
   Play,
   Repeat2,
-  Sparkles,
-} from 'lucide-react';
+  Sparkles, CalendarDays } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
@@ -27,6 +26,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/components/ui/toast';
 import { estadoVisual } from './estado-visual';
+import { PuedesApuntarte } from '@/components/modules/learner/puedes-apuntarte';
 
 /** Mismo color fijo que usa la ficha de un programa en administración: reconocible sin leer. */
 const COLOR_PROGRAMA = '#4338ca';
@@ -253,6 +253,8 @@ export default function TodayPage() {
 
         {hayRepaso ? <FilaRepaso review={review} /> : null}
 
+        <PuedesApuntarte />
+
         {/*
           LOS PROGRAMAS VAN PRIMERO, no intercalados por fecha con las formaciones sueltas
           (2026-09-15): un programa no tiene una unica fecha de vencimiento —la tienen sus
@@ -447,7 +449,7 @@ function Protagonista({ items }: { items: PendingItem[] }) {
 }
 
 function Heroe({ item }: { item: PendingItem }) {
-  const { abrir, cargando, elegirJornada } = useAbrir(item);
+  const { abrir, cargando, elegirJornada, soloJornada, ambas, verJornadas, cuantas } = useAbrir(item);
   const visual = estadoVisual(item);
 
   return (
@@ -559,8 +561,18 @@ function Heroe({ item }: { item: PendingItem }) {
             className="btn-glow focus-ring inline-flex h-12 items-center gap-2 rounded-xl bg-surface px-6 text-base font-semibold text-ink-900 transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60"
           >
             <Play className="h-4 w-4 fill-current" strokeWidth={0} aria-hidden="true" />
-            {item.state === 'EN_CURSO' ? 'Continuar' : elegirJornada ? 'Elegir jornada' : 'Empezar ahora'}
+            {item.state === 'EN_CURSO' ? 'Continuar' : soloJornada ? (cuantas === 1 ? 'Apuntarme' : 'Elegir jornada') : ambas ? 'En línea' : 'Empezar ahora'}
           </button>
+          {ambas ? (
+            <button
+              type="button"
+              onClick={verJornadas}
+              className="focus-ring inline-flex h-12 items-center gap-2 rounded-xl border border-white/70 bg-black/20 px-5 text-base font-semibold text-white backdrop-blur-sm transition-colors duration-150 hover:bg-black/30"
+            >
+              <CalendarDays className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+              En una jornada
+            </button>
+          ) : null}
           {elegirJornada}
           <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-white/80">
             <Sparkles className="h-4 w-4" strokeWidth={2} aria-hidden="true" />+{item.pointsOnComplete} pts
@@ -739,7 +751,7 @@ function TarjetaPrograma({ item, indice }: { item: MyProgram; indice: number }) 
  * formacion de otra— sino por lo que dice al lado.
  */
 function Tarjeta({ item, indice }: { item: PendingItem; indice: number }) {
-  const { abrir, cargando, elegirJornada } = useAbrir(item);
+  const { abrir, cargando, elegirJornada, soloJornada, ambas, verJornadas, cuantas } = useAbrir(item);
   const visual = estadoVisual(item);
 
   return (
@@ -833,7 +845,26 @@ function Tarjeta({ item, indice }: { item: PendingItem; indice: number }) {
 
         {/* `mt-auto`: los botones quedan alineados entre tarjetas aunque los titulos midan distinto. */}
         <div className="mt-auto pt-3.5">
-          {item.actionable ? (
+          {item.actionable && ambas ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => void abrir()}
+                disabled={cargando}
+                className="focus-ring inline-flex h-10 items-center justify-center gap-1.5 rounded-xl text-sm font-semibold text-white transition-opacity duration-150 hover:opacity-90 disabled:opacity-60"
+                style={{ backgroundColor: 'var(--brand-primary)' }}
+              >
+                En línea
+              </button>
+              <button
+                type="button"
+                onClick={verJornadas}
+                className="focus-ring inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-line-strong bg-surface text-sm font-semibold text-ink-900 transition-colors duration-150 hover:bg-paper"
+              >
+                En jornada
+              </button>
+            </div>
+          ) : item.actionable ? (
             <button
               type="button"
               onClick={() => void abrir()}
@@ -849,7 +880,7 @@ function Tarjeta({ item, indice }: { item: PendingItem; indice: number }) {
               */
               className="focus-ring inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-line-strong bg-surface text-sm font-semibold text-ink-900 transition-colors duration-200 disabled:opacity-60 group-hover/t:border-transparent group-hover/t:bg-[var(--brand-primary)] group-hover/t:text-white"
             >
-              {item.state === 'EN_CURSO' ? 'Continuar' : elegirJornada ? 'Elegir jornada' : 'Empezar'}
+              {item.state === 'EN_CURSO' ? 'Continuar' : soloJornada ? (cuantas === 1 ? 'Apuntarme' : 'Elegir jornada') : 'Empezar'}
               <ArrowRight className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
             </button>
           ) : (
@@ -879,8 +910,15 @@ function useAbrir(item: PendingItem) {
   const [eligiendo, setEligiendo] = useState(false);
   const jornadas = item.enrollmentId ? [] : (item.jornadasParaElegir ?? []);
   // Con jornadas para elegir y sin permanente, se elige la fecha en vez de empezar.
+  const soloJornada = !item.enrollmentId && !item.selfServiceOfferingId && jornadas.length > 0;
+  /*
+    EN LINEA O EN UNA JORNADA (2026-12-17, #205): con las dos abiertas se ofrecen DOS botones, aqui
+    y en Mi formacion. Antes Inicio solo decia «Empezar» y los turnos no se veian desde aqui.
+  */
+  const ambas = !item.enrollmentId && !!item.selfServiceOfferingId && jornadas.length > 0 && item.state !== 'EN_CURSO';
+  const verJornadas = () => setEligiendo(true);
   const elegirJornada =
-    !item.enrollmentId && !item.selfServiceOfferingId && jornadas.length > 0 ? (
+    soloJornada || ambas ? (
       <ElegirJornada
         open={eligiendo}
         onOpenChange={setEligiendo}
@@ -895,7 +933,7 @@ function useAbrir(item: PendingItem) {
       router.push(`/aprender/${item.enrollmentId}`);
       return;
     }
-    if (elegirJornada) {
+    if (soloJornada) {
       setEligiendo(true);
       return;
     }
@@ -923,7 +961,7 @@ function useAbrir(item: PendingItem) {
     }
   }
 
-  return { abrir, cargando, elegirJornada };
+  return { abrir, cargando, elegirJornada, soloJornada, ambas, verJornadas, cuantas: jornadas.length };
 }
 
 /**

@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { familiaDeFormacion } from '@neo-pulse/shared';
 import { formacionesVisibles, type QuienMira } from '../common/formaciones-visibles.js';
 import { PrismaService, type TenantPrisma } from '../prisma/prisma.service.js';
 import {
@@ -453,7 +454,7 @@ export class ReportsService {
       select: {
         id: true,
         name: true,
-        activityType: { select: { name: true, colorHex: true } },
+        activityType: { select: { name: true, colorHex: true, config: true } },
         process: { select: { name: true } },
       },
     });
@@ -462,6 +463,8 @@ export class ReportsService {
       .map((actividad) => ({
         activityId: actividad.id,
         activityName: actividad.name,
+        // La familia: que pregunta responde y con que se suma (Decision #208).
+        familia: familiaDeFormacion(actividad.activityType?.config as Parameters<typeof familiaDeFormacion>[0]),
         typeName: actividad.activityType?.name ?? null,
         typeColor: actividad.activityType?.colorHex ?? null,
         processName: actividad.process?.name ?? null,
@@ -505,6 +508,7 @@ export class ReportsService {
         projectedSnapshot: true,
         offering: {
           select: {
+            voluntaria: true,
             activityVersion: {
               select: {
                 activity: { select: { id: true, name: true, activityType: { select: { name: true, colorHex: true } } } },
@@ -550,6 +554,8 @@ export class ReportsService {
           typeColor: actividad.activityType?.colorHex ?? null,
           plannedMonth: renglon.plannedMonth,
           status: renglon.status,
+          /** Voluntaria (#211): sus proyectados son lo que se esperaba, no gente obligada. */
+          voluntaria: renglon.offering.voluntaria,
           /** Los participantes CONGELADOS al aprobar el plan: es el denominador que pacto el plan. */
         projected: renglon.projectedSnapshot,
         resumen,
@@ -685,6 +691,24 @@ export class ReportsService {
    * los mismos hechos. Se calculan una vez y se agrupan siete veces, que es gratis al lado de la
    * consulta.
    */
+  /**
+   * Las formaciones de una FAMILIA (#208), cruzadas con las que se ven. `OBLIGATORIAS` = todas menos
+   * las pildoras: es lo que se mira por defecto, porque una pildora sin hacer no es un incumplimiento.
+   */
+  async formacionesDeFamilia(familia: string, visibles: string[] | null): Promise<string[] | null> {
+    if (!familia || familia === 'TODAS') return visibles;
+    const actividades = await this.prisma.scoped.activity.findMany({
+      where: { deletedAt: null, ...(visibles ? { id: { in: visibles } } : {}) },
+      select: { id: true, activityType: { select: { config: true } } },
+    });
+    return actividades
+      .filter((a) => {
+        const f = familiaDeFormacion(a.activityType?.config as Parameters<typeof familiaDeFormacion>[0]);
+        return familia === 'OBLIGATORIAS' ? f !== 'HABITO' : f === familia;
+      })
+      .map((a) => a.id);
+  }
+
   async analiticaCompleta(planId: string | null, visibles: string[] | null = null) {
     const hechos = await this.hechosDeAnalitica(planId, visibles);
     const dimensiones = Object.keys(DIMENSIONES) as Dimension[];

@@ -234,7 +234,7 @@ test.describe('Sprint 3 — convocatorias, asignaciones y plan', () => {
       await motivo.fill('Jornada de la prueba de punta a punta: se programa dentro del año en curso.');
     }
 
-    await page.getByRole('button', { name: 'Crear y guardar' }).click();
+    await page.getByRole('button', { name: 'Guardar borrador' }).click();
     await page.waitForURL('**/convocatorias/**', { timeout: 20_000 });
     await expect(page.getByText('BORRADOR', { exact: true })).toBeVisible();
 
@@ -271,6 +271,8 @@ test.describe('Sprint 3 — convocatorias, asignaciones y plan', () => {
 
     // 4. Aprobar congela los proyectados del renglon y crea las obligaciones del plan.
     await page.getByRole('button', { name: 'Aprobar plan' }).click();
+    // Aprobar cita y avisa a gente real (#210): se confirma en una ventana que dice lo que pasa.
+    await page.getByRole('dialog').getByRole('button', { name: 'Aprobar', exact: true }).click();
     await expect(page.getByText('Plan aprobado')).toBeVisible();
     await expect(page.getByText('APROBADO', { exact: true })).toBeVisible();
     await expect(page.getByText('Cumplimiento del programa')).toBeVisible();
@@ -295,7 +297,7 @@ test.describe('Sprint 3 — convocatorias, asignaciones y plan', () => {
     await page.locator('#o-location').fill('Sede Neiva');
 
     // Y no se agrega a la ligera: sin motivo el boton no deja.
-    const agregar = page.getByRole('button', { name: 'Crear y guardar' });
+    const agregar = page.getByRole('button', { name: 'Guardar borrador' });
     await expect(agregar).toBeDisabled();
     await page.locator('#o-justification').fill('Se abrio la regional de Neiva en agosto y hay que cubrirla.');
     await agregar.click();

@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Info } from 'lucide-react';
 import { DIMENSION_LABEL, getAnalitica, type Analitica, type CorteAnalitica } from '@/lib/analytics-api';
+import { FAMILIAS_A_MIRAR } from '@/lib/reports-api';
+import { Select } from '@/components/ui/select';
 import { BarraEjecucion } from '@/components/modules/admin/barra-ejecucion';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -25,17 +27,42 @@ import { cn } from '@/components/ui/cn';
  * golpe de vista — y muchas veces son la misma gente vista de dos formas, que es justo lo que hay
  * que descubrir.
  */
+/*
+  «QUE MIRAR» TAMBIEN AQUI (2026-12-17, #208): los cortes de una familia, no de todo junto. Abre en las
+  obligatorias sin pildoras. Dentro de un plan no se ofrece: su universo ya es el del plan.
+*/
 export function Analitica({ planId }: { planId?: string | null }) {
+  const [familia, setFamilia] = useState('OBLIGATORIAS');
+  if (planId) return <AnaliticaDe planId={planId} />;
+  const nota = FAMILIAS_A_MIRAR.find((f) => f.valor === familia)?.nota;
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        {nota ? <p className="mr-auto text-xs text-ink-500">{nota}</p> : null}
+        <Select aria-label="Qué mirar" className="w-full sm:w-64" value={familia} onChange={(e) => setFamilia(e.target.value)}>
+          {FAMILIAS_A_MIRAR.map((f) => (
+            <option key={f.valor} value={f.valor}>
+              {f.texto}
+            </option>
+          ))}
+        </Select>
+      </div>
+      <AnaliticaDe planId={null} familia={familia} />
+    </div>
+  );
+}
+
+function AnaliticaDe({ planId, familia }: { planId?: string | null; familia?: string }) {
   const [datos, setDatos] = useState<Analitica | null>(null);
   const [fallo, setFallo] = useState(false);
 
   useEffect(() => {
     setDatos(null);
     setFallo(false);
-    void getAnalitica(planId)
+    void getAnalitica(planId, familia)
       .then(setDatos)
       .catch(() => setFallo(true));
-  }, [planId]);
+  }, [planId, familia]);
 
   if (fallo) {
     return (

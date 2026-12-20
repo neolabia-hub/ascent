@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma, type PlanItemStatus } from '@prisma/client';
 import type {
   AddPlanItemInput,
@@ -17,8 +17,11 @@ import { NotificationsService } from '../notifications/notifications.service.js'
 import { decidePlanDeletion, deletionNeedsJustification } from './plan-deletion.js';
 import { repartirObligaciones } from './plan-materialization.js';
 import { ProjectedAudienceService } from '../offerings/projected-audience.service.js';
+import { OfferingsService } from '../offerings/offerings.service.js';
+import { enrollOfferingSchema } from '@neo-pulse/shared';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { computePlanMetrics, type PlanItemFacts } from './plan-metrics.js';
+import { libroDelPlan, type PlanParaExcel } from './plan-xlsx.js';
 
 /** Lo minimo que hace falta de un renglon para materializarlo (ver `materialize`). */
 interface PlanItemToMaterialize {
@@ -44,7 +47,49 @@ export class PlansService {
     private readonly audit: AuditService,
     private readonly projected: ProjectedAudienceService,
     private readonly notifications: NotificationsService,
+    private readonly offerings: OfferingsService,
   ) {}
+
+  private readonly logger = new Logger(PlansService.name);
+
+  /**
+   * AL APROBAR, LAS JORNADAS DE CITACION CITAN SOLAS (2026-12-17, #210). Quien eligio «citacion» ya
+   * dijo que quiere citar: pedirle ademas pulsar «Convocar a todos» en cada jornada era repetir la
+   * decision, y la jornada olvidada dejaba gente obligada sin citar. Es el MISMO boton (`enroll`
+   * con `allAssigned`): cita a quien la debe y no tiene jornada, hasta el cupo, por vencimiento.
+   * La mas cercana primero, para que dos jornadas del mismo grupo no se pisen. Una que falle no
+   * tumba la aprobacion: queda «Faltan por convocar» en esa jornada.
+   */
+  /**
+   * EN SEGUNDO PLANO (2026-12-20). Citar es inscribir y avisar a cada persona, una por una: con un
+   * grupo de 240 la aprobacion tardaba mas de 10 s y con 600 podian ser minutos. Se responde en
+   * cuanto nacen las obligaciones —eso si es parte de aprobar— y la citacion sigue sola despues,
+   * en el mismo contexto de empresa. Si falla, queda «Faltan por convocar» en la jornada.
+   */
+  private citarEnSegundoPlano(actor: AuthUser, offeringIds: string[]): void {
+    void this.citarLasDeCitacion(actor, offeringIds).catch((error: unknown) => {
+      this.logger.error(`No se pudo citar al aprobar: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
+
+  private async citarLasDeCitacion(actor: AuthUser, offeringIds: string[]): Promise<number> {
+    if (offeringIds.length === 0) return 0;
+    const jornadas = await this.prisma.scoped.offering.findMany({
+      where: { id: { in: offeringIds }, kind: 'EVENT', status: { in: ['PUBLISHED', 'IN_PROGRESS'] } },
+      select: { id: true },
+      orderBy: [{ scheduledDate: 'asc' }, { startTime: 'asc' }],
+    });
+    let citados = 0;
+    for (const j of jornadas) {
+      try {
+        const r = (await this.offerings.enroll(actor, j.id, enrollOfferingSchema.parse({ allAssigned: true }))) as { enrolled?: number };
+        citados += r.enrolled ?? 0;
+      } catch {
+        // Se queda sin citar y lo dice «Faltan por convocar» de esa jornada.
+      }
+    }
+    return citados;
+  }
 
   /**
    * El listado trae los INDICADORES de cada plan, no solo su nombre.
@@ -123,6 +168,7 @@ export class PlansService {
                 status: true,
                 scheduledDate: true,
                 projectedCount: true,
+                voluntaria: true,
                 regional: { select: { id: true, name: true } },
                 activityVersion: {
                   select: {
@@ -169,6 +215,14 @@ export class PlansService {
       /** El mismo plan visto por sistema de gestion: el plan SST, el PESV y el BASC son vistas. */
       byProcess: this.groupByProcess(plan.items, factsById),
     };
+  }
+
+  /** El plan en Excel, para el auditor (2026-12-20): resumen, cronograma y una hoja por proceso. */
+  async excel(actor: AuthUser, id: string): Promise<{ archivo: Buffer; nombre: string }> {
+    const plan = await this.getById(actor, id);
+    const tenant = await this.prisma.tenant.findUnique({ where: { id: this.prisma.currentTenantId }, select: { name: true } });
+    const archivo = await libroDelPlan(plan as unknown as PlanParaExcel, tenant?.name ?? 'Ascent', new Date());
+    return { archivo, nombre: `plan-${plan.year}.xlsx` };
   }
 
   /**
@@ -327,12 +381,34 @@ export class PlansService {
       : [];
     const assignments = medidas.filter((row) => row.source === 'PLAN');
     const adoptadas = medidas.filter((row) => row.source !== 'PLAN');
-    // "Empezar" es haber abierto la formacion: la inscripcion solo nace cuando la persona entra.
-    // Con una basta para bloquear, pero se cuentan todas para poder DECIR cuantas son, que es lo
-    // que hace entendible el rechazo en pantalla.
-    const started = medidas.length
-      ? await this.prisma.scoped.enrollment.count({ where: { assignmentId: { in: medidas.map((a) => a.id) } } })
+    /*
+      "EMPEZAR" ES HABER HECHO ALGO, NO ESTAR CITADO (corregido el 2026-12-17, #210). Se contaba
+      cualquier inscripcion porque «solo nace cuando la persona entra»; desde que aprobar el plan
+      cita solo, una citacion vacia bloqueaba borrar un plan aprobado por error. Lo que protege la
+      #62 es lo que la PERSONA hizo: abrirla, terminarla, reprobarla o que le tomaran asistencia.
+    */
+    const medidasIds = medidas.map((a) => a.id);
+    const conAlgoHecho = medidas.length
+      ? await this.prisma.scoped.enrollment.findMany({
+          where: {
+            assignmentId: { in: medidasIds },
+            OR: [{ startedAt: { not: null } }, { status: { notIn: ['ENROLLED', 'WITHDRAWN'] } }],
+          },
+          select: { id: true },
+        })
+      : [];
+    const citadas = medidas.length
+      ? await this.prisma.scoped.enrollment.findMany({
+          where: { assignmentId: { in: medidasIds }, status: 'ENROLLED', startedAt: null },
+          select: { id: true, userId: true, offeringId: true },
+        })
+      : [];
+    const conAsistencia = citadas.length
+      ? await this.prisma.scoped.attendanceRecord.count({
+          where: { OR: citadas.map((c) => ({ userId: c.userId, offeringId: c.offeringId })) },
+        })
       : 0;
+    const started = conAlgoHecho.length + conAsistencia;
 
     // El veredicto mira TODAS las que el plan obligo, adoptadas incluidas: a esa gente se le
     // anuncio la formacion por culpa de este plan, y eso es lo que decide si se puede borrar.
@@ -348,6 +424,12 @@ export class PlansService {
     }
 
     await this.prisma.tx(async (tx) => {
+      // Las citaciones vacias de lo que el plan creo se RETIRAN (no se borran): la gente deja de
+      // estar citada a una jornada de un plan que ya no existe.
+      const deLoCreado = new Set(assignments.map((a) => a.id));
+      const aRetirar = citadas.length ? await tx.enrollment.findMany({ where: { id: { in: citadas.map((c) => c.id) } }, select: { id: true, assignmentId: true } }) : [];
+      const ids = aRetirar.filter((r) => r.assignmentId && deLoCreado.has(r.assignmentId)).map((r) => r.id);
+      if (ids.length > 0) await tx.enrollment.updateMany({ where: { id: { in: ids } }, data: { status: 'WITHDRAWN', assignmentId: null } });
       if (assignments.length > 0) {
         await tx.assignment.deleteMany({ where: { id: { in: assignments.map((a) => a.id) } } });
       }
@@ -499,6 +581,7 @@ export class PlansService {
       const perUser = new Map<string, string[]>();
       assignments = await this.materialize(actor, tenantId, plan.year, { ...item, offering }, perUser);
       await this.announce(tenantId, perUser, plan.year);
+      this.citarEnSegundoPlano(actor, [offering.id]);
     }
 
     await this.audit.record({
@@ -654,6 +737,10 @@ export class PlansService {
     });
 
     await this.announce(tenantId, perUser, plan.year);
+    // Cuantas jornadas de citacion se van a citar: el numero de personas se ve despues en cada una.
+    const deCitacion = plan.items.filter((i) => i.status !== 'CANCELLED').map((i) => i.offering.id);
+    const jornadasDeCitacion = await this.prisma.scoped.offering.count({ where: { id: { in: deCitacion }, kind: 'EVENT', voluntaria: false } });
+    this.citarEnSegundoPlano(actor, deCitacion);
     await this.audit.record({
       tenantId,
       userId: actor.id,
@@ -661,9 +748,9 @@ export class PlansService {
       resourceType: 'training_plans',
       resourceId: id,
       oldValues: { status: 'DRAFT' },
-      newValues: { status: 'APPROVED', assignments: createdAssignments, justification: input.justification ?? null },
+      newValues: { status: 'APPROVED', assignments: createdAssignments, jornadasDeCitacion, justification: input.justification ?? null },
     });
-    return { plan: approved, assignments: createdAssignments };
+    return { plan: approved, assignments: createdAssignments, jornadasDeCitacion };
   }
 
   /** APPROVED -> ACTIVE (en ejecucion) -> CLOSED (cerrado el año). */
@@ -795,9 +882,10 @@ export class PlansService {
       select: {
         id: true,
         plan: { select: { status: true } },
-        offering: { select: { audienceId: true, regionalId: true, activityVersion: { select: { activityId: true } } } },
+        offering: { select: { audienceId: true, regionalId: true, voluntaria: true, activityVersion: { select: { activityId: true } } } },
       },
     });
+    const voluntariaDe = new Map(ofertas.map((fila) => [fila.id, fila.offering.voluntaria]));
     const grupoDe = new Map(
       ofertas.map((fila) => [
         fila.id,
@@ -819,6 +907,7 @@ export class PlansService {
       status: item.status,
       projectedSnapshot: item.projectedSnapshot,
       grupoDeFechas: grupoDe.get(item.id) ?? null,
+      voluntaria: voluntariaDe.get(item.id) ?? false,
       assigned: assigned.get(item.id) ?? 0,
       enrolled: enrolled.get(item.id) ?? 0,
       trained: trained.get(item.id) ?? 0,
@@ -906,6 +995,19 @@ export class PlansService {
     perUser: Map<string, string[]>,
   ): Promise<number> {
     if (item.status === 'CANCELLED') return 0;
+    /*
+      VOLUNTARIA (#211): nadie la debe, asi que no se crea ninguna obligacion al aprobar. El renglon
+      se mide contra el ESTIMADO que se congelo al publicar la jornada; la obligacion nace cuando
+      alguien se apunta (`learner.selfEnroll`), ya colgada de este renglon.
+    */
+    const jornada = await this.prisma.scoped.offering.findFirst({
+      where: { planItems: { some: { id: item.id } } },
+      select: { voluntaria: true, projectedCount: true },
+    });
+    if (jornada?.voluntaria) {
+      await this.prisma.scoped.planItem.update({ where: { id: item.id }, data: { projectedSnapshot: jornada.projectedCount ?? 0 } });
+      return 0;
+    }
 
     const people = await this.projected.resolve(item.offering.activityVersion.activityId, { audienceId: item.offering.audienceId, regionalId: item.offering.regionalId });
     const dueAt = this.endOfMonth(planYear, item.plannedMonth);

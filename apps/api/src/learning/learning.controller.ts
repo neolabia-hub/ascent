@@ -64,6 +64,13 @@ export class LearningController {
     return this.avisoSinJornada.avisar(actor, activityId);
   }
 
+  /** Jornadas VOLUNTARIAS del plan a las que puede apuntarse (#211): nadie la debe, se ofrecen. */
+  @Get('voluntarias')
+  @RequirePermissions('enrollments:read_own')
+  voluntarias(@CurrentUser() actor: AuthUser) {
+    return this.learner.voluntariasParaMi(actor);
+  }
+
   @Post('enroll')
   @RequirePermissions('enrollments:read_own')
   selfEnroll(@CurrentUser() actor: AuthUser, @Body() body: unknown) {

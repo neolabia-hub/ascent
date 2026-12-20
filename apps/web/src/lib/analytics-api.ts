@@ -41,8 +41,9 @@ export interface Analitica {
 }
 
 /** `planId` acota a lo que nacio del plan; sin el, toda la ejecucion viva. */
-export function getAnalitica(planId?: string | null): Promise<Analitica> {
-  return apiFetch(`/reportes/analitica${planId ? `?plan=${planId}` : ''}`, { method: 'GET' });
+export function getAnalitica(planId?: string | null, familia?: string): Promise<Analitica> {
+  const q = planId ? `?plan=${planId}` : familia ? `?familia=${familia}` : '';
+  return apiFetch(`/reportes/analitica${q}`, { method: 'GET' });
 }
 
 /**
