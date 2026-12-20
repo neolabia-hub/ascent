@@ -26,7 +26,7 @@ abierto estaba repartido en siete documentos y saber que faltaba obligaba a leer
 
 ## 2026-12-17 (tarde) y 2026-12-18 — SEGUIMIENTO POR FAMILIA, CONVOCAR SIN DOBLE TRABAJO Y PLAN EN UN SOLO PASO
 
-**En dev, SIN DESPLEGAR.** Producción sigue en `1c3df24`. Lo acumulado desde entonces (esta entrada y la de abajo)
+**DESPLEGADO el 2026-12-20 a las 11:01 (hora de Colombia), commit `1446e71`**, con copia de respaldo antes (`neopulse-20261220-155740.dump`, 4,4 MB, también en R2). Migraciones aplicadas: `20261217120000_se_hace_en_linea` y `20261220120000_jornada_voluntaria` (solo columnas; ningún tipo con la voluntaria encendida, ninguna jornada voluntaria). Probadas antes desde una base vacía (61/61). Verificación: 1147/1147, 10/10 recorridos, 36/36 en pantalla. La primera construcción de la web falló en el servidor por construir todo a la vez (poca memoria); construida sola salió bien. Revisado en producción: una sola capacitación del plan con «Quiénes» a mano («Creación de guía en dispositivo móvil», cargo Analista nacional de formación). Lo acumulado desde entonces (esta entrada y la de abajo)
 trae UNA migración: `20261217120000_se_hace_en_linea` (columna vacía, sin datos). Para desplegar: `docs/05`, con
 copia de respaldo antes. Verificación completa al cierre: unitarias 1142/1142, recorridos del plan y de
 convocatorias 7/7, suite de pantalla 36/36.
