@@ -26,7 +26,7 @@ abierto estaba repartido en siete documentos y saber que faltaba obligaba a leer
 
 ## 2026-12-20 (tarde) y 2026-12-21 — PROGRAMAS, CANCELAR, SEGUIMIENTO CON ACCIONES
 
-**En dev, sin desplegar** (lo desplegado es `1446e71`). Decisiones #215 a #220.
+**DESPLEGADO el 2026-12-21 a las 10:55 (hora de Colombia), commit `ffaacab`** (incluye `1d6e902`). Decisiones #215 a #222. Copia de respaldo antes: `neopulse-20261221-155331.dump` (4,2 MB, también en R2). Sin migraciones. La web falló la primera vez al construir (memoria, como el 2026-12-20) y salió bien al repetirla sola. Verificación antes: 1149 unitarias, 15/15 recorridos (incluido `acciones-seguras.mjs`), 37/37 en pantalla. Después: salud 200, ingreso 200, los cinco servicios sanos.
 
 **Dónde quedó (2026-12-21):** #215 a #220 verificado entero: 1148 unitarias, recorridos en verde, 37/37 en pantalla. La prueba del perfil (`perfil-tus-datos.spec.ts`) fallaba en la corrida completa porque el formulario se volvía a dibujar con los datos tarde y recuperaba la validación del navegador: ahora espera a que cargue y quita la validación al formulario (3/3 seguidas). Falta: preguntar si se despliega. Sin migraciones en todo esto.
 
