@@ -2544,9 +2544,12 @@ export class OfferingsService {
     }
     const rondaDe = new Map<string, number>();
     const enrolledAlready = new Set<string>();
+    /** La inscripcion retirada de esta jornada que se reactiva en vez de crear otra (#222). */
+    const aReactivar = new Map<string, string>();
     for (const [userId, filas] of enEstaPorPersona) {
       const decision = decidirInscripcion(filas, assignmentByUser.get(userId) ?? null);
       if ('reusar' in decision) enrolledAlready.add(userId);
+      else if ('reactivar' in decision) aReactivar.set(userId, decision.reactivar);
       else rondaDe.set(userId, decision.crear);
     }
     const candidatos = people.filter((person) => !enrolledAlready.has(person.id));
@@ -2703,9 +2706,18 @@ export class OfferingsService {
       }
     }
 
-    if (toEnroll.length > 0) {
+    // Las que vuelven a esta jornada: se reactiva su inscripcion de esta misma ronda (#222).
+    const reactivadas = toEnroll.filter((person) => aReactivar.has(person.id));
+    for (const person of reactivadas) {
+      await this.prisma.scoped.enrollment.update({
+        where: { id: aReactivar.get(person.id) },
+        data: { status: 'ENROLLED', enrolledAt: new Date(), assignmentId: assignmentByUser.get(person.id) ?? null },
+      });
+    }
+    const nuevas = toEnroll.filter((person) => !aReactivar.has(person.id));
+    if (nuevas.length > 0) {
       await this.prisma.scoped.enrollment.createMany({
-        data: toEnroll.map((person) => ({
+        data: nuevas.map((person) => ({
           tenantId,
           offeringId: id,
           userId: person.id,

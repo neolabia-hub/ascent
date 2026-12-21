@@ -1377,6 +1377,18 @@ export class AssignmentsService {
     if (assignment.status === 'COMPLETED') {
       throw new ConflictException({ code: 'ASSIGNMENT_ALREADY_COMPLETED' });
     }
+    /*
+      SOLO SE EXIME LO QUE SE DEBE (2026-12-21, #222). Antes solo se rechazaba lo cumplido, asi que
+      una obligacion RETIRADA (la persona salio del grupo), NO REALIZADA (campaña cerrada) o ya
+      EXIMIDA se podia «eximir» y cambiaba de estado: una retirada pasaba a contar como exencion
+      y una no realizada desaparecia del incumplimiento del periodo.
+    */
+    if (!['PENDING', 'IN_PROGRESS', 'OVERDUE'].includes(assignment.status)) {
+      throw new ConflictException({
+        code: 'ASSIGNMENT_NOT_OPEN',
+        message: assignment.status === 'WAIVED' ? 'Ya está eximida.' : 'Solo se exime lo que la persona todavía debe.',
+      });
+    }
 
     const updated = await this.prisma.scoped.assignment.update({
       where: { id },
@@ -1406,6 +1418,55 @@ export class AssignmentsService {
     if (!assignment) throw new NotFoundException({ code: 'ASSIGNMENT_NOT_FOUND' });
     if (assignment.status !== 'WAIVED') {
       throw new ConflictException({ code: 'ASSIGNMENT_NOT_WAIVED', message: 'Solo se vuelve a exigir lo que está eximido.' });
+    }
+    /*
+      LO QUE NO PUEDE PASAR AL VOLVER A EXIGIR (2026-12-21, #222). Cada una dejaria una obligacion que
+      no corresponde, y el sistema no la corregiria sola:
+      - a quien ya no esta activo (se fue de la empresa);
+      - si ya tiene OTRA obligacion abierta de la misma formacion (quedaria debiendola dos veces);
+      - si ya hay una RONDA mas reciente (se reabriria una ronda pasada);
+      - si la exigia un grupo al que ya no pertenece, o una regla que ya no esta activa;
+      - si era del plan y su jornada del plan se cancelo.
+    */
+    const persona = await this.prisma.scoped.user.findUnique({ where: { id: assignment.userId }, select: { active: true, deletedAt: true } });
+    if (!persona?.active || persona.deletedAt) {
+      throw new ConflictException({ code: 'USER_NOT_ACTIVE', message: 'La persona no está activa.' });
+    }
+    const otra = await this.prisma.scoped.assignment.findFirst({
+      where: {
+        userId: assignment.userId,
+        targetType: assignment.targetType,
+        targetId: assignment.targetId,
+        id: { not: assignment.id },
+        OR: [{ status: { in: ['PENDING', 'IN_PROGRESS', 'OVERDUE'] } }, { cycleNumber: { gt: assignment.cycleNumber } }],
+      },
+      select: { status: true },
+    });
+    if (otra) {
+      throw new ConflictException({
+        code: 'ASSIGNMENT_SUPERSEDED',
+        message: ['PENDING', 'IN_PROGRESS', 'OVERDUE'].includes(otra.status)
+          ? 'Ya tiene otra obligación abierta de esta formación.'
+          : 'Ya hay una ronda más reciente de esta formación.',
+      });
+    }
+    if (assignment.ruleId) {
+      const regla = await this.prisma.scoped.assignmentRule.findUnique({ where: { id: assignment.ruleId }, select: { active: true, audienceId: true } });
+      const sigueEnElGrupo = regla?.active
+        ? (await this.prisma.scoped.audienceMember.count({ where: { audienceId: regla.audienceId, userId: assignment.userId, leftAt: null } })) > 0
+        : false;
+      if (!sigueEnElGrupo) {
+        throw new ConflictException({
+          code: 'RULE_NO_LONGER_APPLIES',
+          message: 'Ya no se le exige por su grupo (cambió de cargo o área, o se quitó la regla). Asígnasela a mano si debe hacerla.',
+        });
+      }
+    }
+    if (assignment.planItemId) {
+      const renglon = await this.prisma.scoped.planItem.findUnique({ where: { id: assignment.planItemId }, select: { status: true } });
+      if (renglon?.status === 'CANCELLED') {
+        throw new ConflictException({ code: 'PLAN_ITEM_CANCELLED', message: 'Su jornada del plan se canceló: no hay a qué volver a exigirla.' });
+      }
     }
     const ahora = new Date();
     const dueAt = assignment.dueAt && assignment.dueAt > ahora ? assignment.dueAt : new Date(ahora.getTime() + 30 * 86_400_000);

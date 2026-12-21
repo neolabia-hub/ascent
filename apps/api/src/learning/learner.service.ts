@@ -531,6 +531,15 @@ export class LearnerService {
       });
     }
 
+    // Vuelve a una jornada de la que la habian movido: se reactiva esa inscripcion (#222).
+    if ('reactivar' in decision) {
+      await this.prisma.scoped.enrollment.update({
+        where: { id: decision.reactivar },
+        data: { status: 'ENROLLED', enrolledAt: new Date(), assignmentId: assignment?.id ?? obligacionDeLaVoluntaria },
+      });
+      return { enrollmentId: decision.reactivar, created: true as const };
+    }
+
     const enrollment = await this.prisma.scoped.enrollment.create({
       data: {
         tenantId,

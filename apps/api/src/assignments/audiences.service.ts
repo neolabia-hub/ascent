@@ -357,6 +357,57 @@ export class AudiencesService {
     return { joined: entran.length, left: salen.length };
   }
 
+  /**
+   * LA MEMBRESIA DE UN LOTE DE PERSONAS, y solo de ellas (2026-12-21).
+   *
+   * La carga masiva llamaba a `reevaluateAll`: recalculaba TODAS las audiencias para TODA la empresa
+   * aunque el archivo trajera dos personas. Medido en dev: importar 2 personas, 16,8 s (crear una
+   * por la API, 1,2 s); la prueba de carga masiva se quedaba sin tiempo. Y crece con cada formacion
+   * que declara su «Quienes». Es la regla de `syncPerson` —decidir en memoria, escribir en dos
+   * consultas— para varias personas a la vez: las audiencias se leen UNA vez, no una por persona.
+   * Mismo resultado que `syncPerson` persona a persona.
+   */
+  async syncPeople(db: TenantPrisma, tenantId: string, userIds: string[]): Promise<AudienceSyncResult> {
+    const ids = [...new Set(userIds)];
+    if (ids.length === 0) return { joined: 0, left: 0 };
+    const [users, audiences, open] = await Promise.all([
+      db.user.findMany({
+        where: { id: { in: ids } },
+        select: { ...PERSON_SELECT, active: true, deletedAt: true, terminatedAt: true },
+      }),
+      db.audience.findMany({ where: { active: true, isDynamic: true } }),
+      db.audienceMember.findMany({ where: { userId: { in: ids }, leftAt: null }, select: { id: true, audienceId: true, userId: true } }),
+    ]);
+    const reglas = audiences.map((audience) => ({ id: audience.id, rule: this.parseRule(audience.rule) }));
+    const abierta = new Map(open.map((m) => [`${m.userId}|${m.audienceId}`, m.id]));
+
+    const entran: Array<{ tenantId: string; audienceId: string; userId: string }> = [];
+    const salen: string[] = [];
+    for (const user of users) {
+      const eligible = user.active && user.deletedAt === null && user.terminatedAt === null;
+      const profile: PersonProfile = {
+        jobTitleId: user.jobTitleId,
+        jobTitleTypeId: user.jobTitle.jobTitleTypeId,
+        areaId: user.areaId,
+        parentAreaId: user.area.parentId,
+        regionalId: user.regionalId,
+        serviceId: user.serviceId,
+        employmentType: user.employmentType,
+        roadActor: user.roadActor,
+      };
+      for (const { id: audienceId, rule } of reglas) {
+        const belongs = eligible && personMatchesRule(profile, rule);
+        const memberId = abierta.get(`${user.id}|${audienceId}`);
+        if (belongs && !memberId) entran.push({ tenantId, audienceId, userId: user.id });
+        else if (!belongs && memberId) salen.push(memberId);
+      }
+    }
+
+    if (entran.length > 0) await db.audienceMember.createMany({ data: entran });
+    if (salen.length > 0) await db.audienceMember.updateMany({ where: { id: { in: salen } }, data: { leftAt: new Date() } });
+    return { joined: entran.length, left: salen.length };
+  }
+
   /** La regla vive como JSON: se valida al leer para que un dato viejo no rompa el motor. */
   parseRule(raw: unknown): AudienceRule {
     const parsed = audienceRuleSchema.safeParse(raw);

@@ -31,7 +31,10 @@ export interface InscripcionPrevia {
   assignmentId: string | null;
 }
 
-export type DecisionDeInscripcion = { reusar: string } | { crear: number };
+export type DecisionDeInscripcion = { reusar: string } | { crear: number } | { reactivar: string };
+
+/** Retirada (la movieron a otra jornada) o caducada: no es evidencia de nada cumplido. */
+const APAGADA = new Set(['WITHDRAWN', 'EXPIRED']);
 
 const VIVA = new Set(['ENROLLED', 'IN_PROGRESS']);
 
@@ -58,6 +61,12 @@ export function decidirInscripcion(
   if (obligacionAbiertaId !== null && obligacionAbiertaId !== ultima.assignmentId) {
     return { crear: ultima.round + 1 };
   }
+  /*
+    LA MISMA RONDA, PERO SE HABIA RETIRADO (2026-12-21, #222): la movieron a otra jornada y ahora
+    vuelve a esta. Reusarla tal cual la dejaba retirada —la cita parecia hecha y no estaba citada—,
+    asi que se REACTIVA. Lo lo encontro `acciones-seguras.mjs`: citar de vuelta no citaba.
+  */
+  if (APAGADA.has(ultima.status)) return { reactivar: ultima.id };
   // Sin obligacion nueva, volver a entrar es repasar lo que ya hizo: la misma inscripcion.
   return { reusar: ultima.id };
 }

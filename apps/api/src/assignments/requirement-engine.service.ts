@@ -126,7 +126,8 @@ export class RequirementEngineService {
   async syncPeople(tenantId: string, userIds: string[]): Promise<EngineSummary> {
     if (userIds.length === 0) return { ...EMPTY_SUMMARY };
     const db = this.prisma.forTenant(tenantId);
-    const audienceResult = await this.audiences.reevaluateAll(db, tenantId);
+    // Solo las personas del lote, no toda la empresa (2026-12-21): ver `AudiencesService.syncPeople`.
+    const audienceResult = await this.audiences.syncPeople(db, tenantId, userIds);
     // Igual que una persona: lo del grupo que dejo se retira ANTES de generar. La carga masiva no
     // retiraba nada y lo dejaba a la pasada siguiente (2026-10-01).
     let withdrawn = 0;

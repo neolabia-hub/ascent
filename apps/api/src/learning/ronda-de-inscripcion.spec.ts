@@ -35,6 +35,12 @@ describe('una inscripcion por ronda', () => {
     expect(decidirInscripcion(previas, 'obligacion-1')).toEqual({ reusar: 'e1' });
   });
 
+  it('vuelve a una jornada de la que la movieron, MISMA ronda: se reactiva, no se reusa retirada (#222)', () => {
+    const previas = [{ id: 'e1', status: 'WITHDRAWN', round: 1, assignmentId: 'obligacion-1' }];
+    expect(decidirInscripcion(previas, 'obligacion-1')).toEqual({ reactivar: 'e1' });
+    expect(decidirInscripcion(previas, null)).toEqual({ reactivar: 'e1' });
+  });
+
   it('la ronda que no hizo (retirada o vencida) no bloquea la siguiente', () => {
     const previas = [{ id: 'e1', status: 'EXPIRED', round: 1, assignmentId: 'obligacion-1' }];
     expect(decidirInscripcion(previas, 'obligacion-2')).toEqual({ crear: 2 });
