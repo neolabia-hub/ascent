@@ -72,8 +72,16 @@ describe('clasificarParaConvocar', () => {
     expect(clasificarParaConvocar(ESTA, true, [ins({ offeringId: 'a', status: 'FAILED' })], HOY).motivo).toBe('REPROBO');
   });
 
-  it('le cancelaron la jornada: CANCELADA', () => {
-    expect(clasificarParaConvocar(ESTA, true, [ins({ offeringId: 'a', offeringStatus: 'CANCELLED' })], HOY).motivo).toBe('CANCELADA');
+  it('le cancelaron la jornada: vuelve a faltar (#217), no fue una oportunidad', () => {
+    expect(clasificarParaConvocar(ESTA, true, [ins({ offeringId: 'a', offeringStatus: 'CANCELLED' })], HOY).grupo).toBe('SIN_CITAR');
+  });
+
+  it('cancelada pero antes falto a otra: cuenta lo de antes (AUSENTE)', () => {
+    const r = clasificarParaConvocar(ESTA, true, [
+      ins({ offeringId: 'a', offeringStatus: 'COMPLETED', asistencia: 'ABSENT', enrolledAt: new Date('2026-01-01') }),
+      ins({ offeringId: 'b', offeringStatus: 'CANCELLED', enrolledAt: new Date('2026-02-01') }),
+    ], HOY);
+    expect(r.motivo).toBe('AUSENTE');
   });
 
   it('movida de una jornada a otra que va a pasar: cuenta la nueva (EN_OTRA)', () => {

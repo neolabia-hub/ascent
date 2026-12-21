@@ -1095,14 +1095,28 @@ export class ProgramsService {
     */
     const conObligacion = new Set<string>();
     for (const asignacion of asignaciones) {
-      if (asignacion.status.startsWith('WITHDRAWN')) continue;
+      // Retirada o EXIMIDA no la hace ver (2026-12-20): una eximida no es algo que la persona deba.
+      if (asignacion.status.startsWith('WITHDRAWN') || asignacion.status === 'WAIVED') continue;
       for (const programa of publicados) {
         if (programa.items.some((i) => i.itemType === 'ACTIVITY' && i.itemId === asignacion.targetId)) {
           conObligacion.add(programa.id);
         }
       }
     }
-    const visibles = publicados.filter((p) => conObligacion.has(p.id) || inscripcionPorPath.has(p.id));
+    /*
+      UNA INSCRIPCION VACIA NO BASTA (2026-12-20). Se mostraba todo programa con inscripcion, aunque
+      todas las obligaciones de sus modulos se hubieran retirado: en produccion, 11 personas veian
+      «Induccion Corporativa» como pendiente y al entrar a cada modulo leian «ya no esta entre tus
+      pendientes». Ahora la inscripcion solo lo mantiene a la vista si la persona ya HIZO algo —lo
+      termino o aprobo algun modulo—, que es su historial y no se le quita.
+    */
+    const hizoAlgo = (programa: (typeof publicados)[number]) => {
+      const inscripcion = inscripcionPorPath.get(programa.id);
+      if (!inscripcion) return false;
+      if (inscripcion.status === 'COMPLETED') return true;
+      return programa.items.some((i) => i.itemType === 'ACTIVITY' && aprobadasSet.has(i.itemId));
+    };
+    const visibles = publicados.filter((p) => conObligacion.has(p.id) || hizoAlgo(p));
 
     return visibles.map((programa) => {
       const inscripcion = inscripcionPorPath.get(programa.id);
@@ -1121,12 +1135,17 @@ export class ProgramsService {
               ronda: rondaVigentePorActividad.get(item.itemId),
               aprobadoAlgunaVez: aprobadasSet.has(item.itemId),
             });
+          // Retirada (salio del grupo) o eximida: no se le exige. Se dice en el modulo en vez de
+          // abrir una pagina que diga que ya no esta (2026-12-20).
+          const ronda = item.itemType === 'ACTIVITY' ? rondaVigentePorActividad.get(item.itemId) : undefined;
+          const yaNoSeExige = !aprobado && !!ronda && (ronda.status.startsWith('WITHDRAWN') || ronda.status === 'WAIVED');
           return {
             id: item.id,
             isRequired: item.isRequired,
             sectionName: item.sectionName,
             actividad: item.itemType === 'ACTIVITY' ? (actividadPorId.get(item.itemId) ?? null) : null,
             aprobado,
+            yaNoSeExige,
           };
         }),
       };

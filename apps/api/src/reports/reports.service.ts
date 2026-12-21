@@ -20,6 +20,10 @@ import {
 } from './expirations.js';
 import { libroDeEjecucionDeActividad, libroDeEjecucionGeneral } from './execution-xlsx.js';
 import { loQueCuentaHoy } from './intentos-vigentes.js';
+import { motivoSiNoLaCumplio } from '../offerings/quien-falta.js';
+import { queSeExige } from '../offerings/cierre-de-la-jornada.js';
+import { formatCalendarDate, toBogotaDate } from '../assignments/due-date.js';
+import { maximoDeIntentos } from '../learning/maximo-de-intentos.js';
 
 @Injectable()
 export class ReportsService {
@@ -117,13 +121,47 @@ export class ReportsService {
         // cuentan de los que hizo en un examen que ya no cursa (ver `intentos-vigentes.ts`).
         activityVersionId: true,
         scoreSnapshot: true,
-        activityVersion: { select: { versionNumber: true } },
+        activityVersion: { select: { versionNumber: true, maxAttempts: true, issuesCertificate: true } },
+        // Bloqueada por intentos agotados, y los de mas que se le dieron: para decir «3 de 3».
+        blockedAt: true,
+        extraAttempts: true,
         // EN QUE CONVOCATORIA esta: una formacion puede tener varias (la permanente y jornadas), y
         // la fila dice de cual sale lo que enseña.
-        offering: { select: { id: true, code: true, kind: true, scheduledDate: true } },
+        offering: { select: { id: true, code: true, kind: true, scheduledDate: true, status: true, modality: true, completionRequirement: true } },
+        enrolledAt: true,
       },
     });
     const enrollmentIds = inscripciones.map((fila) => fila.id);
+    /*
+      QUE LE PASO EN SU JORNADA (2026-12-20, #219): «No asistio el 4 dic», «Justifico su falta», «Se
+      cancelo su jornada». Seguimiento decia «Atrasada» o «Sin empezar» y no por que; la razon estaba
+      solo en la pantalla del aprendiz y en la de convocar. Misma regla que esas dos.
+    */
+    const asistenciasDeInscritos = await this.prisma.scoped.attendanceRecord.findMany({
+      where: { userId: { in: userIds }, offeringId: { in: [...new Set(inscripciones.map((fila) => fila.offering?.id).filter((x): x is string => !!x))] } },
+      select: { userId: true, offeringId: true, status: true },
+    });
+    const asistenciaDe = new Map(asistenciasDeInscritos.map((fila) => [`${fila.offeringId}:${fila.userId}`, fila.status]));
+    const hoyCivil = formatCalendarDate(toBogotaDate(new Date()));
+    const queLePaso = (inscripcion: (typeof inscripciones)[number] | null) => {
+      if (!inscripcion?.offering) return null;
+      const o = inscripcion.offering;
+      const fecha = o.scheduledDate ? o.scheduledDate.toISOString().slice(0, 10) : null;
+      const motivo = motivoSiNoLaCumplio(
+        {
+          offeringId: o.id,
+          status: inscripcion.status,
+          offeringStatus: o.status,
+          offeringKind: o.kind,
+          fecha,
+          exigeAsistencia: queSeExige(o) !== 'CONTENT',
+          asistencia: asistenciaDe.get(`${o.id}:${inscripcion.userId}`) ?? null,
+          enrolledAt: inscripcion.enrolledAt,
+        },
+        hoyCivil,
+      );
+      return motivo ? { motivo, fecha } : null;
+    };
 
     const [intentos, encuestas, evaluaciones, certificados, autoservicio] = await Promise.all([
       this.prisma.scoped.attempt.findMany({
@@ -234,6 +272,36 @@ export class ReportsService {
       }
     }
 
+    /*
+      LO QUE PIDE ATENCION SIN FILTRAR (2026-12-21, #221). Dos datos que la tabla no decia:
+      - INTENTOS AGOTADOS, con su maximo real («3 de 3»): la misma cuenta que la ficha de la persona
+        (`maximoDeIntentos`). Solo para las bloqueadas, que son pocas y las unicas donde importa.
+      - CONSTANCIA QUE DEBIA EMITIRSE Y NO ESTA: terminada, su version emite constancia y no es modulo
+        de un programa publicado (ahi la constancia es la del programa). Un hueco aqui es un papel que
+        le falta a alguien en su expediente.
+    */
+    const maximoPorInscripcion = new Map<string, number>();
+    for (const inscripcion of inscripciones) {
+      if (!inscripcion.blockedAt) continue;
+      const examen = (intentosPorInscripcion.get(inscripcion.id) ?? [])[0]?.assessmentId ?? null;
+      maximoPorInscripcion.set(
+        inscripcion.id,
+        examen
+          ? await maximoDeIntentos(this.prisma.scoped, {
+              activityId,
+              assessmentId: examen,
+              maximoDeSuVersion: inscripcion.activityVersion.maxAttempts,
+              extra: inscripcion.extraAttempts,
+            })
+          : inscripcion.activityVersion.maxAttempts + inscripcion.extraAttempts,
+      );
+    }
+    const esModuloDeProgramaPublicado =
+      (await this.prisma.scoped.pathItem.findFirst({
+        where: { itemType: 'ACTIVITY', itemId: activityId, path: { status: 'PUBLISHED' } },
+        select: { id: true },
+      })) !== null;
+
     const items = vivas.map((fila) => {
       const inscripcion = inscripcionPorObligacion.get(fila.id) ?? null;
       const estado: EstadoEjecucion = resolverEstadoEjecucion({
@@ -271,6 +339,13 @@ export class ReportsService {
         // dice: una fila «sin empezar» que esconde diez intentos tambien engaña.
         reinicio: (inscripcion ? hoy?.reinicios.get(inscripcion.id) : undefined) ?? null,
         certificadoId: certificado && certificado.revokedAt === null ? certificado.id : null,
+        jornadaPerdida: queLePaso(inscripcion),
+        intentosMaximos: inscripcion?.blockedAt ? (maximoPorInscripcion.get(inscripcion.id) ?? null) : null,
+        faltaConstancia:
+          estado === 'TERMINADA' &&
+          !!inscripcion?.activityVersion.issuesCertificate &&
+          !esModuloDeProgramaPublicado &&
+          !(certificado && certificado.revokedAt === null),
       };
     });
 

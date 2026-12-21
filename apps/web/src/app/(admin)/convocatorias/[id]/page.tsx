@@ -25,6 +25,8 @@ import { ApiError, motivoDelError } from '@/lib/api';
 import {
   adjustProjected,
   cancelOffering,
+  getAlCancelar,
+  type AlCancelar,
   deleteOffering,
   duplicateOffering,
   completeOffering,
@@ -577,6 +579,14 @@ export default function ConvocatoriaDetallePage() {
   const [convocarAlPublicar, setConvocarAlPublicar] = useState(true);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
+  const [alCancelar, setAlCancelar] = useState<AlCancelar | null>(null);
+  const [eximirAlCancelar, setEximirAlCancelar] = useState(false);
+  useEffect(() => {
+    if (!cancelOpen) return;
+    setAlCancelar(null);
+    setEximirAlCancelar(false);
+    void getAlCancelar(id).then(setAlCancelar).catch(() => setAlCancelar(null));
+  }, [cancelOpen, id]);
   const [migrateOpen, setMigrateOpen] = useState(false);
   const [migrateReason, setMigrateReason] = useState('');
 
@@ -705,7 +715,7 @@ export default function ConvocatoriaDetallePage() {
   const cancel = async () => {
     setBusy(true);
     try {
-      const result = await cancelOffering(id, cancelReason);
+      const result = await cancelOffering(id, cancelReason, eximirAlCancelar);
       showToast(
         result.executed
           ? { kind: 'success', title: 'Convocatoria cancelada' }
@@ -2333,9 +2343,59 @@ export default function ConvocatoriaDetallePage() {
           </div>
         }
       >
-        <Field htmlFor="c-reason" label="Motivo" required hint="Mínimo 10 caracteres. Queda registrado.">
-          <Input id="c-reason" value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} maxLength={500} />
-        </Field>
+        <div className="space-y-4">
+          <Field htmlFor="c-reason" label="Motivo" required hint="Mínimo 10 caracteres. Queda registrado.">
+            <Input id="c-reason" value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} maxLength={500} />
+          </Field>
+          {/*
+            QUE PASA CON LA GENTE, ANTES DE PULSAR (2026-12-20). Cancelar quita la fecha, no la
+            exigencia: quien la debe por Quiénes o a mano la sigue debiendo. Se dice aquí, con la
+            salida al lado, para que nadie quede pendiente para siempre sin que lo decida alguien.
+          */}
+          {alCancelar && alCancelar.citados > 0 ? (
+            <div className="space-y-2 rounded-lg border border-line bg-paper px-3.5 py-3 text-sm text-ink-700">
+              <p>
+                <strong className="font-medium text-ink-900">
+                  {alCancelar.citados === 1 ? '1 persona citada' : `${alCancelar.citados} personas citadas`}
+                </strong>{' '}
+                recibirán el aviso de la cancelación.
+              </p>
+              {alCancelar.seLesRetira > 0 ? (
+                <p>
+                  A {alCancelar.seLesRetira === 1 ? '1 se le retira' : `${alCancelar.seLesRetira} se les retira`} la obligación: nació del plan para esta jornada.
+                </p>
+              ) : null}
+              {alCancelar.quedanDebiendo > 0 ? (
+                <>
+                  <p>
+                    <strong className="font-medium text-warn">
+                      {alCancelar.quedanDebiendo === 1 ? '1 la sigue debiendo' : `${alCancelar.quedanDebiendo} la siguen debiendo`}
+                    </strong>
+                    , porque se le exige por Quiénes o a mano.{' '}
+                    {alCancelar.otrasJornadasAbiertas > 0
+                      ? `Hay ${alCancelar.otrasJornadasAbiertas === 1 ? 'otra jornada abierta' : `${alCancelar.otrasJornadasAbiertas} jornadas abiertas`} donde pueden hacerla.`
+                      : 'No hay otra jornada abierta: programa otra (quedarán en «Faltan por convocar») o exímelas.'}
+                  </p>
+                  <label className="flex items-start gap-2">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 accent-[var(--brand-primary)]"
+                      checked={eximirAlCancelar}
+                      onChange={(event) => setEximirAlCancelar(event.target.checked)}
+                    />
+                    <span>
+                      Eximirlas de la formación con este motivo
+                      <span className="block text-xs text-ink-500">
+                        Ya no la deberán: ni esta jornada ni ninguna otra. Úsalo solo si esta formación no se les va a dar más. Queda
+                        escrito quién y por qué.
+                      </span>
+                    </span>
+                  </label>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       </Drawer>
 
       {/* CERRAR, con lo que pasa despues dicho antes (2026-10-01). */}

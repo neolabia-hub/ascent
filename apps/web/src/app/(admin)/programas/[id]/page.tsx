@@ -438,6 +438,8 @@ export default function ProgramaDetailPage() {
     maxFallos: string;
   }>({ editingId: null, activityId: '', isRequired: true, sectionName: '', maxFallos: '1' });
   const [moduloError, setModuloError] = useState<string | null>(null);
+  /** La ventana de agregar o editar un modulo (2026-12-20). */
+  const [ventanaModulo, setVentanaModulo] = useState(false);
   /** Lo enciende quien necesita DOS reglas de cupo distintas. Apagado, el grupo no se pregunta. */
   const [separarEnGrupos, setSepararEnGrupos] = useState(false);
   /** Escribir un nombre nuevo en vez de elegir uno de los grupos que ya existen. */
@@ -476,6 +478,7 @@ export default function ProgramaDetailPage() {
       maxFallos: String(programa?.secciones.find((s) => s.name === item.sectionName)?.puedePerder ?? 1),
     });
     setModuloError(null);
+    setVentanaModulo(true);
   };
   const cancelarEdicionModulo = () => {
     setModuloForm({ editingId: null, activityId: '', isRequired: true, sectionName: '', maxFallos: '1' });
@@ -503,9 +506,11 @@ export default function ProgramaDetailPage() {
       } else {
         await addModule(id, { activityId: moduloForm.activityId, ...cuerpo });
       }
+      const eraEdicion = moduloForm.editingId !== null;
       cancelarEdicionModulo();
+      setVentanaModulo(false);
       await load();
-      showToast({ kind: 'success', title: moduloForm.editingId ? 'Módulo actualizado' : 'Módulo agregado' });
+      showToast({ kind: 'success', title: eraEdicion ? 'Módulo actualizado' : 'Módulo agregado' });
     } catch (error) {
       const mensajes: Record<string, string> = {
         MODULE_ALREADY_IN_PROGRAM: 'Esa formación ya es un módulo de este programa.',
@@ -1442,11 +1447,25 @@ export default function ProgramaDetailPage() {
             </div>
           )}
 
-          <div className="card p-5">
-            <h3 className="font-display text-sm font-semibold text-ink-900">
-              {moduloForm.editingId ? 'Editar módulo' : 'Agregar módulo'}
-            </h3>
-            <div className="mt-4 space-y-4">
+          {/*
+            AGREGAR Y EDITAR, EN UNA VENTANA (2026-12-20, pedido del cliente). Era un formulario fijo
+            debajo de la lista: editar un modulo de arriba obligaba a bajar a buscarlo, y no se veia
+            que modulo se estaba editando. En una ventana se abre donde se pulsa y se cierra al guardar.
+          */}
+          <Button variant="outline" onClick={() => { cancelarEdicionModulo(); setVentanaModulo(true); }}>
+            <Plus size={16} />
+            Agregar módulo
+          </Button>
+          <Modal
+            open={ventanaModulo}
+            onOpenChange={(abierta) => {
+              if (!abierta) cancelarEdicionModulo();
+              setVentanaModulo(abierta);
+            }}
+            title={moduloForm.editingId ? 'Editar módulo' : 'Agregar módulo'}
+            icon={Layers}
+          >
+            <div className="space-y-4">
               {!moduloForm.editingId ? (
                 <Field htmlFor="m-activity" label="Formación" required>
                   <Select
@@ -1617,19 +1636,16 @@ export default function ProgramaDetailPage() {
                 </p>
               ) : null}
 
-              <div className="flex gap-2">
-                {moduloForm.editingId ? (
-                  <Button variant="ghost" onClick={cancelarEdicionModulo} disabled={busy}>
-                    Cancelar
-                  </Button>
-                ) : null}
-                <Button className="flex-1" onClick={() => void guardarModulo()} loading={busy} disabled={!puedeGuardarModulo}>
-                  <Plus size={16} />
+              <div className="flex justify-end gap-2">
+                <Button variant="ghost" onClick={() => { cancelarEdicionModulo(); setVentanaModulo(false); }} disabled={busy}>
+                  Cancelar
+                </Button>
+                <Button onClick={() => void guardarModulo()} loading={busy} disabled={!puedeGuardarModulo}>
                   {moduloForm.editingId ? 'Guardar cambios' : 'Agregar módulo'}
                 </Button>
               </div>
             </div>
-          </div>
+          </Modal>
         </section>
 
         {/* ─────────────────────────── Asignar a una audiencia ─────────────────────────── */}

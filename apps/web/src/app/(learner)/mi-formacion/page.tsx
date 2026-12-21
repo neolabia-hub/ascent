@@ -260,7 +260,7 @@ function ProgramsList({ items }: { items: MyProgram[] | null }) {
             <div>
               <h3 className="font-display text-base font-semibold leading-snug text-ink-900">{program.name}</h3>
               <p className="mt-1 text-sm text-ink-500">
-                {program.description || `${program.modulos.filter((m) => m.aprobado).length} de ${program.modulos.length} módulos aprobados`}
+                {program.description || `${program.modulos.filter((m) => m.aprobado && !m.yaNoSeExige).length} de ${program.modulos.filter((m) => !m.yaNoSeExige).length} módulos aprobados`}
               </p>
             </div>
             <ProgressRing value={program.progressPct} size={44} />
@@ -278,10 +278,11 @@ function ProgramsList({ items }: { items: MyProgram[] | null }) {
                 ) : (
                   <Circle size={15} className="shrink-0 text-ink-300" strokeWidth={2} />
                 )}
-                <span className={cn(modulo.aprobado ? 'text-ink-700' : 'text-ink-500')}>
+                <span className={cn(modulo.aprobado ? 'text-ink-700' : 'text-ink-500', modulo.yaNoSeExige && 'line-through opacity-60')}>
                   {modulo.actividad?.name ?? '(módulo eliminado)'}
                   {!modulo.isRequired && modulo.sectionName ? ` · ${modulo.sectionName}` : ''}
                 </span>
+                {modulo.yaNoSeExige ? <span className="text-xs text-ink-500">· ya no se te exige</span> : null}
               </li>
             ))}
           </ul>

@@ -1,6 +1,6 @@
 'use client';
 
-import { Activity, ArrowLeft, Award, CalendarClock, ChevronRight, Download, Layers, PieChart, Search } from 'lucide-react';
+import { Activity, ArrowLeft, CalendarClock, CalendarPlus, ChevronRight, Download, Layers, ListChecks, PieChart, Search, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -38,6 +38,9 @@ import { Evolucion } from '@/components/modules/admin/evolucion';
 import { Vencimientos } from '@/components/modules/admin/vencimientos';
 import { motivoDelError } from '@/lib/api';
 import { usePaginacion } from '@/components/ui/use-paginacion';
+import { AccionesDePersona, CitarAJornada, puedeCitarse, puedeEximirse, quienesQuedanFuera } from '@/components/modules/admin/acciones-de-seguimiento';
+import { EximirObligacion } from '@/components/modules/admin/eximir-obligacion';
+import { waiveAssignment } from '@/lib/delivery-api';
 
 /**
  * SEGUIMIENTO DE LA EJECUCION (Decision #122).
@@ -562,6 +565,11 @@ function VistaEjecucion() {
           {filtro ? `Con ${ESTADOS[filtro].label.toLowerCase()}` : 'Por formación'}
           <span className="ml-2 text-sm font-normal text-ink-500">{filtradas.length}</span>
         </h2>
+        {/*
+          FILTRO Y BUSCADOR JUNTOS, A LA DERECHA (2026-12-20). Con tres piezas en una fila repartida, el
+          selector caia en medio, separado del buscador con el que trabaja; ahora van en un grupo.
+        */}
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
         <Select aria-label="Qué mirar" className="w-full sm:w-64" value={tipo} onChange={(evento) => setTipo(evento.target.value)}>
           <optgroup label="Qué mirar">
             {FAMILIAS_A_MIRAR.map((f) => (
@@ -580,7 +588,7 @@ function VistaEjecucion() {
             </optgroup>
           ) : null}
         </Select>
-        <div className="relative min-w-[240px] flex-1 sm:max-w-xs">
+        <div className="relative w-full sm:w-72">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-300"
             strokeWidth={1.75}
@@ -592,6 +600,7 @@ function VistaEjecucion() {
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
           />
+        </div>
         </div>
       </div>
 
@@ -693,11 +702,44 @@ function DetalleFormacion({
     }
   };
 
-  useEffect(() => {
+  const cargar = useCallback(() => {
     void getEjecucionDeActividad(fila.activityId)
       .then(setDatos)
       .catch(() => setDatos({ items: [], resumen: vacio() }));
   }, [fila.activityId]);
+  useEffect(() => {
+    cargar();
+  }, [cargar]);
+
+  /*
+    EXIMIR A VARIAS DE UNA VEZ (2026-12-20, #218). El caso que lo pidio: una formacion que ya no se
+    va a dar y deja a medio grupo «Esperando». Se filtra, se marcan y se eximen con un solo motivo.
+  */
+  const can = useCan();
+  const puedeEximir = can('assignments:manage');
+  const puedeCitar = can('offerings:manage');
+  /*
+    LA SELECCION SE ENCIENDE A PROPOSITO (2026-12-20, #219). Una columna de casillas siempre a la
+    vista se leia como parte de los datos, y sobre filas que no admiten nada (terminadas) era ruido.
+    Ahora «Seleccionar» la abre, y solo llevan casilla las filas con algo que hacer.
+  */
+  const [seleccionando, setSeleccionando] = useState(false);
+  /** Por defecto, lo que pide atención primero; un clic en un título ordena por esa columna (#221). */
+  const [orden, setOrden] = useState<OrdenDePersonas>({ columna: 'estado', asc: true });
+  const [marcadas, setMarcadas] = useState<Set<string>>(new Set());
+  const [eximirVarias, setEximirVarias] = useState(false);
+  const [citarVarias, setCitarVarias] = useState(false);
+  const terminarSeleccion = () => {
+    setSeleccionando(false);
+    setMarcadas(new Set());
+  };
+  const alternar = (assignmentId: string) =>
+    setMarcadas((antes) => {
+      const despues = new Set(antes);
+      if (despues.has(assignmentId)) despues.delete(assignmentId);
+      else despues.add(assignmentId);
+      return despues;
+    });
 
   /*
     LAS CONVOCATORIAS DE ESTA FORMACION, sacadas de lo que la gente curso (2026-10-06). Tambien las
@@ -726,7 +768,7 @@ function DetalleFormacion({
       const enEsa = persona.historial.find((ciclo) => ciclo.convocatoriaId === convocatoria);
       return enEsa ? [{ ...persona, ...enEsa }] : [];
     });
-    return base.filter((persona) => {
+    const filtradas = base.filter((persona) => {
       if (filtro && persona.estado !== filtro) return false;
       if (!texto) return true;
       return (
@@ -735,9 +777,19 @@ function DetalleFormacion({
         (persona.area ?? '').toLowerCase().includes(texto)
       );
     });
-  }, [datos, filtro, busqueda, convocatoria]);
+    return ordenarPersonas(filtradas, orden);
+  }, [datos, filtro, busqueda, convocatoria, orden]);
 
   const { visibles: personasVisibles, paginador: paginadorPersonas } = usePaginacion(personas);
+  const seleccionable = (p: FilaPersona) => (puedeEximir && puedeEximirse(p)) || (puedeCitar && puedeCitarse(p));
+  const seleccionables = personas.filter(seleccionable);
+  const todasMarcadas = seleccionables.length > 0 && seleccionables.every((p) => marcadas.has(p.assignmentId));
+  const lasMarcadas = (datos?.items ?? []).filter((p) => marcadas.has(p.assignmentId));
+  const aEximir = puedeEximir ? lasMarcadas.filter(puedeEximirse) : [];
+  const aCitar = puedeCitar ? lasMarcadas.filter(puedeCitarse) : [];
+  const cuantas = (n: number) => (n === 1 ? '1 persona' : `${n} personas`);
+  const fueraDeCitar = quienesQuedanFuera(lasMarcadas, 'citar');
+  const fueraDeEximir = quienesQuedanFuera(lasMarcadas, 'eximir');
 
   return (
     <div>
@@ -801,32 +853,143 @@ function DetalleFormacion({
                 onChange={(e) => setBusqueda(e.target.value)}
               />
             </div>
+            {(puedeEximir || puedeCitar) && !seleccionando ? (
+              <button
+                type="button"
+                onClick={() => setSeleccionando(true)}
+                disabled={seleccionables.length === 0}
+                aria-label="Seleccionar"
+                title="Seleccionar a varias para citarlas o eximirlas"
+                className="focus-ring flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-line bg-surface text-ink-500 shadow-card transition-colors duration-150 hover:text-ink-900 disabled:opacity-45"
+              >
+                <ListChecks size={18} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            ) : null}
             </div>
           </div>
+
+          {seleccionando ? (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-paper px-3.5 py-2.5 text-sm">
+              <span className="flex items-center gap-2 text-ink-700">
+                {/* Salir de la seleccion: una X al principio, como al cerrar cualquier modo. */}
+                <button
+                  type="button"
+                  onClick={terminarSeleccion}
+                  aria-label="Salir de la selección"
+                  title="Salir de la selección"
+                  className="focus-ring flex h-8 w-8 items-center justify-center rounded-full text-ink-500 transition-colors duration-150 hover:bg-surface hover:text-ink-900"
+                >
+                  <X size={16} strokeWidth={2} aria-hidden="true" />
+                </button>
+                {marcadas.size === 0 ? 'Marca a quienes quieras citar o eximir' : `${cuantas(marcadas.size)} marcada${marcadas.size === 1 ? '' : 's'}`}
+              </span>
+              <span className="flex flex-wrap gap-2">
+                {puedeCitar ? (
+                  <Button variant="outline" size="sm" disabled={aCitar.length === 0} onClick={() => setCitarVarias(true)}>
+                    <CalendarPlus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                    Citar a otra jornada{aCitar.length > 0 ? ` (${aCitar.length})` : ''}
+                  </Button>
+                ) : null}
+                {puedeEximir ? (
+                  <Button size="sm" disabled={aEximir.length === 0} onClick={() => setEximirVarias(true)}>
+                    Eximir{aEximir.length > 0 ? ` (${aEximir.length})` : ''}
+                  </Button>
+                ) : null}
+              </span>
+              {/*
+                A QUIEN NO LE LLEGA CADA ACCION, Y POR QUE (2026-12-20). Con varias marcadas, el numero
+                del boton dice a cuantas alcanza; esto dice quienes se quedan fuera y que hacer con ellas.
+              */}
+              {marcadas.size > 0 && ((puedeCitar && fueraDeCitar) || (puedeEximir && fueraDeEximir)) ? (
+                <div className="w-full space-y-0.5 border-t border-line pt-2 text-xs text-ink-500">
+                  {puedeCitar && fueraDeCitar ? <p>Citar no les llega a: {fueraDeCitar}.</p> : null}
+                  {puedeEximir && fueraDeEximir ? <p>Eximir no les llega a: {fueraDeEximir}.</p> : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <EximirObligacion
+            open={eximirVarias}
+            onOpenChange={setEximirVarias}
+            personName={cuantas(aEximir.length)}
+            activityName={fila.activityName}
+            onConfirm={async (motivo) => {
+              let fallidas = 0;
+              for (const persona of aEximir) {
+                try {
+                  await waiveAssignment(persona.assignmentId, motivo);
+                } catch {
+                  fallidas += 1;
+                }
+              }
+              showToast(
+                fallidas === 0
+                  ? { kind: 'success', title: aEximir.length === 1 ? 'Eximida' : `${aEximir.length} eximidas` }
+                  : { kind: 'danger', title: `${fallidas} no se pudieron eximir`, description: 'Las demás quedaron eximidas.' },
+              );
+              setEximirVarias(false);
+              terminarSeleccion();
+              cargar();
+            }}
+          />
+          <CitarAJornada
+            open={citarVarias}
+            onOpenChange={setCitarVarias}
+            personas={aCitar.map((p) => ({ userId: p.userId, fullName: p.fullName }))}
+            activityId={fila.activityId}
+            onHecho={() => {
+              setCitarVarias(false);
+              terminarSeleccion();
+              cargar();
+            }}
+          />
 
           <div className="card mt-3 overflow-x-auto">
             <Table>
               <THead>
                 <Tr>
-                  <Th>Nombre</Th>
-                  <Th>Area</Th>
-                  <Th>Estado</Th>
-                  <Th>Vence</Th>
-                  <Th>Intentos</Th>
-                  <Th>Nota</Th>
+                  {seleccionando ? (
+                    <Th>
+                      <input
+                        type="checkbox"
+                        aria-label="Marcar a todas"
+                        className="h-4 w-4 accent-[var(--brand-primary)]"
+                        checked={todasMarcadas}
+                        onChange={() => setMarcadas(todasMarcadas ? new Set() : new Set(seleccionables.map((p) => p.assignmentId)))}
+                      />
+                    </Th>
+                  ) : null}
+                  <ThOrden columna="nombre" orden={orden} onOrdenar={setOrden}>Nombre</ThOrden>
+                  <Th>Área</Th>
+                  <ThOrden columna="estado" orden={orden} onOrdenar={setOrden}>Estado</ThOrden>
+                  <ThOrden columna="vence" orden={orden} onOrdenar={setOrden}>Vence</ThOrden>
+                  <ThOrden columna="intentos" orden={orden} onOrdenar={setOrden}>Intentos</ThOrden>
+                  <ThOrden columna="nota" orden={orden} onOrdenar={setOrden}>Nota</ThOrden>
                   <Th>Encuesta</Th>
-                  <Th>Constancia</Th>
+                  <ThOrden columna="constancia" orden={orden} onOrdenar={setOrden}>Constancia</ThOrden>
+                  <Th><span className="sr-only">Acciones</span></Th>
                 </Tr>
               </THead>
               <TBody>
                 {personas.length === 0 ? (
                   <Tr>
-                    <Td colSpan={8}>
+                    <Td colSpan={seleccionando ? 10 : 9}>
                       <p className="py-8 text-center text-sm text-ink-300">Nadie en este filtro.</p>
                     </Td>
                   </Tr>
                 ) : (
-                  personasVisibles.map((persona) => <FilaPersonaTabla key={persona.assignmentId} persona={persona} />)
+                  personasVisibles.map((persona) => (
+                    <FilaPersonaTabla
+                      key={persona.assignmentId}
+                      persona={persona}
+                      marca={
+                        seleccionando
+                          ? { marcada: marcadas.has(persona.assignmentId), habilitada: seleccionable(persona), alternar: () => alternar(persona.assignmentId) }
+                          : null
+                      }
+                      acciones={<AccionesDePersona persona={persona} activityId={fila.activityId} activityName={fila.activityName} onHecho={cargar} />}
+                    />
+                  ))
                 )}
               </TBody>
             </Table>
@@ -838,13 +1001,124 @@ function DetalleFormacion({
   );
 }
 
-function FilaPersonaTabla({ persona }: { persona: FilaPersona }) {
+/*
+  ORDENAR LA TABLA SIN FILTRAR (2026-12-21, #221). Lo pidio el usuario: ver a quien necesita algo
+  —mas intentos, su constancia, su nota— sin perder a los demas. Por defecto la tabla va por lo que
+  pide atencion: primero quien se quedo sin intentos, luego lo atrasado, lo que espera convocatoria,
+  lo sin empezar, lo en curso, las terminadas a las que les falta la constancia, y al final lo
+  cerrado. El titulo de cada columna se pulsa para ordenar por ella; otro clic invierte.
+*/
+type ColumnaOrdenable = 'nombre' | 'estado' | 'vence' | 'intentos' | 'nota' | 'constancia';
+type OrdenDePersonas = { columna: ColumnaOrdenable; asc: boolean };
+
+const ATENCION: Record<string, number> = {
+  REPROBADA: 0,
+  ATRASADA: 1,
+  ESPERANDO: 2,
+  SIN_EMPEZAR: 3,
+  EN_CURSO: 4,
+  NO_REALIZADA: 6,
+  TERMINADA: 7,
+  EXIMIDA: 8,
+};
+
+function ordenarPersonas(personas: FilaPersona[], orden: OrdenDePersonas): FilaPersona[] {
+  const valor = (p: FilaPersona): number | string => {
+    switch (orden.columna) {
+      case 'nombre':
+        return p.fullName.toLowerCase();
+      case 'estado':
+        // La terminada a la que le falta la constancia sube por encima de las cerradas.
+        return p.faltaConstancia ? 5 : (ATENCION[p.estado] ?? 9);
+      case 'vence':
+        return p.dueAt ? new Date(p.dueAt).getTime() : Number.MAX_SAFE_INTEGER;
+      case 'intentos':
+        // Los agotados primero, despues por cuantos lleva.
+        return (p.intentosMaximos ? 1000 : 0) + p.intentos;
+      case 'nota':
+        return p.mejorNota ?? -1;
+      case 'constancia':
+        return p.faltaConstancia ? 0 : p.certificadoId ? 2 : p.estado === 'TERMINADA' ? 3 : 1;
+    }
+  };
+  // En intentos y nota, el primer clic pone arriba lo mas alto (agotados, mejor nota).
+  const alReves = orden.columna === 'intentos' || orden.columna === 'nota';
+  const signo = (orden.asc ? 1 : -1) * (alReves ? -1 : 1);
+  return [...personas].sort((a, b) => {
+    const va = valor(a);
+    const vb = valor(b);
+    const cmp = typeof va === 'string' && typeof vb === 'string' ? va.localeCompare(vb, 'es') : (va as number) - (vb as number);
+    if (cmp !== 0) return cmp * signo;
+    // Empate: la que vence antes, y despues por nombre.
+    const fa = a.dueAt ? new Date(a.dueAt).getTime() : Number.MAX_SAFE_INTEGER;
+    const fb = b.dueAt ? new Date(b.dueAt).getTime() : Number.MAX_SAFE_INTEGER;
+    return fa - fb || a.fullName.localeCompare(b.fullName, 'es');
+  });
+}
+
+function ThOrden({
+  columna,
+  orden,
+  onOrdenar,
+  children,
+}: {
+  columna: ColumnaOrdenable;
+  orden: OrdenDePersonas;
+  onOrdenar: (orden: OrdenDePersonas) => void;
+  children: React.ReactNode;
+}) {
+  const activa = orden.columna === columna;
+  return (
+    <Th aria-sort={activa ? (orden.asc ? 'ascending' : 'descending') : 'none'}>
+      <button
+        type="button"
+        onClick={() => onOrdenar({ columna, asc: activa ? !orden.asc : true })}
+        // Un boton no hereda las mayusculas del titulo de la tabla: se las pone el mismo, para que los
+        // titulos ordenables y los demas se lean igual (2026-12-21).
+        className={cn(
+          'focus-ring inline-flex items-center gap-1 rounded text-xs font-semibold uppercase tracking-[0.04em] hover:text-ink-900',
+          activa && 'text-ink-900',
+        )}
+        title={`Ordenar por ${String(children).toLowerCase()}`}
+      >
+        {children}
+        {activa ? (
+          <ChevronRight size={12} className={cn('transition-transform', orden.asc ? 'rotate-90' : '-rotate-90')} aria-hidden="true" />
+        ) : null}
+      </button>
+    </Th>
+  );
+}
+
+function FilaPersonaTabla({
+  persona,
+  marca = null,
+  acciones = null,
+}: {
+  persona: FilaPersona;
+  marca?: { marcada: boolean; habilitada: boolean; alternar: () => void } | null;
+  acciones?: React.ReactNode;
+}) {
   const [bajando, setBajando] = useState(false);
   const [verCiclos, setVerCiclos] = useState(false);
 
   return (
     <>
     <Tr>
+      {marca ? (
+        <Td>
+          {/* Sin nada que hacer con ella (terminada, eximida), sin casilla: una apagada solo estorba. */}
+          {marca.habilitada ? (
+            <input
+              type="checkbox"
+              aria-label={`Marcar a ${persona.fullName}`}
+              className="h-4 w-4 accent-[var(--brand-primary)]"
+              checked={marca.marcada}
+              onChange={marca.alternar}
+            />
+          ) : null}
+        </Td>
+      ) : null}
       <Td>
         <p className="flex items-center gap-1.5 font-medium text-ink-900">
           {/*
@@ -924,6 +1198,9 @@ function FilaPersonaTabla({ persona }: { persona: FilaPersona }) {
           saber en cual esta. Va aqui y no en una columna propia porque la tabla ya tenia ocho: su
           nombre, pequeño, que al pulsarlo abre la convocatoria; la clase y la fecha, al pasar el cursor.
         */}
+        {persona.jornadaPerdida ? (
+          <p className="mt-0.5 text-xs font-medium text-warn">{textoDeJornadaPerdida(persona.jornadaPerdida)}</p>
+        ) : null}
         <EnlaceDeConvocatoria nombre={persona.convocatoria} id={persona.convocatoriaId} />
       </Td>
       <Td>
@@ -938,7 +1215,15 @@ function FilaPersonaTabla({ persona }: { persona: FilaPersona }) {
         </span>
       </Td>
       <Td>
-        <span className="text-sm tabular-nums text-ink-700">{persona.intentos > 0 ? persona.intentos : '—'}</span>
+        {/* Agotados: «3 de 3» en rojo, para verlo sin filtrar (2026-12-21, #221). */}
+        {persona.intentosMaximos ? (
+          <span className="whitespace-nowrap text-sm font-medium tabular-nums text-danger" title="Se le acabaron los intentos: dale uno más desde su menú">
+            {persona.intentos} de {persona.intentosMaximos}
+            <span className="block text-[11px] font-normal">agotados</span>
+          </span>
+        ) : (
+          <span className="text-sm tabular-nums text-ink-700">{persona.intentos > 0 ? persona.intentos : '—'}</span>
+        )}
       </Td>
       <Td>
         {/* `null` no es cero: es que no hubo examen. Un 0% diria que lo fallo entero. */}
@@ -978,16 +1263,27 @@ function FilaPersonaTabla({ persona }: { persona: FilaPersona }) {
           >
             <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           </Button>
+        ) : persona.faltaConstancia ? (
+          /*
+            DEBIA EMITIRSE Y NO ESTA (2026-12-21, #221). Antes salia el mismo icono gris que «no
+            entrega», y escondia justo el caso que importa: un papel que le falta a alguien.
+          */
+          <span
+            className="inline-flex whitespace-nowrap rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn"
+            title="Debía emitirse y no está. Revisa que haya una plantilla de constancia activa."
+          >
+            Falta
+          </span>
         ) : persona.estado === 'TERMINADA' ? (
-          // Terminada y sin constancia no es un error: esta formacion puede no acreditar. Se dice
-          // con un icono apagado en vez de con un hueco, que se leeria como que falta algo.
-          <span title="Esta formación no entrega constancia">
-            <Award className="h-4 w-4 text-ink-300" strokeWidth={1.75} aria-hidden="true" />
+          // Terminada y su formacion no acredita: no es un error. Dicho en palabras, no con un icono.
+          <span className="whitespace-nowrap text-xs text-ink-500" title="Esta formación no entrega constancia">
+            No entrega
           </span>
         ) : (
           <span className="text-sm text-ink-300">—</span>
         )}
       </Td>
+      <Td>{acciones}</Td>
     </Tr>
     {/*
       LOS CICLOS, COMO FILAS DE LA MISMA TABLA (2026-10-06). El «2×» que habia no decia que era ni
@@ -1003,6 +1299,7 @@ function FilaPersonaTabla({ persona }: { persona: FilaPersona }) {
             ciclo={ciclo}
             nombre={persona.fullName}
             esElDeHoy={ciclo.assignmentId === persona.assignmentId}
+            conMarca={!!marca}
           />
         ))
       : null}
@@ -1011,13 +1308,14 @@ function FilaPersonaTabla({ persona }: { persona: FilaPersona }) {
 }
 
 /** Una vuelta de la formacion para una persona, alineada con las columnas de la tabla. */
-function FilaDeCiclo({ ciclo, nombre, esElDeHoy }: { ciclo: CicloDePersona; nombre: string; esElDeHoy: boolean }) {
+function FilaDeCiclo({ ciclo, nombre, esElDeHoy, conMarca = false }: { ciclo: CicloDePersona; nombre: string; esElDeHoy: boolean; conMarca?: boolean }) {
   const [bajando, setBajando] = useState(false);
   const fecha = (valor: string) =>
     new Date(valor).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: '2-digit' });
 
   return (
     <Tr className="bg-paper hover:bg-paper">
+      {conMarca ? <Td /> : null}
       <Td>
         <p className="flex items-center gap-1.5 whitespace-nowrap pl-5 text-sm font-medium text-ink-700">
           Ciclo {ciclo.cycleNumber}
@@ -1084,11 +1382,37 @@ function FilaDeCiclo({ ciclo, nombre, esElDeHoy }: { ciclo: CicloDePersona; nomb
           <span className="text-sm text-ink-300">—</span>
         )}
       </Td>
+      <Td />
     </Tr>
   );
 }
 
 /** El nombre de la convocatoria, pequeño y bajo el estado, que abre la convocatoria. Sin ella, nada. */
+/**
+ * QUE LE PASO EN SU JORNADA, en una frase (2026-12-20, #219). Seguimiento decia «Atrasada» o «Sin
+ * empezar» y no por que: la razon solo la veian el aprendiz y la pantalla de convocar.
+ */
+function textoDeJornadaPerdida(j: NonNullable<FilaPersona['jornadaPerdida']>): string {
+  const dia = j.fecha
+    ? new Date(`${j.fecha}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })
+    : null;
+  const el = dia ? ` el ${dia}` : '';
+  switch (j.motivo) {
+    case 'AUSENTE':
+      return `No asistió${el}`;
+    case 'JUSTIFICADA':
+      return `Justificó su falta${el}`;
+    case 'SIN_MARCAR':
+      return `No consta su asistencia${el}`;
+    case 'ASISTIO_SIN_TERMINAR':
+      return `Asistió${el}, le falta terminar`;
+    case 'REPROBO':
+      return 'Reprobó';
+    case 'CANCELADA':
+      return `Se canceló su jornada${el}`;
+  }
+}
+
 function EnlaceDeConvocatoria({ nombre, id }: { nombre: string | null; id: string | null }) {
   if (!nombre || !id) return null;
   return (

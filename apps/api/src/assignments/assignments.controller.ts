@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import {
   audienceRuleSchema,
   createAssignmentRuleSchema,
@@ -175,6 +175,16 @@ export class AssignmentsController {
     const input = createAssignmentSchema.parse(body);
     await this.assignments.exigirAlcance(actor, { activityId: input.targetId });
     return this.assignments.createManual(actor, input);
+  }
+
+  @Post('assignments/:id/volver-a-exigir')
+  @RequirePermissions('assignments:manage')
+  async volverAExigir(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const motivo = typeof (body as { motivo?: unknown })?.motivo === 'string' ? (body as { motivo: string }).motivo.trim() : '';
+    if (motivo.length < 10 || motivo.length > 500) {
+      throw new BadRequestException({ code: 'VALIDATION_ERROR', message: 'Escribe el motivo (mínimo 10 caracteres).' });
+    }
+    return this.assignments.volverAExigir(actor, id, motivo);
   }
 
   @Post('assignments/:id/waive')

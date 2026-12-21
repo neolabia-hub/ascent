@@ -72,9 +72,11 @@ export default function LearnerProgramPage() {
     );
   }
 
-  const aprobados = programa.modulos.filter((m) => m.aprobado).length;
-  const pct = programa.modulos.length === 0 ? 0 : Math.round((aprobados / programa.modulos.length) * 100);
-  const siguiente = programa.modulos.find((m) => !m.aprobado) ?? null;
+  // Los que ya no se le exigen no cuentan: ni en el «X de Y» ni como siguiente (2026-12-20).
+  const exigidos = programa.modulos.filter((m) => !m.yaNoSeExige);
+  const aprobados = exigidos.filter((m) => m.aprobado).length;
+  const pct = exigidos.length === 0 ? 0 : Math.round((aprobados / exigidos.length) * 100);
+  const siguiente = exigidos.find((m) => !m.aprobado) ?? null;
   const terminado = programa.estado === 'COMPLETED';
 
   return (
@@ -102,7 +104,7 @@ export default function LearnerProgramPage() {
             <ProgressRing value={pct} size={64} pulse={pct === 100} />
             <div className="min-w-0">
               <p className="font-display text-base font-semibold text-ink-900">
-                {aprobados} de {programa.modulos.length} {programa.modulos.length === 1 ? 'módulo' : 'módulos'}
+                {aprobados} de {exigidos.length} {exigidos.length === 1 ? 'módulo' : 'módulos'}
               </p>
               <p className="mt-0.5 text-sm text-ink-500">
                 {/*
@@ -152,6 +154,7 @@ function ModuloFila({ modulo, indice, esSiguiente }: { modulo: MyProgramModule; 
       className={cn(
         'flex w-full items-center gap-3 rounded-lg border bg-surface p-4 text-left transition-shadow duration-150 ease-pulse',
         esSiguiente ? 'border-primary shadow-card' : 'border-line hover:shadow-card',
+        modulo.yaNoSeExige && 'border-dashed opacity-60 hover:shadow-none',
       )}
     >
       <span
@@ -169,7 +172,11 @@ function ModuloFila({ modulo, indice, esSiguiente }: { modulo: MyProgramModule; 
         <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-ink-500">
           <span className="inline-flex items-center gap-1.5">
             <Layers className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            {modulo.isRequired ? 'Obligatorio' : `Opcional${modulo.sectionName ? ` · ${modulo.sectionName}` : ''}`}
+            {modulo.yaNoSeExige
+              ? 'Ya no se te exige'
+              : modulo.isRequired
+                ? 'Obligatorio'
+                : `Opcional${modulo.sectionName ? ` · ${modulo.sectionName}` : ''}`}
           </span>
         </span>
       </span>
@@ -184,7 +191,7 @@ function ModuloFila({ modulo, indice, esSiguiente }: { modulo: MyProgramModule; 
 
   return (
     <li>
-      {modulo.actividad ? (
+      {modulo.actividad && !modulo.yaNoSeExige ? (
         <Link href={`/formacion/${modulo.actividad.id}`} className="focus-ring block">
           {contenido}
         </Link>

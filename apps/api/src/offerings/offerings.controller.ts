@@ -194,6 +194,13 @@ export class OfferingsController {
     );
   }
 
+  /** Lo que pasaria con la gente al cancelar: se dice ANTES de pulsar (2026-12-20). */
+  @Get(':id/al-cancelar')
+  @RequirePermissions('offerings:read')
+  alCancelar(@Param('id', ParseUUIDPipe) id: string) {
+    return this.offerings.alCancelar(id);
+  }
+
   @Post(':id/cancel')
   @RequirePermissions('offerings:manage')
   cancel(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
@@ -205,7 +212,7 @@ export class OfferingsController {
         entityType: APPROVAL_ENTITY_OFFERING,
         entityId: id,
         action: 'CANCEL_OFFERING',
-        payload: { intent: 'CANCEL', cancelledReason: input.cancelledReason },
+        payload: { intent: 'CANCEL', cancelledReason: input.cancelledReason, eximirQuienesQuedan: input.eximirQuienesQuedan },
         justification: input.cancelledReason,
       },
       () => this.offerings.cancel(actor, id, input),

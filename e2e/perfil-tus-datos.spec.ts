@@ -17,6 +17,10 @@ test.describe('Perfil: tus datos', () => {
     await loginAsAdmin(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/perfil');
+    // Que termine de cargar ANTES de tocar el formulario (2026-12-21): con el equipo cargado, los
+    // datos llegaban tarde, el formulario se volvia a dibujar y recuperaba la validacion del
+    // navegador que la prueba le quita mas abajo. Fallo dos veces en la corrida completa por eso.
+    await page.waitForLoadState('networkidle');
 
     const tarjeta = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Tus datos' }) });
     await expect(tarjeta).toBeVisible({ timeout: 20_000 });
@@ -34,7 +38,11 @@ test.describe('Perfil: tus datos', () => {
     const correoOriginal = await page.locator('#mi-correo').inputValue();
     await page.locator('#mi-correo').fill('no-es-un-correo');
     // El navegador validaria el type=email antes de enviar; se quita para ver la respuesta del servidor.
-    await page.locator('#mi-correo').evaluate((el) => el.setAttribute('type', 'text'));
+    // Y al formulario entero, no solo al campo: si se vuelve a dibujar, el campo recupera su tipo.
+    await page.locator('#mi-correo').evaluate((el) => {
+      el.setAttribute('type', 'text');
+      (el as HTMLInputElement).form?.setAttribute('novalidate', '');
+    });
     await tarjeta.getByRole('button', { name: 'Guardar' }).click();
     await expect(tarjeta.getByRole('alert')).toHaveText('Escribe un correo válido');
 

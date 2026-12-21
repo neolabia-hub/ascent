@@ -140,6 +140,11 @@ export interface NewOfferingDrawerProps {
    * cumplimiento de nadie. El plan ya lo resolvia por su lado; las demas pantallas no.
    */
   autoPlan?: boolean;
+  /**
+   * DESDE SEGUIMIENTO, PARA CITAR A UNAS PERSONAS CONCRETAS (2026-12-21, #221). Al publicar se cita
+   * solo a ellas, no a todos los que faltan: quien abrio esto eligio a quienes reprogramar.
+   */
+  citarSolo?: { userIds: string[]; texto: string };
   /** Se llama con la convocatoria ya creada. El mes viene null si no se pidio. */
   onCreated: (offering: OfferingDetail, plannedMonth: number | null, justification?: string) => Promise<void> | void;
   /** Las otras fechas para elegir creadas con la principal. Sin esto, solo se avisa de la principal. */
@@ -156,6 +161,7 @@ export function NewOfferingDrawer({
   autoPlan = false,
   onCreated,
   onOtraCreada,
+  citarSolo,
 }: NewOfferingDrawerProps) {
   const [justification, setJustification] = useState('');
   /** Los planes abiertos. Solo se buscan cuando `autoPlan`; el de la jornada sale de SU fecha. */
@@ -345,6 +351,16 @@ export function NewOfferingDrawer({
             const pub = await publishOffering(oferta.id, {});
             if (!pub.executed) {
               showToast({ kind: 'info', title: 'Creada y enviada a aprobación', description: 'Un administrador debe autorizar la publicación.' });
+            } else if (citarSolo && oferta.id === offering.id) {
+              // Solo a las marcadas en Seguimiento, sea del tipo que sea la jornada.
+              const r = await enrollOffering(oferta.id, { userIds: citarSolo.userIds });
+              showToast({
+                kind: r.sinCupo > 0 ? 'warning' : 'success',
+                title: `Publicada: ${r.enrolled} ${r.enrolled === 1 ? 'persona citada' : 'personas citadas'}`,
+                description: r.sinCupo > 0 ? `${r.sinCupo} sin cupo: programa otra jornada.` : undefined,
+              });
+            } else if (citarSolo) {
+              // Otras fechas creadas a la vez: quedan publicadas, sin citar a nadie.
             } else if (oferta.kind === 'EVENT' && !esDelPlan) {
               // Del plan: las obligaciones las crea el plan al aprobarse; se convoca despues.
               const r = await enrollOffering(oferta.id, { allAssigned: true });
@@ -393,7 +409,9 @@ export function NewOfferingDrawer({
       footer={
         <div className="space-y-2">
           <p className="text-right text-xs text-ink-500">
-            {form.kind === 'EVENT' && !esDelPlan
+            {citarSolo
+              ? `Publicar cita solo a ${citarSolo.texto}.`
+              : form.kind === 'EVENT' && !esDelPlan
               ? 'Publicar también cita a quienes la deben y no están en otra jornada, hasta llenar el cupo.'
               : form.kind === 'HYBRID'
                 ? 'Al publicar, quienes la deben pueden elegirla en sus pendientes.'

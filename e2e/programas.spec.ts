@@ -41,6 +41,9 @@ async function crearActividadMinima(
  * que la pantalla añade una pista útil. El valor es el id: no cambia nunca.
  */
 async function elegirModulo(page: import('@playwright/test').Page, nombre: string): Promise<void> {
+  // Desde el 2026-12-20 se agrega en una VENTANA: primero se abre con el boton de la pagina.
+  await page.getByRole('button', { name: 'Agregar módulo' }).first().click();
+  await expect(page.getByRole('dialog')).toBeVisible();
   const opcion = page.locator('#m-activity option').filter({ hasText: nombre }).first();
   await expect(opcion).toHaveCount(1, { timeout: 20_000 });
   const valor = await opcion.getAttribute('value');
@@ -86,11 +89,11 @@ test.describe('Programas', () => {
 
     // ─────────────────────────── Agregar los dos módulos ───────────────────────────
     await elegirModulo(page, nombreA);
-    await page.getByRole('button', { name: 'Agregar módulo' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Agregar módulo' }).click();
     await expect(page.getByText('Módulo agregado')).toBeVisible({ timeout: 20_000 });
 
     await elegirModulo(page, nombreB);
-    await page.getByRole('button', { name: 'Agregar módulo' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Agregar módulo' }).click();
     await expect(page.getByText('Módulo agregado')).toBeVisible({ timeout: 20_000 });
 
     await expect(page.getByText(nombreA, { exact: true })).toBeVisible();
@@ -214,7 +217,7 @@ test.describe('Programas', () => {
     await page.waitForURL('**/programas/**', { timeout: 20_000 });
 
     await elegirModulo(page, nombre);
-    await page.getByRole('button', { name: 'Agregar módulo' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Agregar módulo' }).click();
     await expect(page.getByText('Módulo agregado')).toBeVisible({ timeout: 20_000 });
 
     // En borrador el panel ni siquiera se muestra, así que el aviso tampoco: se publica primero.

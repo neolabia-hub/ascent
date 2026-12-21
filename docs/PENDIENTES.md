@@ -337,6 +337,13 @@ Decisiones #205 a #214. Lo hecho está en `docs/HANDOFF.md` (2026-12-17 y 2026-1
 - **Mostrar al cliente el ejemplo del plan 2028 en dev** (obligatoria y voluntaria, #211) y borrarlo después (preguntar antes).
 - **Preguntar al usuario** qué quiso decir con «cómo se hace, es necesario».
 
+## 16. Programas, cancelar y acciones en Seguimiento — 2026-12-20 y 2026-12-21, **en dev, SIN DESPLEGAR**
+
+Decisiones #215 a #220. Lo hecho está en `docs/HANDOFF.md` (2026-12-20 tarde y 2026-12-21). Lo que queda:
+
+- **Desplegar #215 a #220** cuando el usuario lo pida. Sin migraciones.
+- **Borrar en dev el ejemplo de cancelar** («Ejemplo cancelar … 50068», área y dos personas `EJCAN…`) cuando el usuario termine de probarlo. Preguntar antes.
+- **El Excel de Seguimiento** no lleva todavía la columna «Qué le pasó en su jornada» que sí sale en pantalla (#219). Añadirla si el cliente la pide.
 ## Lo que NO está pendiente, para no volver a abrirlo
 
 Cosas que se decidieron y conviene no reabrir sin motivo nuevo:

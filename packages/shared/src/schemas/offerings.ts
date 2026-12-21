@@ -230,6 +230,8 @@ export type AdjustProjectedInput = z.infer<typeof adjustProjectedSchema>;
 
 export const cancelOfferingSchema = z.object({
   cancelledReason: z.string().min(10).max(500),
+  /** Eximir, con el mismo motivo, a las citadas que la siguen debiendo (2026-12-20). */
+  eximirQuienesQuedan: z.boolean().optional(),
 });
 export type CancelOfferingInput = z.infer<typeof cancelOfferingSchema>;
 

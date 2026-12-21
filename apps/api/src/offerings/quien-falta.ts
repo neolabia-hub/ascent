@@ -78,6 +78,12 @@ export function clasificarParaConvocar(
     // debe hoy es una ronda nueva que nadie le ha citado.
     if (i.status === 'COMPLETED' || i.status === 'PASSED') break;
     const motivo = motivoSiNoLaCumplio(i, hoy);
+    /*
+      UNA JORNADA CANCELADA NO FUE UNA OPORTUNIDAD (2026-12-20, #217). No se dicto: la persona no
+      tuvo donde cumplir, asi que vuelve a «Faltan por convocar» y «Convocar a los que faltan» la
+      cita en la jornada nueva. Lo que le paso antes de esa jornada sigue contando.
+    */
+    if (motivo === 'CANCELADA') continue;
     if (motivo === null) {
       if (VIVA.has(i.status) && ABIERTA.has(i.offeringStatus)) return { grupo: 'EN_OTRA', jornadaId: i.offeringId };
       continue;

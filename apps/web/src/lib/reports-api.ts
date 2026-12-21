@@ -106,6 +106,12 @@ export interface FilaPersona {
    * `intentos`, `mejorNota` ni `encuesta`, que solo hablan de la version que cursa hoy.
    */
   reinicio: ReinicioPorVersion | null;
+  /** Lo que le paso en su jornada si no la cumplio alli (2026-12-20). `null` = nada que contar. */
+  /** Si se le acabaron los intentos (bloqueada), su máximo real: para decir «3 de 3». */
+  intentosMaximos?: number | null;
+  /** Terminada, su formación emite constancia y no la tiene: un papel que le falta (#221). */
+  faltaConstancia?: boolean;
+  jornadaPerdida?: { motivo: 'AUSENTE' | 'JUSTIFICADA' | 'SIN_MARCAR' | 'ASISTIO_SIN_TERMINAR' | 'REPROBO' | 'CANCELADA'; fecha: string | null } | null;
 }
 
 /** Lo que paso en UNA vuelta de la formacion para una persona. */

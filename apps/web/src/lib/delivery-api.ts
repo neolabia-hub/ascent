@@ -232,8 +232,21 @@ export function adjustProjected(
   return apiFetch(`/offerings/${id}/adjust-projected`, { method: 'POST', body });
 }
 
-export function cancelOffering(id: string, cancelledReason: string): Promise<GatedResult<OfferingDetail>> {
-  return apiFetch(`/offerings/${id}/cancel`, { method: 'POST', body: { cancelledReason } });
+export function cancelOffering(id: string, cancelledReason: string, eximirQuienesQuedan = false): Promise<GatedResult<OfferingDetail>> {
+  return apiFetch(`/offerings/${id}/cancel`, { method: 'POST', body: { cancelledReason, eximirQuienesQuedan } });
+}
+
+/** Lo que pasaria con la gente al cancelar (2026-12-20). */
+export interface AlCancelar {
+  citados: number;
+  seLesRetira: number;
+  quedanDebiendo: number;
+  obligaciones: number;
+  otrasJornadasAbiertas: number;
+}
+
+export function getAlCancelar(id: string): Promise<AlCancelar> {
+  return apiFetch(`/offerings/${id}/al-cancelar`, { method: 'GET' });
 }
 
 export function completeOffering(id: string): Promise<OfferingDetail> {
@@ -716,6 +729,11 @@ export function createAssignments(body: {
   dueAt?: string | null;
 }): Promise<{ created: number; skipped: number }> {
   return apiFetch('/assignments', { method: 'POST', body: { targetType: 'ACTIVITY', ...body } });
+}
+
+/** Deshacer una exención, con motivo (2026-12-20, #220): la persona vuelve a deberla. */
+export function volverAExigir(id: string, motivo: string): Promise<AssignmentRow> {
+  return apiFetch(`/assignments/${id}/volver-a-exigir`, { method: 'POST', body: { motivo } });
 }
 
 export function waiveAssignment(id: string, waivedReason: string): Promise<AssignmentRow> {

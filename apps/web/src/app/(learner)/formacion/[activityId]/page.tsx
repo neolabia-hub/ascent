@@ -77,7 +77,8 @@ export default function LearnerActivityPage() {
       description={
         hecha
           ? 'Esta en tu historial, con su nota y su fecha.'
-          : 'El aviso quedo como registro de lo que paso, pero la obligación se retiro después: ocurre cuando alguien deja de pertenecer a la audiencia a la que se le exigia.'
+          : // Sin adivinar la causa (2026-12-20): decia «dejaste la audiencia» tambien a quien eximieron.
+            'No la tienes pendiente: te la eximieron o dejó de exigírsete, por ejemplo al cambiar de cargo o de área. Si crees que es un error, pregúntale al responsable de la formación.'
       }
       action={
         <Link href="/mi-formacion">

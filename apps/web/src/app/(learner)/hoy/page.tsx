@@ -27,6 +27,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/components/ui/toast';
 import { estadoVisual } from './estado-visual';
 import { PuedesApuntarte } from '@/components/modules/learner/puedes-apuntarte';
+import { AvisarSinJornada } from '@/components/modules/learner/avisar-sin-jornada';
 
 /** Mismo color fijo que usa la ficha de un programa en administración: reconocible sin leer. */
 const COLOR_PROGRAMA = '#4338ca';
@@ -683,7 +684,8 @@ function FilaProgramas({ items }: { items: MyProgram[] }) {
 
 /** La tarjeta de un programa: misma silueta que `Tarjeta`, con el avance en anillo en vez de barra. */
 function TarjetaPrograma({ item, indice }: { item: MyProgram; indice: number }) {
-  const aprobados = item.modulos.filter((m) => m.aprobado).length;
+  const exigidos = item.modulos.filter((m) => !m.yaNoSeExige);
+  const aprobados = exigidos.filter((m) => m.aprobado).length;
   return (
     <Link
       href={`/programa/${item.id}`}
@@ -709,7 +711,7 @@ function TarjetaPrograma({ item, indice }: { item: MyProgram; indice: number }) 
           {item.name}
         </h3>
         <p className="mt-2.5 text-xs text-ink-500">
-          {aprobados} de {item.modulos.length} módulos aprobados
+          {aprobados} de {exigidos.length} módulos aprobados
         </p>
 
         <div className="mt-auto pt-3.5">
@@ -886,9 +888,13 @@ function Tarjeta({ item, indice }: { item: PendingItem; indice: number }) {
           ) : (
             // Ni boton apagado ni boton que miente: una linea que dice de quien se espera. Un
             // boton gris invita a pulsarlo y despues no hace nada, que es peor que no tenerlo.
-            <p className="flex min-h-10 items-center justify-center rounded-xl bg-paper px-2 text-center text-xs leading-tight text-ink-500">
-              {item.aviso ?? 'Te avisamos cuando la abran'}
-            </p>
+            <>
+              <p className="flex min-h-10 items-center justify-center rounded-xl bg-paper px-2 text-center text-xs leading-tight text-ink-500">
+                {item.aviso ?? 'Te avisamos cuando la abran'}
+              </p>
+              {/* Lo unico que puede hacer: avisar que no tiene jornada (2026-12-20, faltaba en Inicio). */}
+              <AvisarSinJornada activityId={item.activityId} />
+            </>
           )}
           {elegirJornada}
         </div>

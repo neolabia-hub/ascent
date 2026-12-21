@@ -24,6 +24,29 @@ abierto estaba repartido en siete documentos y saber que faltaba obligaba a leer
 
 ---
 
+## 2026-12-20 (tarde) y 2026-12-21 — PROGRAMAS, CANCELAR, SEGUIMIENTO CON ACCIONES
+
+**En dev, sin desplegar** (lo desplegado es `1446e71`). Decisiones #215 a #220.
+
+**Dónde quedó (2026-12-21):** #215 a #220 verificado entero: 1148 unitarias, recorridos en verde, 37/37 en pantalla. La prueba del perfil (`perfil-tus-datos.spec.ts`) fallaba en la corrida completa porque el formulario se volvía a dibujar con los datos tarde y recuperaba la validación del navegador: ahora espera a que cargue y quita la validación al formulario (3/3 seguidas). Falta: preguntar si se despliega. Sin migraciones en todo esto.
+
+- **Decisión #221:** Seguimiento ordenado por lo que pide atención y ordenable por columna (Nombre, Estado, Vence, Intentos, Nota, Constancia); «3 de 3 · agotados»; constancia «No entrega» / «Falta» (`faltaConstancia` e `intentosMaximos` en `reports.service.ts`); «Crear una jornada nueva» abre el cajón de Convocatorias (`NewOfferingDrawer`, prop `citarSolo`). El Excel de Seguimiento todavía no trae estas columnas nuevas.
+- **Decisión #220:** «Citar a otra jornada» también para EN CURSO (cambia de jornada: la inscripción anterior se retira y queda registrada) y REPROBADA (repite la jornada). Una EXIMIDA se cita solo después de **«Volver a exigir»** (`POST /assignments/:id/volver-a-exigir`, motivo, `assignments:manage`; queda PENDIENTE, con 30 días si el plazo pasó; auditoría `ASSIGNMENT_UNWAIVED`). «Seleccionar» es un icono y se sale con una X. Archivos: `assignments.service.ts` (`volverAExigir`), `assignments.controller.ts`, `lib/delivery-api.ts`, `acciones-de-seguimiento.tsx` (componente `ConMotivo`), `reportes/page.tsx`.
+- Respuestas dadas al usuario, para no repetirlas: faltar, justificar la falta o vencerse **no quita la obligación** (la justificación es evidencia, no exención); una eximida en el plan **no baja los proyectados congelados** (se ajustan con motivo, #56); eximir no depende del tipo.
+
+- Producción, revisado solo leyendo: a un usuario le aparecía «Inducción Corporativa» por **un** módulo que le habían EXIMIDO (sin inscripción ni otras obligaciones), y la formación decía «dejaste la audiencia». Además 11 inscripciones al programa con módulos retirados (12 personas, 11 inactivas).
+- Corregido: el programa no cuenta eximidas ni retiradas para verse; una inscripción vacía no basta; módulos «Ya no se te exige» atenuados y fuera del «X de Y»; mensaje de la formación sin adivinar la causa.
+- «Avisar que no tengo jornada» dentro de la tarjeta (Mi aprendizaje) y en Inicio (`avisar-sin-jornada.tsx`).
+- Agregar y editar módulo de un programa, en una ventana (`e2e/programas.spec.ts` al día).
+- Cancelar una jornada VOLUNTARIA ahora retira tambien la obligacion que nacio al apuntarse sin renglon (plan en borrador): antes quedaba debiendola para siempre. Solo `source = PLAN` y `plan_item_id` nulo de inscritos de esa jornada; lo de otro renglon o de una regla no se toca.
+- **Decisión #216:** la ventana de cancelar dice cuántas citadas la siguen debiendo y si hay otra jornada abierta, con la casilla «Eximirlas con este motivo». Recorrido `cancelar-y-quien-queda.mjs`. Nota: tras cancelar, esas personas quedan en «Ya tuvieron su oportunidad» (motivo CANCELADA), no en «Faltan por convocar»; para la jornada nueva hay que citarlas desde ahí. **Decidido (#217):** una cancelada vuelve a «Faltan por convocar». Ejemplo para probar a mano: `node scripts/recorridos/ejemplo-cancelar.mjs` (crea dos formaciones con jornada y dos personas citadas; no cancela nada).
+- **Decisión #218:** acciones por persona en Seguimiento (citar a una jornada, dar un intento más, eximir, ver ficha) y eximir a varias marcándolas. `components/modules/admin/acciones-de-seguimiento.tsx`, prueba `e2e/seguimiento-acciones.spec.ts`.
+- **Decisión #219:** Seguimiento dice qué le pasó en su jornada, «Seleccionar» para marcar, la barra dice a quién no le llega cada acción, y «Citar a otra jornada» (a una o varias) con opción de crear la jornada ahí. Filtro «Qué mirar» junto al buscador.
+- Guía nueva: `docs/informes/2026-12-20-guia-programas.pdf` (todo lo del programa, con glosario, obligaciones, cómo y por dónde se retiran, preguntas frecuentes).
+- Una jornada cancelada no quita la obligación (correcto): «Creación de guía en dispositivo móvil» se asignó a mano; su jornada se canceló («prueba conve»).
+
+---
+
 ## 2026-12-17 (tarde) y 2026-12-18 — SEGUIMIENTO POR FAMILIA, CONVOCAR SIN DOBLE TRABAJO Y PLAN EN UN SOLO PASO
 
 **DESPLEGADO el 2026-12-20 a las 11:01 (hora de Colombia), commit `1446e71`**, con copia de respaldo antes (`neopulse-20261220-155740.dump`, 4,4 MB, también en R2). Migraciones aplicadas: `20261217120000_se_hace_en_linea` y `20261220120000_jornada_voluntaria` (solo columnas; ningún tipo con la voluntaria encendida, ninguna jornada voluntaria). Probadas antes desde una base vacía (61/61). Verificación: 1147/1147, 10/10 recorridos, 36/36 en pantalla. La primera construcción de la web falló en el servidor por construir todo a la vez (poca memoria); construida sola salió bien. Revisado en producción: una sola capacitación del plan con «Quiénes» a mano («Creación de guía en dispositivo móvil», cargo Analista nacional de formación). Lo acumulado desde entonces (esta entrada y la de abajo)

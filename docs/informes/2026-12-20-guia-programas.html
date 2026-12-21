@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Guía de programas</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1b2230; font-size: 10pt; line-height: 1.45; margin: 0; background: #fff; }
+  .marca { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #1b2230; padding-bottom: 6px; margin-bottom: 14px; }
+  .marca .neo { font-weight: 800; letter-spacing: .08em; font-size: 12pt; }
+  .marca .cliente { color: #5b6572; font-size: 8.5pt; }
+  h1 { font-size: 21pt; margin: 0 0 2px; }
+  .sub { color: #5b6572; margin: 0 0 14px; }
+  h2 { font-size: 13.5pt; margin: 20px 0 8px; padding-bottom: 3px; border-bottom: 1px solid #e5e8ec; }
+  h3 { font-size: 11pt; margin: 12px 0 4px; }
+  p { margin: 5px 0; }
+  ul, ol { margin: 4px 0 6px; padding-left: 18px; }
+  li { margin: 2px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 9pt; margin: 6px 0 8px; page-break-inside: avoid; }
+  th { background: #f1f3f6; text-align: left; font-weight: 600; }
+  th, td { border: 1px solid #dfe3e8; padding: 5px 7px; vertical-align: top; }
+  .piezas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
+  .pieza { border-radius: 10px; padding: 10px 12px; font-size: 9.2pt; }
+  .pieza b { display: block; font-size: 10.5pt; margin-bottom: 2px; }
+  .p1 { background: #eef3fb; border: 1px solid #c9d8f0; }
+  .p2 { background: #f1f8f4; border: 1px solid #c6e3d2; }
+  .p3 { background: #fdf7ee; border: 1px solid #f0dcbc; }
+  .flujo { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; margin: 6px 0 8px; }
+  .paso { position: relative; padding: 8px 8px 8px 10px; background: #f7f8fa; border: 1px solid #e5e8ec; margin-right: 10px; border-radius: 8px; font-size: 8.6pt; }
+  .paso:not(:last-child)::after { content: ""; position: absolute; right: -9px; top: 50%; margin-top: -5px; border-left: 7px solid #aab3bd; border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+  .paso .n { display: inline-block; width: 16px; height: 16px; line-height: 16px; text-align: center; border-radius: 50%; background: #1f3a5f; color: #fff; font-size: 7.5pt; font-weight: 700; margin-right: 4px; }
+  .paso b { font-size: 8.8pt; }
+  .paso .q { display: block; color: #2a3138; margin-top: 3px; }
+  .nota { background: #f7f8fa; border-left: 3px solid #1f3a5f; padding: 6px 9px; font-size: 9pt; border-radius: 0 6px 6px 0; margin: 6px 0; }
+  .nota.amb { border-left-color: #b45309; background: #fdf7ee; }
+  .nota.ok { border-left-color: #1a7f4e; background: #f1f8f4; }
+  .ejemplo { border: 1px dashed #c9d8f0; background: #fbfcfe; border-radius: 10px; padding: 8px 11px; margin: 8px 0; font-size: 9.2pt; page-break-inside: avoid; }
+  .ejemplo .t { font-weight: 700; color: #1f3a5f; display: block; margin-bottom: 2px; }
+  .modulos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin: 6px 0; }
+  .mod { border: 1px solid #dfe3e8; border-radius: 7px; padding: 5px 7px; font-size: 8.4pt; }
+  .mod.ob { background: #eef3fb; border-color: #c9d8f0; }
+  .mod.gr { background: #fdf7ee; border-color: #f0dcbc; }
+  .mod.ok { background: #e7f4ed; border-color: #c6e3d2; }
+  .mod.no { background: #f7f8fa; color: #8a939e; border-style: dashed; }
+  .chip { display: inline-block; font-size: 7.5pt; font-weight: 700; padding: 1px 6px; border-radius: 999px; }
+  .c-ok { background: #e7f4ed; color: #1a7f4e; }
+  .c-warn { background: #fdf1e2; color: #b45309; }
+  .c-danger { background: #fbeceb; color: #b3261e; }
+  .c-neutral { background: #f1f3f6; color: #2a3138; }
+  .faq { border: 1px solid #e5e8ec; border-radius: 10px; padding: 8px 11px; margin: 7px 0; page-break-inside: avoid; }
+  .faq .p { font-weight: 700; display: block; margin-bottom: 2px; }
+  .glos td:first-child { width: 24%; font-weight: 600; }
+  .pie { margin-top: 18px; color: #5b6572; font-size: 8pt; border-top: 1px solid #e5e8ec; padding-top: 6px; }
+  .salto { page-break-before: always; }
+  .indice { columns: 2; font-size: 9.3pt; margin: 6px 0; }
+  .indice li { break-inside: avoid; }
+</style>
+</head>
+<body>
+
+<div class="marca">
+  <span class="neo">NEO IO</span>
+  <span class="cliente">ASCENT · Plataforma de formación de TRANSPRENSA · Guía para administradores · diciembre de 2026</span>
+</div>
+
+<h1>Programas, de principio a fin</h1>
+<p class="sub">Qué es un programa, cómo se arma, a quién se le exige, cómo se aprueba, cómo se retira una obligación y por dónde, qué ve la persona y cómo se sigue. Con términos y ejemplos.</p>
+
+<ol class="indice">
+  <li>Qué es un programa</li>
+  <li>Las palabras que hay que conocer</li>
+  <li>Cómo se arma, paso a paso</li>
+  <li>Cómo se aprueba un programa</li>
+  <li>A quién se le exige: las obligaciones</li>
+  <li>Los estados de una obligación</li>
+  <li>Cómo se retira una obligación y por dónde</li>
+  <li>Qué ve la persona</li>
+  <li>La constancia del programa</li>
+  <li>Programas que se repiten: la reinducción</li>
+  <li>Cómo se sigue: Seguimiento, Programas</li>
+  <li>Cambiar un programa ya publicado</li>
+  <li>Quién puede hacer qué</li>
+  <li>Preguntas frecuentes</li>
+  <li>Errores comunes y cómo evitarlos</li>
+</ol>
+
+<h2>1. Qué es un programa</h2>
+<p>Un <strong>programa</strong> agrupa varias formaciones que se hacen y se certifican <strong>como un conjunto</strong>. Por ejemplo, «Inducción Corporativa» reúne 8 formaciones: Gestión Humana, Seguridad y Salud en el Trabajo, Calidad y Sostenibilidad, Gestión Documental, PESV, Seguridad, SARLAFT y Procesos Logísticos. Lo que acredita el papel es haber hecho la <strong>inducción entera</strong>, no una de sus partes.</p>
+
+<div class="piezas">
+  <div class="pieza p1"><b>Los módulos</b>Cada módulo es una formación normal, con su contenido, su evaluación, sus jornadas y su «Quiénes». Hacer un módulo es exactamente lo mismo que hacer cualquier formación.</div>
+  <div class="pieza p2"><b>La regla de aprobación</b>Qué módulos hay que aprobar sí o sí y, de los demás, cuántos bastan (por ejemplo, «6 de 7»).</div>
+  <div class="pieza p3"><b>La constancia del conjunto</b>Al cumplir la regla, la persona recibe <strong>una</strong> constancia del programa, con la suma de horas de lo que aprobó.</div>
+</div>
+
+<div class="nota"><strong>Lo que el programa NO tiene:</strong> no tiene contenido propio (se cursan sus módulos), no tiene tipo de formación (el tipo vive en cada módulo), no vence por sí mismo (si algo se repite, se repite cada módulo) y no tiene versiones (se edita directamente, ver punto 12). Un programa es opcional: una formación que no está en ningún programa funciona igual que siempre.</div>
+
+<h2>2. Las palabras que hay que conocer</h2>
+<table class="glos">
+  <tr><th>Término</th><th>Qué significa</th></tr>
+  <tr><td>Programa</td><td>El conjunto de formaciones que se certifica junto. Se crea en <em>Programas</em>.</td></tr>
+  <tr><td>Módulo</td><td>Una formación dentro de un programa. Sigue siendo una formación normal.</td></tr>
+  <tr><td>Módulo obligatorio</td><td>Hay que aprobarlo sí o sí para completar el programa.</td></tr>
+  <tr><td>Grupo y mínimo («N de M»)</td><td>Módulos no obligatorios agrupados, de los que bastan algunos. «De estos 7, con 6 basta».</td></tr>
+  <tr><td>Obligación</td><td>Lo que la empresa le exige a una persona: «debe hacer el módulo SST antes de tal fecha». <strong>Hay una por módulo</strong>, no una por programa. Es lo que se mide en Seguimiento.</td></tr>
+  <tr><td>Inscripción al programa</td><td>La «carpeta» de una persona en un programa: guarda su avance («3 de 8», 38 %) y si lo completó. <strong>No obliga a nada</strong>: solo resume sus módulos. Nace sola cuando la persona cierra su primer módulo.</td></tr>
+  <tr><td>Quiénes</td><td>La pestaña de cada formación donde se dice a quién se le exige (por cargo, área, regional, servicio, toda la empresa o personas concretas).</td></tr>
+  <tr><td>Asignar programa</td><td>El botón del programa que exige <strong>todos sus módulos</strong> a un grupo de una sola vez.</td></tr>
+  <tr><td>Exigencia automática</td><td>Los tipos Inducción general y Reinducción se exigen solos a toda la empresa al publicar cada módulo. No hace falta asignarlos.</td></tr>
+  <tr><td>Eximir</td><td>Decidir, con motivo escrito, que a una persona no se le exige un módulo. Resuelve el módulo pero <strong>no lo aprueba</strong>.</td></tr>
+  <tr><td>Convalidar</td><td>Aceptar que la persona ya lo hizo en otro sitio (con el papel). Cuenta como <strong>cumplido</strong>.</td></tr>
+  <tr><td>Retirar</td><td>La obligación deja de existir porque la persona salió del grupo al que se le exigía (se fue de la empresa, cambió de cargo o de área, o se quitó la regla). No se borra: queda como «retirada», con su historia.</td></tr>
+  <tr><td>Ronda</td><td>Cada vez que un programa que se repite (reinducción) vuelve a pedirse. Cada ronda tiene su propia constancia.</td></tr>
+  <tr><td>Publicar / despublicar</td><td>Publicado, el programa está vigente: la persona lo ve y al completarlo recibe la constancia del conjunto. En borrador o despublicado, cada módulo emite su constancia individual.</td></tr>
+</table>
+
+<div class="salto"></div>
+<h2>3. Cómo se arma, paso a paso</h2>
+<div class="flujo">
+  <div class="paso"><span class="n">1</span><b>Crear</b><span class="q">Programas → Nuevo programa. Nombre y descripción.</span></div>
+  <div class="paso"><span class="n">2</span><b>Agregar módulos</b><span class="q">«Agregar módulo» abre una ventana: se elige la formación y si es obligatoria o de un grupo.</span></div>
+  <div class="paso"><span class="n">3</span><b>La regla</b><span class="q">En cada grupo, el mínimo aprobado («6 de 7»). Se ordena con subir y bajar.</span></div>
+  <div class="paso"><span class="n">4</span><b>Publicar</b><span class="q">Avisa antes a quién dejaría sin constancia. Un módulo sin publicar bloquea el programa.</span></div>
+  <div class="paso"><span class="n">5</span><b>A quién</b><span class="q">Automático si son inducciones o reinducción; si no, «Asignar programa».</span></div>
+</div>
+
+<h3>Agregar y editar un módulo</h3>
+<ul>
+  <li><strong>«Agregar módulo»</strong> abre una ventana dentro de la aplicación. Se elige la formación (el buscador marca las que están sin publicar) y se responde <em>«¿Hay que aprobarlo sí o sí?»</em>: sí = obligatorio; no = va a un grupo (se escribe el nombre del grupo o se elige uno existente).</li>
+  <li><strong>Editar</strong> (el lápiz del módulo) abre la misma ventana para cambiar si es obligatorio o de qué grupo.</li>
+  <li><strong>Quitar del programa</strong> saca el módulo; la formación sigue existiendo igual.</li>
+  <li>El <strong>nombre</strong> del módulo abre la formación; la flecha despliega su ficha dentro de la lista (tipo, estado, a quién alcanza, si se exige sola).</li>
+</ul>
+
+<h3>El mínimo de cada grupo</h3>
+<p>Se pone en el programa, no en cada módulo, porque no se puede decidir hasta tener los módulos delante. Un grupo nuevo exige todos sus módulos; cuando alguien baja el número, se respeta aunque se agreguen más módulos.</p>
+
+<h3>Lo que avisa la ficha del programa</h3>
+<table>
+  <tr><th>Aviso</th><th>Qué quiere decir</th><th>Qué hacer</th></tr>
+  <tr><td>«N módulos están sin publicar»</td><td>Nadie puede cursar un borrador, así que el programa no lo completará nadie.</td><td>Publicar el contenido de esos módulos.</td></tr>
+  <tr><td>«sin regla activa» en un módulo</td><td>A nadie se le exige ese módulo.</td><td>Asignar el programa o exigirlo en su Quiénes.</td></tr>
+  <tr><td>Aviso en ámbar: «esta audiencia no alcanza al resto»</td><td>Un módulo se exige a un grupo que no tiene los demás módulos: esa gente no completará el programa y tampoco recibirá la constancia individual.</td><td>Igualar a quién se exige cada módulo, o sacar ese módulo del programa.</td></tr>
+  <tr><td>«Publicar dejaría gente sin constancia»</td><td>Hay personas a las que se les exige algún módulo pero no todos.</td><td>Decidir sabiéndolo; no bloquea.</td></tr>
+</table>
+
+<h2>4. Cómo se aprueba un programa</h2>
+<p>Se cumplen <strong>tres condiciones a la vez</strong>:</p>
+<ol>
+  <li><strong>Los obligatorios, siempre.</strong> Cada módulo obligatorio aprobado.</li>
+  <li><strong>El mínimo de cada grupo.</strong> De los no obligatorios de un grupo, los que pida su mínimo, sin importar cuáles.</li>
+  <li><strong>Nada puede quedar sin hacer.</strong> Si a la persona se le exige un módulo y no lo ha tocado, el programa no se completa aunque el mínimo ya dé. El mínimo perdona haber <strong>perdido</strong> un módulo (lo reprobó o se lo eximieron), no haberlo <strong>ignorado</strong>.</li>
+</ol>
+
+<div class="ejemplo"><span class="t">Ejemplo: Inducción Corporativa, «Gestión Humana sí o sí; de los otros 7, con 6 basta»</span>
+  <div class="modulos">
+    <div class="mod ob">Gestión Humana<br><span class="chip c-neutral">obligatorio</span></div>
+    <div class="mod gr">SST<br><span class="chip c-warn">grupo · 6 de 7</span></div>
+    <div class="mod gr">Calidad<br><span class="chip c-warn">grupo</span></div>
+    <div class="mod gr">Gestión Documental<br><span class="chip c-warn">grupo</span></div>
+    <div class="mod gr">PESV<br><span class="chip c-warn">grupo</span></div>
+    <div class="mod gr">Seguridad<br><span class="chip c-warn">grupo</span></div>
+    <div class="mod gr">SARLAFT<br><span class="chip c-warn">grupo</span></div>
+    <div class="mod gr">Procesos Logísticos<br><span class="chip c-warn">grupo</span></div>
+  </div>
+  <table>
+    <tr><th>Situación de un auxiliar de bodega</th><th>¿Completa?</th><th>Por qué</th></tr>
+    <tr><td>Aprobó Gestión Humana y 6 del grupo; reprobó SARLAFT y agotó intentos</td><td><span class="chip c-ok">SÍ</span></td><td>El mínimo perdona el que perdió.</td></tr>
+    <tr><td>Aprobó Gestión Humana y 6 del grupo; a SARLAFT ni ha entrado y lo sigue debiendo</td><td><span class="chip c-danger">NO</span></td><td>Nada puede quedar sin hacer.</td></tr>
+    <tr><td>Aprobó Gestión Humana y 6 del grupo; SARLAFT se lo eximieron con motivo</td><td><span class="chip c-ok">SÍ</span></td><td>Eximido = resuelto; consume la que el mínimo deja perder.</td></tr>
+    <tr><td>Aprobó los 7 del grupo pero no Gestión Humana</td><td><span class="chip c-danger">NO</span></td><td>El obligatorio es sí o sí.</td></tr>
+    <tr><td>Le eximieron 2 del grupo y aprobó los otros 5</td><td><span class="chip c-danger">NO</span></td><td>5 de 7 no llega al mínimo de 6. Eximir de más es una decisión que alguien tiene que tomar.</td></tr>
+  </table>
+</div>
+
+<div class="salto"></div>
+<h2>5. A quién se le exige: las obligaciones</h2>
+<p><strong>Un programa no crea una obligación de programa: crea una obligación por cada módulo.</strong> La persona debe «SST», «PESV», etc., cada una con su fecha. El programa solo las reúne y muestra el avance.</p>
+
+<h3>De dónde nacen, y dónde se hace cada cosa</h3>
+<table>
+  <tr><th>Caso</th><th>Dónde se decide a quién</th><th>Qué pasa</th></tr>
+  <tr><td>Módulos de Inducción general o Reinducción</td><td><strong>En ningún sitio</strong>: se exigen solos al publicar cada módulo</td><td>Inducción general alcanza a quien <strong>ingrese</strong> desde ese día; Reinducción alcanza a la plantilla actual.</td></tr>
+  <tr><td>Programa de cualquier otro tipo</td><td>Botón <strong>«Asignar programa»</strong> en la ficha del programa</td><td>Exige todos los módulos al mismo grupo y con el mismo plazo, de una vez.</td></tr>
+  <tr><td>Una persona concreta</td><td>«Asignar programa» → «O a personas concretas», con días para vencer</td><td>Le nace una obligación por módulo.</td></tr>
+  <tr><td>Formación suelta, fuera de programas</td><td>Su propia pestaña <strong>Quiénes</strong></td><td>No tiene nada que ver con el programa.</td></tr>
+</table>
+<div class="nota amb"><strong>Regla de oro: si la formación está en un programa, se asigna desde el programa; si no, desde su ficha. Nunca las dos.</strong> Mezclarlas crea dos reglas sobre la misma formación. La persona no queda con dos obligaciones (el sistema lo impide), pero las dos reglas compiten por la fecha de vencimiento y nadie recuerda cuál mandó.</div>
+
+<h3>Por qué se exigen TODOS los módulos y no solo los que hacen falta</h3>
+<p>Si la regla dice «6 de 7», cuáles 6 no los decide el administrador: los decide la persona o sus circunstancias. Para que esa elección exista, los 7 tienen que estar exigidos.</p>
+
+<h3>La inscripción al programa</h3>
+<p>Nace sola cuando la persona cierra su primer módulo. Desde ahí lleva el avance. <strong>No es una obligación</strong>: si a alguien se le retiran todos los módulos, su inscripción no le obliga a nada.</p>
+
+<h2>6. Los estados de una obligación</h2>
+<table>
+  <tr><th>Estado</th><th>Qué significa</th><th>Cómo cuenta en el programa</th></tr>
+  <tr><td><span class="chip c-neutral">PENDIENTE</span> / <span class="chip c-warn">EN CURSO</span></td><td>La debe y está en plazo.</td><td>Falta; mientras exista, el programa no se completa.</td></tr>
+  <tr><td><span class="chip c-danger">VENCIDA</span></td><td>La debe y se le pasó la fecha.</td><td>Falta.</td></tr>
+  <tr><td><span class="chip c-ok">CUMPLIDA</span></td><td>La aprobó (por la plataforma, por asistencia o convalidada).</td><td>Cuenta como aprobado.</td></tr>
+  <tr><td><span class="chip c-neutral">EXIMIDA</span></td><td>Alguien decidió con motivo que no se le exige.</td><td>Resuelta pero no aprobada: consume una de las que el mínimo permite perder. No hace aparecer el programa.</td></tr>
+  <tr><td><span class="chip c-neutral">RETIRADA</span></td><td>Salió del grupo al que se le exigía.</td><td>No cuenta ni a favor ni en contra. No hace aparecer el programa.</td></tr>
+  <tr><td><span class="chip c-danger">NO REALIZADA</span></td><td>Una campaña anual que cerró sin hacerse.</td><td>Es incumplimiento de ese periodo.</td></tr>
+</table>
+
+<div class="salto"></div>
+<h2>7. Cómo se retira una obligación y por dónde</h2>
+<p>Una obligación <strong>nunca se borra</strong>: queda marcada, con quién, cuándo y por qué. Así se puede responder a un auditor qué se le exigía a alguien en una fecha. Hay varios caminos, y cada uno deja un estado distinto:</p>
+<table>
+  <tr><th>Qué pasó</th><th>Por dónde se hace</th><th>Estado que queda</th><th>Ejemplo</th></tr>
+  <tr><td>La persona se fue de la empresa</td><td><em>Usuarios</em> → la persona → desactivar</td><td>RETIRADA, sola, en todos los módulos que se le exigían por un grupo</td><td>Se desactiva a un conductor que renunció: sus 8 módulos de la inducción pasan a retirados.</td></tr>
+  <tr><td>Cambió de cargo, área o regional</td><td><em>Usuarios</em> → la persona → editar, o la <em>carga masiva</em> de personas</td><td>RETIRADA en lo que se le exigía por el grupo viejo; le nace lo del grupo nuevo</td><td>Un auxiliar pasa a coordinador: deja de deberle lo «de auxiliares» y le nace lo «de coordinadores». Lo que ya <strong>cumplió</strong> no se le vuelve a pedir.</td></tr>
+  <tr><td>Se quitó la regla del grupo</td><td>La formación → <em>Quiénes</em> → retirar la regla</td><td>RETIRADA a todo ese grupo</td><td>El módulo PESV dejaba de exigirse al área Comercial: se retira la regla y a Comercial ya no le cuenta.</td></tr>
+  <tr><td>No se le va a exigir a esa persona</td><td><em>Seguimiento</em> → la formación → menú de la fila → <strong>Eximir</strong>, o marcar a varias y «Eximir a N». También en <em>Usuarios</em> → la persona, y en <em>Asignaciones</em>. Siempre con motivo</td><td>EXIMIDA</td><td>A una persona con restricción médica se le exime el módulo de Seguridad, con el motivo escrito.</td></tr>
+  <tr><td>Ya la hizo en otro empleo, con papel</td><td>La persona → <strong>Convalidar</strong> (solo si la formación lo admite)</td><td>CUMPLIDA</td><td>Llega con su curso de alturas vigente de otra empresa.</td></tr>
+  <tr><td>Se canceló una jornada del <strong>plan</strong></td><td>La convocatoria → <em>Cancelar</em>, o el plan → «Cancelar la jornada»</td><td>RETIRADA, solo las que creó el plan para esa jornada</td><td>Se cancela la charla del plan de marzo: a quien solo la debía por el plan se le retira.</td></tr>
+  <tr><td>Se canceló una jornada que <strong>no</strong> es del plan</td><td>La convocatoria → <em>Cancelar</em></td><td>Sigue PENDIENTE (cancelar quita la fecha, no la exigencia). La ventana de cancelar dice cuántas quedan y permite <strong>eximirlas</strong> con el mismo motivo</td><td>Se cancela una jornada de la formación asignada a mano: la sigue debiendo hasta que se programe otra o se la eximan.</td></tr>
+</table>
+
+<div class="ejemplo"><span class="t">Ejemplo real revisado en producción (diciembre de 2026)</span>
+  En «Inducción Corporativa», 12 personas tienen módulos retirados: 11 se desactivaron desde <em>Usuarios</em> entre septiembre y diciembre, y la otra se desactivó y se volvió a activar (ya había terminado el programa). <strong>No fue por pruebas</strong>: fue un administrador desactivando cuentas. De las 11 inscripciones al programa sin terminar, 8 son personas activas haciéndolo con normalidad y 3 son de personas desactivadas, que quedaron «colgadas». Con la próxima actualización esas 3 ya no muestran el programa como pendiente.
+</div>
+
+<div class="nota"><strong>Qué NO retira una obligación:</strong> cancelar una jornada que no es del plan; despublicar el programa; quitar un módulo del programa (la formación y su obligación siguen; solo deja de contar para el programa); una inscripción al programa (no obliga a nada).</div>
+
+<h2>8. Qué ve la persona</h2>
+<table>
+  <tr><th>Dónde</th><th>Qué ve</th></tr>
+  <tr><td><em>Inicio</em> → fila Programas</td><td>Una tarjeta por programa con su anillo de avance y «X de Y módulos aprobados».</td></tr>
+  <tr><td><em>Mi aprendizaje</em> → pestaña Programas</td><td>Cada programa con la lista de sus módulos y un visto en los aprobados. La pestaña solo aparece si tiene alguno.</td></tr>
+  <tr><td>La página del programa</td><td>Sus módulos como capítulos, el siguiente marcado con «Seguir», y cada uno abre su formación.</td></tr>
+</table>
+<h3>Cuándo le aparece un programa (actualizado)</h3>
+<ul>
+  <li><strong>Le aparece</strong> si debe algún módulo (pendiente, en curso o vencido) o si ya hizo algo en él (lo terminó o aprobó algún módulo, que es su historial).</li>
+  <li><strong>No le aparece</strong> por un módulo eximido o retirado, ni por una inscripción en la que no hizo nada.</li>
+  <li>Dentro del programa, un módulo eximido o retirado se ve <strong>atenuado con «Ya no se te exige»</strong>, no abre nada y no cuenta en «X de Y».</li>
+</ul>
+<div class="ejemplo"><span class="t">Ejemplo del caso que lo destapó</span>
+  A un usuario le aparecía «Inducción Corporativa» como pendiente porque tenía <strong>un único</strong> módulo (SST) y estaba <strong>eximido</strong>. Al entrar leía que «había dejado la audiencia», que era falso. Con la actualización ya no le aparece, y si a alguien le eximen un módulo de un programa que sí está haciendo, lo ve atenuado como «Ya no se te exige».
+</div>
+
+<div class="salto"></div>
+<h2>9. La constancia del programa</h2>
+<ul>
+  <li>Al completar el programa se emite <strong>una</strong> constancia del conjunto, con el nombre del programa, la suma de horas de los módulos <strong>aprobados</strong> y, si la plantilla lo tiene encendido, la lista de módulos (<em>Configuración → Constancias</em>, campo «Módulos»).</li>
+  <li>Mientras el programa está <strong>publicado</strong>, sus módulos <strong>no emiten constancia individual</strong>: la evidencia que vale es la del conjunto. Si se despublica, cada módulo vuelve a emitir la suya.</li>
+  <li>No vence. Lo que se repite es cada módulo, y es lo que aparece en Vencimientos.</li>
+  <li>Se verifica igual que cualquier constancia, con su código y su QR.</li>
+</ul>
+<div class="nota amb"><strong>Cuidado:</strong> una persona a la que se le exigen solo algunos módulos de un programa publicado no recibe ni la constancia del programa (no lo completa) ni la individual de lo que hizo. Por eso publicar avisa cuántas personas están en esa situación.</div>
+
+<h2>10. Programas que se repiten: la reinducción</h2>
+<ul>
+  <li>El programa no tiene fecha propia; se repite porque sus módulos se repiten. Si todos comparten la fecha de campaña de su tipo (por ejemplo, «cada año antes del 31 de marzo»), el programa se comporta como una campaña anual. La ficha avisa si no coinciden.</li>
+  <li>Cada vez que vuelve a pedirse es una <strong>ronda nueva</strong>, con su propia constancia. La de la ronda anterior queda intacta.</li>
+  <li>Los módulos caen de uno en uno: un módulo cuya ventana aún no abrió conserva su aprobación.</li>
+</ul>
+
+<h2>11. Cómo se sigue: Seguimiento, Programas</h2>
+<table>
+  <tr><th>Columna</th><th>Qué responde</th></tr>
+  <tr><td>Se le exige a</td><td>A cuántas personas les aplica (sin contar retiradas).</td></tr>
+  <tr><td>Completos</td><td>Cuántas tienen la constancia del conjunto.</td></tr>
+  <tr><td>A falta de 1</td><td>Quién está a punto: a quien más rinde perseguir.</td></tr>
+  <tr><td>Sin empezar</td><td>Quién no ha tocado nada.</td></tr>
+  <tr><td>Cumplimiento</td><td>El porcentaje.</td></tr>
+  <tr><td>Lo que más frena</td><td>El módulo que más gente tiene atascada, partido en <em>sin hacer</em> (hay que programar una jornada) y <em>reprobados</em> (hay que revisar el contenido).</td></tr>
+</table>
+<p>La fila se abre: quiénes son, qué les falta y si lo intentaron, con los más cerca de terminar primero.</p>
+<h3>Qué se puede hacer con cada persona desde Seguimiento</h3>
+<p>Dentro de cada <strong>módulo</strong> (una formación), cada fila tiene un menú de acciones. Solo aparecen las que tienen sentido para su estado:</p>
+<table>
+  <tr><th>Acción</th><th>Cuándo aparece</th><th>Qué hace</th></tr>
+  <tr><td>Citar a otra jornada</td><td>Mientras la deba: sin empezar, esperando, atrasada, en curso o reprobada</td><td>Elige una jornada abierta de esa formación, o crea una nueva con el formulario de jornada de siempre, y la cita. Sirve para quien faltó, se le venció, le cancelaron la jornada, necesita cambiar de fecha o reprobó y debe repetirla. Quien ya había empezado en otra convocatoria vuelve a empezar en la nueva; lo que hizo queda registrado.</td></tr>
+  <tr><td>Dar un intento más</td><td>Reprobada (intentos agotados)</td><td>Le suma un intento solo a esa persona, con motivo, sin cambiarla de jornada.</td></tr>
+  <tr><td>Eximir</td><td>Mientras la deba</td><td>Ya no la deberá, con motivo escrito. También se puede marcar a varias y eximirlas juntas.</td></tr>
+  <tr><td>Volver a exigir</td><td>Eximida</td><td>Deshace la exención, con motivo: vuelve a deberla (si su plazo ya pasó, tiene 30 días) y ya se la puede citar. Para quien se eximió por error o volvió de una incapacidad.</td></tr>
+  <tr><td>Ver su ficha</td><td>Siempre</td><td>Todo lo suyo, incluido convalidar un papel de otro empleo.</td></tr>
+</table>
+<p><strong>Varias a la vez:</strong> el icono de selección, junto al buscador, muestra una casilla en las filas que admiten algo (una terminada o eximida no la lleva). Con varias marcadas, los botones dicen a cuántas alcanzan, por ejemplo «Citar a otra jornada (3)» o «Eximir (5)», y debajo se lee a quién no le llega cada acción y por qué. Para salir de la selección, la X al principio de la barra.</p>
+<p><strong>Lo que pide atención, sin filtrar:</strong> la tabla sale ordenada por lo que hay que hacer: primero quien se quedó sin intentos, luego lo atrasado, lo que espera convocatoria, lo sin empezar y lo en curso; después las terminadas a las que les falta la constancia, y al final lo cerrado. Pulsando el título de una columna (Nombre, Estado, Vence, Intentos, Nota, Constancia) se ordena por ella; otro clic invierte el orden.</p>
+<table>
+  <tr><th>Columna</th><th>Qué puede decir</th></tr>
+  <tr><td>Intentos</td><td>Cuántos lleva. Si se le acabaron: «3 de 3 · agotados», en rojo (dale uno más desde su menú).</td></tr>
+  <tr><td>Constancia</td><td>El botón para descargarla; «No entrega», en gris, si la formación no acredita; o «Falta», en ámbar, si debía tenerla y no está (por ejemplo, si no hay una plantilla de constancia activa).</td></tr>
+</table>
+<p><strong>Crear una jornada nueva desde aquí</strong> abre el mismo formulario de jornada de Convocatorias, con la formación ya puesta. Al publicarla se cita solo a las personas que marcaste.</p>
+<p><strong>Qué le pasó en su jornada:</strong> bajo el estado de cada persona se lee «No asistió el 4 dic», «Justificó su falta», «No consta su asistencia», «Asistió, le falta terminar» o «Se canceló su jornada».</p>
+
+<h3>Faltar, justificar, vencerse: qué pasa</h3>
+<table>
+  <tr><th>Qué pasó</th><th>¿La sigue debiendo?</th><th>Dónde se ve</th><th>Qué se hace</th></tr>
+  <tr><td>No asistió, sin justificar</td><td>Sí</td><td>Seguimiento: «No asistió el …». En la jornada nueva, en «Faltan por convocar», como «no la cumplieron en una jornada anterior»</td><td>Citar a otra jornada, desde Seguimiento o desde la jornada nueva</td></tr>
+  <tr><td>No asistió, justificó (se marca en la lista)</td><td>Sí: la justificación es evidencia, no exención</td><td>«Justificó su falta el …»</td><td>Citar a otra jornada; si no debe hacerla, eximir a propósito</td></tr>
+  <tr><td>Le cancelaron la jornada</td><td>Sí, salvo si era del plan (se retira sola)</td><td>«Se canceló su jornada». Vuelve a «Faltan por convocar» como si no la hubieran citado</td><td>Citar a otra jornada, o eximir al cancelar</td></tr>
+  <tr><td>Se le venció sin haber sido citada</td><td>Sí</td><td>Atrasada, en «Faltan por convocar»</td><td>Citarla</td></tr>
+  <tr><td>Campaña anual cerrada sin hacerla</td><td>No: queda «No realizada»</td><td>No realizada</td><td>Ya no se reprograma; cuenta como incumplimiento de ese periodo</td></tr>
+</table>
+<p><strong>En el plan:</strong> también se puede eximir, pero los proyectados congelados no bajan, así que esa persona sigue contando en la cobertura. Si se quiere que la cobertura lo refleje, se ajustan los proyectados con motivo desde el plan.</p>
+
+<h2>12. Cambiar un programa ya publicado</h2>
+<ul>
+  <li><strong>Agregar un módulo:</strong> quien va a medias lo ve y lo debe hacer. Quien ya lo <strong>completó</strong> no se reabre: su constancia acredita lo que el programa exigía ese día.</li>
+  <li><strong>Quitar un módulo:</strong> deja de contar para el programa; la formación sigue igual.</li>
+  <li><strong>Cambiar la regla</strong> (obligatorio, grupo, mínimo): aplica desde ese momento a quien no ha terminado.</li>
+  <li><strong>Despublicar:</strong> no le quita el papel a nadie; los módulos vuelven a emitir su constancia individual.</li>
+</ul>
+
+<h2>13. Quién puede hacer qué</h2>
+<table>
+  <tr><th>Permiso</th><th>Permite</th></tr>
+  <tr><td>Ver programas</td><td>Entrar a Programas y ver sus fichas.</td></tr>
+  <tr><td>Gestionar programas</td><td>Crear, agregar y editar módulos, la regla y asignar.</td></tr>
+  <tr><td>Publicar programas</td><td>Publicar y despublicar.</td></tr>
+  <tr><td>Gestionar obligaciones</td><td>Eximir y convalidar.</td></tr>
+</table>
+<p>Son permisos propios, distintos de los de formaciones: quien crea formaciones no toca programas si no se le da el permiso. Se configuran en <em>Configuración → Permisos</em> o en la ficha de la persona.</p>
+
+<div class="salto"></div>
+<h2>14. Preguntas frecuentes</h2>
+<div class="faq"><span class="p">¿Cuál es la diferencia entre una inscripción al programa y una obligación?</span>La obligación es por módulo y dice qué se le exige a la persona y para cuándo. La inscripción al programa es una por persona y programa, y solo guarda el avance. Se puede tener inscripción sin deber nada (si le retiraron todo) y obligaciones sin inscripción (si aún no ha cerrado ningún módulo).</div>
+<div class="faq"><span class="p">Asigné el programa a un cargo. ¿Por qué la persona ve 8 formaciones pendientes y no un programa?</span>Ve las dos cosas: cada módulo aparece en sus pendientes (porque cada uno es una obligación) y el programa aparece en la fila de Programas con su avance. Es lo esperado.</div>
+<div class="faq"><span class="p">Una persona dejó la empresa. ¿Tengo que retirarle el programa?</span>No. Al desactivarla en Usuarios, sus obligaciones se retiran solas. Su historial (lo que ya aprobó, sus constancias) se conserva.</div>
+<div class="faq"><span class="p">¿Eximir y convalidar es lo mismo?</span>No. Eximir es «no tiene que hacerla»: resuelve el módulo pero no lo aprueba. Convalidar es «ya la hizo en otro sitio»: cuenta como aprobada. Si se exime de más de lo que el mínimo permite, el programa no se completa.</div>
+<div class="faq"><span class="p">Le eximí un módulo y le sigue apareciendo el programa. ¿Por qué?</span>Porque debe otros módulos o ya hizo alguno. Le aparece mientras deba algo o tenga historial en él. El módulo eximido se ve atenuado como «Ya no se te exige».</div>
+<div class="faq"><span class="p">¿Por qué nadie completa mi programa?</span>Las causas habituales: un módulo sin publicar; un módulo que no se le exige al mismo grupo que los demás (aviso en ámbar); o un módulo obligatorio que nadie ha podido hacer porque no tiene jornada. Mire «Lo que más frena» en Seguimiento.</div>
+<div class="faq"><span class="p">Se canceló la jornada de un módulo y no se va a volver a dar. ¿La gente lo debe para siempre?</span>Si se le exige por Quiénes o a mano, sí lo sigue debiendo, y es correcto que se vea. Hay tres salidas: programar otra jornada, eximirlas con un motivo (la ventana de cancelar lo ofrece) o quitar la regla si fue un error exigirla. La persona, mientras tanto, puede pulsar «Avisar que no tengo jornada».</div>
+<div class="faq"><span class="p">¿Eximir es de la formación o de la jornada?</span>De la formación. Quien queda eximido ya no la debe, ni en esa jornada ni en ninguna otra. Si la formación se va a volver a dar, no se exime: se programa otra jornada, y quienes estaban en una cancelada vuelven a «Faltan por convocar».</div>
+<div class="faq"><span class="p">Eximí a alguien por error. ¿Se puede deshacer?</span>Sí. En Seguimiento, en el menú de esa persona, «Volver a exigir», con motivo. Vuelve a deberla y ya se la puede citar. Queda escrito quién lo hizo, cuándo y la exención que se quitó.</div>
+<div class="faq"><span class="p">¿Eximir depende del tipo de formación?</span>No. Eximir responde a la situación de una persona (una incapacidad, un cambio de funciones), y eso pasa en cualquier tipo. Lo que sí hace falta es el permiso de gestionar obligaciones.</div>
+<div class="faq"><span class="p">¿Puedo exigir un módulo desde su Quiénes y también asignar el programa?</span>No conviene: son dos reglas sobre la misma formación. Si está en un programa, se asigna desde el programa.</div>
+<div class="faq"><span class="p">Agregué un módulo a un programa que algunos ya completaron. ¿Pierden su constancia?</span>No. Su ronda está cerrada y su constancia sigue valiendo. Solo quien va a medias tendrá que hacer el módulo nuevo.</div>
+<div class="faq"><span class="p">¿Por qué el módulo no emite su constancia individual?</span>Porque está en un programa publicado: la constancia que vale es la del programa completo.</div>
+<div class="faq"><span class="p">¿Una píldora puede ir en un programa?</span>Sí, si su tipo lo permite. Lo habitual es que una píldora vaya suelta.</div>
+
+<h2>15. Errores comunes y cómo evitarlos</h2>
+<table>
+  <tr><th>Error</th><th>Qué pasa</th><th>Cómo evitarlo</th></tr>
+  <tr><td>Mezclar en un programa inducciones automáticas (toda la empresa) con formaciones de un cargo</td><td>Solo completa quien está en los dos grupos; el resto se queda sin constancia del programa ni individual.</td><td>Los de toda la empresa en un programa; los de un cargo en otro.</td></tr>
+  <tr><td>Asignar desde el programa y además desde Quiénes</td><td>Dos reglas compiten por el vencimiento.</td><td>Un solo sitio: el programa.</td></tr>
+  <tr><td>Publicar con módulos sin publicar</td><td>Nadie lo puede completar.</td><td>Publicar antes el contenido de cada módulo.</td></tr>
+  <tr><td>Desactivar personas «para probar»</td><td>Se les retiran sus obligaciones en todos los programas.</td><td>Probar con personas de prueba, no con cuentas reales.</td></tr>
+  <tr><td>Eximir de más</td><td>El programa no se completa.</td><td>Revisar el mínimo del grupo antes de eximir.</td></tr>
+</table>
+
+<div class="pie">Guía preparada por NEO IO para los administradores de ASCENT en TRANSPRENSA. Los puntos marcados como actualizados (programa visible solo si se debe algo, «Ya no se te exige», la ventana de agregar módulo, el aviso al cancelar una jornada, las acciones por persona en Seguimiento y «Volver a exigir») llegan con la próxima actualización de la plataforma.</div>
+
+</body>
+</html>

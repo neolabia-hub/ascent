@@ -206,6 +206,8 @@ export interface MyProgramModule {
   sectionName: string | null;
   actividad: { id: string; name: string; coverKey: string | null } | null;
   aprobado: boolean;
+  /** Retirado o eximido (2026-12-20): se ve atenuado y no cuenta en el avance. */
+  yaNoSeExige?: boolean;
 }
 
 export interface MyProgram {

@@ -1555,8 +1555,17 @@ export class OfferingsService {
     });
     const inscritos = await this.prisma.scoped.enrollment.findMany({
       where: { offeringId: id, status: { in: ['ENROLLED', 'IN_PROGRESS'] } },
-      select: { user: { select: { id: true, email: true } } },
+      select: { assignmentId: true, user: { select: { id: true, email: true } } },
     });
+    /*
+      LA OBLIGACION QUE NACIO AL APUNTARSE A UNA VOLUNTARIA (2026-12-20). Si el plan estaba en
+      borrador al apuntarse, nace sin renglon (`plan_item_id` nulo) y el filtro por renglon no la
+      veia: cancelar la jornada dejaba a esa persona debiendo para siempre algo que nadie le exigio.
+      Se retira la que creo el plan y no cuelga de ningun renglon; la de otro renglon no se toca.
+    */
+    const obligacionesDeInscritos = inscritos.map((fila) => fila.assignmentId).filter((x): x is string => !!x);
+    // Las que la siguen debiendo despues de cancelar, si se pidio eximirlas en el mismo paso.
+    const aEximir = input.eximirQuienesQuedan ? (await this.quienesQuedanDebiendo(id)).obligaciones : [];
 
     await this.prisma.tx(async (tx) => {
       await tx.offering.update({
@@ -1590,6 +1599,18 @@ export class OfferingsService {
           data: { status: 'WITHDRAWN_PLAN_ITEM_CANCELLED' },
         });
       }
+      if (aEximir.length > 0) {
+        await tx.assignment.updateMany({
+          where: { id: { in: aEximir }, status: { in: ['PENDING', 'IN_PROGRESS', 'OVERDUE'] } },
+          data: { status: 'WAIVED', waivedBy: actor.id, waivedReason: `Jornada cancelada: ${input.cancelledReason}`.slice(0, 500) },
+        });
+      }
+      if (obligacionesDeInscritos.length > 0) {
+        await tx.assignment.updateMany({
+          where: { id: { in: obligacionesDeInscritos }, source: 'PLAN', planItemId: null, status: { in: ['PENDING', 'OVERDUE'] } },
+          data: { status: 'WITHDRAWN_PLAN_ITEM_CANCELLED' },
+        });
+      }
     });
 
     if (inscritos.length > 0) {
@@ -1614,11 +1635,64 @@ export class OfferingsService {
       resourceType: 'offerings',
       resourceId: id,
       oldValues: { status: offering.status },
-      newValues: { status: 'CANCELLED', cancelledReason: input.cancelledReason },
+      newValues: { status: 'CANCELLED', cancelledReason: input.cancelledReason, eximidas: aEximir.length },
     });
     const deLaVersion = await this.prisma.scoped.activityVersion.findUnique({ where: { id: offering.activityVersionId }, select: { activityId: true } });
     if (deLaVersion) await this.soltarGrupoSiNadieLoUsa(actor, id, deLaVersion.activityId, offering.audienceId);
     return this.getById(actor, id);
+  }
+
+  /**
+   * LO QUE PASA CON LA GENTE AL CANCELAR, DICHO ANTES (2026-12-20). Cancelar quita la fecha, no la
+   * exigencia: a quien la debe por Quienes o a mano se le queda pendiente (#79). Eso es correcto,
+   * pero se hacia en silencio y el responsable solo se enteraba si alguien pulsaba «Avisar que no
+   * tengo jornada». Ahora se cuenta: a cuantas se les retira (las del plan), cuantas la siguen
+   * debiendo y si hay otra jornada abierta donde puedan hacerla.
+   */
+  async alCancelar(id: string) {
+    const offering = await this.requireOffering(id);
+    const { citados, seLesRetira, obligaciones, personasQueQuedan, activityId } = await this.quienesQuedanDebiendo(id);
+    const hoy = new Date(new Date().toISOString().slice(0, 10));
+    const otrasJornadasAbiertas = activityId
+      ? await this.prisma.scoped.offering.count({
+          where: {
+            id: { not: offering.id },
+            status: { in: ['PUBLISHED', 'IN_PROGRESS'] },
+            activityVersion: { activityId },
+            OR: [{ scheduledDate: null }, { scheduledDate: { gte: hoy } }],
+          },
+        })
+      : 0;
+    return { citados, seLesRetira, quedanDebiendo: personasQueQuedan, obligaciones: obligaciones.length, otrasJornadasAbiertas };
+  }
+
+  /** Las citadas a esta jornada, y de ellas cuales la siguen debiendo si se cancela. */
+  private async quienesQuedanDebiendo(id: string) {
+    const offering = await this.requireOffering(id);
+    const version = await this.prisma.scoped.activityVersion.findUnique({ where: { id: offering.activityVersionId }, select: { activityId: true } });
+    const renglones = new Set((await this.prisma.scoped.planItem.findMany({ where: { offeringId: id }, select: { id: true } })).map((r) => r.id));
+    const inscritos = await this.prisma.scoped.enrollment.findMany({
+      where: { offeringId: id, status: { in: ['ENROLLED', 'IN_PROGRESS'] } },
+      select: { userId: true },
+    });
+    const personas = [...new Set(inscritos.map((fila) => fila.userId))];
+    const abiertas =
+      version && personas.length > 0
+        ? await this.prisma.scoped.assignment.findMany({
+            where: { userId: { in: personas }, targetType: 'ACTIVITY', targetId: version.activityId, status: { in: ['PENDING', 'IN_PROGRESS', 'OVERDUE'] } },
+            select: { id: true, userId: true, source: true, planItemId: true },
+          })
+        : [];
+    // Las del plan para esta jornada (o la voluntaria sin renglon) se retiran solas al cancelar.
+    const seRetira = (a: (typeof abiertas)[number]) => a.source === 'PLAN' && (a.planItemId === null || renglones.has(a.planItemId));
+    const quedan = abiertas.filter((a) => !seRetira(a));
+    return {
+      activityId: version?.activityId ?? null,
+      citados: personas.length,
+      seLesRetira: new Set(abiertas.filter(seRetira).map((a) => a.userId)).size,
+      personasQueQuedan: new Set(quedan.map((a) => a.userId)).size,
+      obligaciones: quedan.map((a) => a.id),
+    };
   }
 
   /** Cerrar la convocatoria: es lo que la vuelve "ejecutada" en el plan anual. */

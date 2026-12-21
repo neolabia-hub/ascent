@@ -99,7 +99,7 @@ export function ActivityCard({ item, index = 0 }: { item: PendingItem; index?: n
       <div
         className={cn(
           'overflow-hidden rounded-xl border border-line bg-surface transition-shadow duration-150 ease-pulse',
-          blocked ? 'opacity-70' : 'hover:shadow-card-hover',
+          blocked ? '' : 'hover:shadow-card-hover',
         )}
       >
       <button
@@ -107,7 +107,7 @@ export function ActivityCard({ item, index = 0 }: { item: PendingItem; index?: n
         disabled={blocked}
         onClick={() => void open()}
         aria-busy={starting}
-        className={cn('focus-ring group block w-full text-left', blocked && 'cursor-not-allowed')}
+        className={cn('focus-ring group block w-full text-left', blocked && 'cursor-not-allowed opacity-70')}
       >
         <div className="relative">
           <ActivityCover seed={item.activityId} colorHex={item.type?.colorHex} label={item.type?.name} />
@@ -168,24 +168,29 @@ export function ActivityCard({ item, index = 0 }: { item: PendingItem; index?: n
           </button>
         </div>
       ) : null}
-      </div>
+      {/*
+        «AVISAR QUE NO TENGO JORNADA», DENTRO DE LA TARJETA (2026-12-20, pedido del cliente). Estaba
+        debajo, fuera del borde, y se leia como de otra formacion. Es un boton de verdad: es lo unico
+        que la persona puede hacer con una formacion que debe y no tiene donde hacer.
+      */}
       {blocked ? (
-        <div className="mt-1.5 px-1">
+        <div className="px-4 pb-4">
           {avisado ? (
-            <p className="text-xs text-ink-500">{avisado}</p>
+            <p className="rounded-xl bg-paper px-3 py-2 text-xs text-ink-700">{avisado}</p>
           ) : (
             <button
               type="button"
               onClick={() => void avisar()}
               disabled={avisando}
-              className="focus-ring inline-flex items-center gap-1.5 rounded text-xs font-medium text-ink-700 hover:text-ink-900 hover:underline disabled:opacity-60"
+              className="focus-ring inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-line-strong bg-surface text-sm font-semibold text-ink-900 transition-colors duration-150 hover:bg-paper disabled:opacity-60"
             >
-              <BellRing className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <BellRing className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
               {avisando ? 'Avisando...' : 'Avisar que no tengo jornada'}
             </button>
           )}
         </div>
       ) : null}
+      </div>
       {canChoose || tambienJornada ? (
         <ElegirJornada
           open={eligiendo}

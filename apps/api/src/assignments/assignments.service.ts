@@ -1394,6 +1394,37 @@ export class AssignmentsService {
     return updated;
   }
 
+  /**
+   * VOLVER A EXIGIR LO QUE SE HABIA EXIMIDO (2026-12-20, #220). La eximieron por error, o volvio de una
+   * incapacidad y ahora si debe hacerla. Sin esto la unica salida era una asignacion nueva, que no
+   * puede nacer porque la persona ya tiene esa obligacion (eximida). Se deshace con motivo y queda en
+   * la auditoria con la exencion que se quita. Si su plazo ya paso, nace con la gracia de siempre
+   * (#70): una obligacion no vuelve vencida.
+   */
+  async volverAExigir(actor: AuthUser, id: string, motivo: string) {
+    const assignment = await this.prisma.scoped.assignment.findUnique({ where: { id } });
+    if (!assignment) throw new NotFoundException({ code: 'ASSIGNMENT_NOT_FOUND' });
+    if (assignment.status !== 'WAIVED') {
+      throw new ConflictException({ code: 'ASSIGNMENT_NOT_WAIVED', message: 'Solo se vuelve a exigir lo que está eximido.' });
+    }
+    const ahora = new Date();
+    const dueAt = assignment.dueAt && assignment.dueAt > ahora ? assignment.dueAt : new Date(ahora.getTime() + 30 * 86_400_000);
+    const updated = await this.prisma.scoped.assignment.update({
+      where: { id },
+      data: { status: 'PENDING', dueAt, waivedBy: null, waivedReason: null },
+    });
+    await this.audit.record({
+      tenantId: this.prisma.currentTenantId,
+      userId: actor.id,
+      action: 'ASSIGNMENT_UNWAIVED',
+      resourceType: 'assignments',
+      resourceId: id,
+      oldValues: { status: 'WAIVED', waivedBy: assignment.waivedBy, waivedReason: assignment.waivedReason, dueAt: assignment.dueAt },
+      newValues: { status: 'PENDING', dueAt, motivo },
+    });
+    return updated;
+  }
+
   // ─────────────────────────── Apoyo ───────────────────────────
 
   private async assertTargetExists(targetType: string, targetId: string): Promise<void> {
